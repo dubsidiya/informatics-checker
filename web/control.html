@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261208game">
+  <link rel="stylesheet" href="/static/style.css?v=20261208leave">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -76,6 +76,16 @@
       <section id="result" class="panel result hidden" aria-live="polite"></section>
     </main>
   </div>
+  <div id="leave" class="leave-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+    <div class="panel leave-card">
+      <h2 id="leave-title">Контрольная ещё идёт</h2>
+      <p>Можно остаться и дорешать. Если выйти, работа сразу сдаётся с теми ответами, которые уже вписаны.</p>
+      <div class="control-actions">
+        <button id="leave-stay" type="button">Остаться</button>
+        <button id="leave-finish" type="button" class="ghost-btn">Завершить контрольную</button>
+      </div>
+    </div>
+  </div>
   <script src="/vendor/codemirror/lib/codemirror.min.js"></script>
   <script src="/vendor/codemirror/mode/python/python.min.js"></script>
   <script src="/vendor/codemirror/addon/edit/matchbrackets.min.js"></script>
@@ -89,6 +99,6 @@
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
   <script src="/vendor/codemirror/addon/search/search.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/control.js?v=20261208game"></script>
+  <script src="/static/control.js?v=20261208leave"></script>
 </body>
 </html>

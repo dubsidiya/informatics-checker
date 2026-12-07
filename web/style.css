@@ -1228,6 +1228,19 @@ body.exam-on .coach { background: var(--info-bg); }
 .control-field.is-right input { border-color: var(--ok); color: var(--ok); }
 .control-field.is-wrong input { border-color: var(--bad); color: var(--bad); }
 .control-prompt { white-space: pre-wrap; color: var(--ink); font-size: 15px; line-height: 1.45; margin: 4px 0 8px; }
+.leave-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(29, 36, 48, 0.45);
+}
+.leave-dialog.hidden { display: none; }
+.leave-card { width: min(460px, 100%); }
+.leave-card h2 { margin-bottom: 8px; }
+.leave-card p { margin: 0 0 14px; line-height: 1.45; }
 .control-mark { margin: 8px 0 0; font-weight: 700; }
 .control-task.is-right .control-mark { color: var(--ok); }
 .control-task.is-wrong .control-mark { color: var(--bad); }

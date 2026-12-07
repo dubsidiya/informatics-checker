@@ -497,7 +497,8 @@ els.prev.addEventListener("click", () => showTask(current - 1));
 els.next.addEventListener("click", () => showTask(current + 1));
 
 async function submitGrade() {
-  if (!token || finishing) return;
+  if (!token || finishing) return false;
+  if (finished) return true;
   finishing = true;
   locked = true;
   finished = true;
@@ -513,7 +514,7 @@ async function submitGrade() {
       locked = false;
       renderTask();
       if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
-      return;
+      return false;
     }
     const response = await fetch("/api/control/grade", {
       method: "POST",
@@ -526,17 +527,19 @@ async function submitGrade() {
       locked = false;
       setStatus(data.detail || "Не удалось проверить.");
       renderTask();
-      return;
+      return false;
     }
     paint(data.results || []);
     showScore(data);
     setStatus(data.expired ? "Время вышло." : "");
     els.result.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    return true;
   } catch (error) {
     finished = false;
     locked = false;
     setStatus("Нет связи с проверяльщиком.");
     renderTask();
+    return false;
   } finally {
     finishing = false;
     if (button && finished) button.disabled = true;
@@ -621,6 +624,56 @@ els.run.addEventListener("click", runCode);
 els.start.addEventListener("click", () => loadVariant(true, finished));
 document.getElementById("theme-toggle").addEventListener("click", () => {
   if (editor) setTimeout(() => editor.setOption("theme", editorTheme()), 0);
+});
+
+const leaveDialog = document.getElementById("leave");
+const leaveStay = document.getElementById("leave-stay");
+const leaveFinish = document.getElementById("leave-finish");
+let pendingLeave = "";
+let allowLeave = false;
+
+function examLive() {
+  return Boolean(token) && !finished && tasks.length > 0;
+}
+
+function askLeave(href) {
+  pendingLeave = href || "";
+  leaveDialog.classList.remove("hidden");
+  leaveStay.focus();
+}
+
+function hideLeave() {
+  pendingLeave = "";
+  leaveDialog.classList.add("hidden");
+}
+
+leaveStay.addEventListener("click", hideLeave);
+leaveFinish.addEventListener("click", async () => {
+  leaveFinish.disabled = true;
+  const href = pendingLeave;
+  const ok = await submitGrade();
+  leaveFinish.disabled = false;
+  if (!ok) return;
+  hideLeave();
+  if (href) {
+    allowLeave = true;
+    location.href = href;
+  }
+});
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || !examLive() || allowLeave) return;
+  if (link.target === "_blank" || link.hasAttribute("download")) return;
+  const url = new URL(link.href, location.href);
+  if (url.origin === location.origin && (url.pathname === "/control" || url.pathname.startsWith("/api/control/file/"))) return;
+  event.preventDefault();
+  askLeave(url.href);
+});
+window.addEventListener("beforeunload", (event) => {
+  if (!examLive() || allowLeave) return;
+  flushProgress();
+  event.preventDefault();
+  event.returnValue = "";
 });
 
 els.student.value = localStorage.getItem("student") || "";
