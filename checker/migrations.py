@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 from collections.abc import Callable
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 6
 
 
 class MigrationError(RuntimeError):
@@ -290,11 +290,34 @@ def _migration_4(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_solution_views_problem ON solution_views(problem_id, ts)")
 
 
+def _migration_5(conn: sqlite3.Connection) -> None:
+    """Remember a student's live control paper and its 4-hour deadline."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS control_sittings (
+            student_id TEXT PRIMARY KEY,
+            token TEXT NOT NULL,
+            started REAL NOT NULL,
+            deadline REAL NOT NULL,
+            finished_at REAL,
+            result_json TEXT
+        )
+        """
+    )
+
+
+def _migration_6(conn: sqlite3.Connection) -> None:
+    """Keep the in-progress answers when a student reloads the control."""
+    _add_column(conn, "control_sittings", "progress_json TEXT")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migration_1,
     2: _migration_2,
     3: _migration_3,
     4: _migration_4,
+    5: _migration_5,
+    6: _migration_6,
 }
 
 

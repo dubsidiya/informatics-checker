@@ -16,7 +16,7 @@ const boardRefresh = document.getElementById("board-refresh");
 
 let teacherCsrf = "";
 let problems = [];
-let summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [] };
+let summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
 let solutionViews = [];
 let topicFilter = "все";
 let colMode = "attempted";
@@ -65,7 +65,7 @@ function csrfHeaders(extra) {
 
 function clearTeacherState() {
   teacherCsrf = "";
-  summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [] };
+  summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
   openCell = null;
   query = "";
   if (boardSearch) boardSearch.value = "";
@@ -274,7 +274,33 @@ function renderClassroom() {
   const recentHtml = recent.length
     ? `<p class="muted">${recent.slice(0, 6).map((item) => `${escapeHtml(item.student)}: ${item.solved}/${item.total} «${escapeHtml(item.topic)}»`).join(" · ")}</p>`
     : "";
+  const controls = summary.controls || { latest: [], live: [] };
+  const controlRows = (controls.latest || []).filter((item) => inPeriod(item.ts));
+  const controlLive = controls.live || [];
+  const controlLiveHtml = controlLive.length
+    ? `<p class="muted">Сейчас пишут: ${controlLive.map((item) => escapeHtml(item.student)).join(", ")}</p>`
+    : "";
+  const controlTable = controlRows.length
+    ? `<table class="board-table control-board">
+        <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Верных</th><th>Когда</th></tr></thead>
+        <tbody>${controlRows.map((item) => {
+          const passed = item.status === "ok";
+          return `<tr>
+            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+            <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
+            <td>${item.passed} из ${item.total}</td>
+            <td>${item.percent}%</td>
+            <td>${when(item.ts)}${item.attempts > 1 ? ` · ${item.attempts} сдачи` : ""}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table>`
+    : `<p class="muted">Пока никто не сдавал контрольную.</p>`;
   box.innerHTML = `
+    <article class="classroom-card controls-card">
+      <h3>Контрольные</h3>
+      ${controlLiveHtml}
+      ${controlTable}
+    </article>
     <article class="classroom-card">
       <h3>Сейчас пишут зачёт</h3>
       ${liveHtml}
@@ -357,6 +383,21 @@ async function openAttempt(student, problemId, attemptId) {
       api(`/api/teacher/attempts?student=${encodeURIComponent(student)}&problem_id=${encodeURIComponent(problemId)}`),
     ]);
     const problem = problems.find((entry) => entry.id === item.problem_id);
+    const isControl = item.problem_id === "control";
+    let review = [];
+    if (isControl) {
+      try {
+        const parsed = JSON.parse(item.code || "[]");
+        review = Array.isArray(parsed) ? parsed : [];
+      } catch (error) {
+        review = [];
+      }
+    }
+    const answersHtml = review.map((entry) => `
+      <li class="${entry.ok ? "ok" : "bad"}">
+        <b>${escapeHtml(entry.topic || "")} · ${escapeHtml(entry.title || "")}</b>
+        ${escapeHtml(entry.answer || "пусто")} · ${entry.ok ? "верно" : "неверно"}
+      </li>`).join("");
     const currentId = String(item.id);
     const historyHtml = (history || []).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
@@ -365,16 +406,16 @@ async function openAttempt(student, problemId, attemptId) {
     }).join("");
     attemptBox.innerHTML = `
       <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
-        ${escapeHtml(item.student)} · ${escapeHtml(problem ? problem.title : item.problem_id)} · ${escapeHtml(item.message)}
+        ${escapeHtml(item.student)} · ${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))} · ${escapeHtml(item.message)}
       </div>
-      <p class="muted">${when(item.ts)} · тесты ${item.passed} / ${item.total}</p>
+      <p class="muted">${when(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
       <h3>История попыток</h3>
       <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>
       <div class="editor-actions spacing">
         <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
       </div>
-      <h3>Код</h3>
-      <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>
+      ${isControl ? `<h3>Ответы</h3>${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
+      <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
     `;
     attemptBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (error) {
@@ -529,6 +570,11 @@ boardRefresh.addEventListener("click", async () => {
 const classroom = document.getElementById("classroom");
 if (classroom) {
   classroom.addEventListener("click", (event) => {
+    const control = event.target.closest("[data-control]");
+    if (control) {
+      openAttempt(control.dataset.student, "control", control.dataset.control);
+      return;
+    }
     const button = event.target.closest("[data-find]");
     if (!button) return;
     query = button.dataset.find || "";

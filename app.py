@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
 from checker.backup import restore_sqlite, sqlite_backup
 from checker.config import get_config, reset_config
+from checker.control import BY_ID, ControlError, clean_progress, grade_variant, new_variant, resume_variant, task_file
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
@@ -39,10 +40,14 @@ from checker.store import (
     restore_backup_json,
     latest_attempt,
     list_attempts,
+    finish_control_sitting,
+    get_control_sitting,
     live_exam,
     problem_attempt_count,
     failed_attempt_count,
     probe_write,
+    save_control_progress,
+    save_control_sitting,
     record_attempt,
     record_solution_view,
     solution_view_count,
@@ -162,6 +167,144 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def _control(self, path: str, raw: bytes) -> None:
+        limit_name = "control-progress" if path == "/api/control/progress" else "control"
+        limit = 180 if path == "/api/control/progress" else self._cfg().exam_limit
+        if not _RATE.allow(f"{limit_name}:{self._client_ip()}", limit):
+            bump("http_429")
+            self._send_json({"detail": "Слишком много запросов. Подожди минуту."}, 429)
+            return
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Напиши своё имя, чтобы учитель увидел работу."}, 401)
+            return
+        if not self._csrf_ok(session["csrf_hash"]):
+            self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        student_id = session["student_id"]
+        try:
+            if path == "/api/control/start":
+                result = self._control_start(student_id, bool(payload.get("restart")))
+            elif path == "/api/control/resume":
+                result = self._control_resume(student_id, str(payload.get("token") or ""))
+            elif path == "/api/control/progress":
+                saved = save_control_progress(
+                    student_id,
+                    str(payload.get("token") or ""),
+                    clean_progress(payload),
+                )
+                self._send_json({"ok": saved})
+                return
+            else:
+                result = self._control_grade(
+                    session,
+                    str(payload.get("token") or ""),
+                    payload.get("answers"),
+                )
+        except ControlError as exc:
+            self._send_json({"detail": str(exc)}, 400)
+            return
+        self._send_json(result)
+
+    def _control_start(self, student_id: str, restart: bool) -> dict:
+        sitting = get_control_sitting(student_id)
+        if sitting and sitting["token"] and not restart:
+            try:
+                return self._control_resume(student_id, str(sitting["token"]))
+            except ControlError:
+                pass
+        result = new_variant(student_id)
+        save_control_sitting(student_id, result["token"], result["started"], result["deadline"] / 1000)
+        return result
+
+    def _control_resume(self, student_id: str, token: str) -> dict:
+        result = resume_variant(student_id, token)
+        sitting = get_control_sitting(student_id)
+        matched = sitting if sitting and sitting["token"] == result["token"] else None
+        if not matched or not matched["finished_at"] or not matched["result_json"]:
+            return self._with_progress(result, matched)
+        stored = json.loads(matched["result_json"])
+        if not isinstance(stored, dict):
+            return self._with_progress(result, matched)
+        stored["tasks"] = result["tasks"]
+        stored["token"] = result["token"]
+        stored["now"] = result["now"]
+        stored["deadline"] = result["deadline"]
+        stored["expired"] = True
+        stored["finished"] = True
+        return self._with_progress(stored, matched)
+
+    def _with_progress(self, result: dict, sitting: dict | None) -> dict:
+        raw = sitting.get("progress_json") if sitting else None
+        if not raw:
+            return result
+        try:
+            progress = json.loads(raw)
+        except json.JSONDecodeError:
+            return result
+        if isinstance(progress, dict):
+            result["progress"] = progress
+        return result
+
+    def _control_grade(self, session: dict, token: str, answers: object) -> dict:
+        student_id = session["student_id"]
+        sitting = get_control_sitting(student_id)
+        if sitting and sitting["token"] != token:
+            raise ControlError("Эта контрольная уже другая. Обнови страницу.")
+        if sitting and sitting["token"] == token and sitting["finished_at"] and sitting["result_json"]:
+            stored = json.loads(sitting["result_json"])
+            stored["finished"] = True
+            return stored
+        result = grade_variant(student_id, token, answers)
+        result["finished"] = True
+        given = answers if isinstance(answers, dict) else {}
+        review = []
+        for item in result["results"]:
+            task = BY_ID.get(item["id"], {})
+            parts = task.get("parts") or []
+            part_marks = item.get("parts")
+            raw = given.get(item["id"], "")
+            if parts and isinstance(part_marks, list):
+                values = raw if isinstance(raw, dict) else {}
+                for index, part in enumerate(parts):
+                    review.append({
+                        "topic": task.get("topic", ""),
+                        "title": f"{task.get('title', item['id'])} · {part['label']}",
+                        "answer": str(values.get(part["key"], ""))[:200],
+                        "ok": bool(part_marks[index]) if index < len(part_marks) else False,
+                    })
+                continue
+            review.append({
+                "topic": task.get("topic", ""),
+                "title": task.get("title", item["id"]),
+                "answer": str(raw if isinstance(raw, str) else "")[:200],
+                "ok": bool(item["ok"]),
+            })
+        previous = finish_control_sitting(student_id, token, result)
+        if previous:
+            previous["finished"] = True
+            return previous
+        record_attempt(
+            session["student"],
+            "control",
+            "ok" if result["passed"] else "fail",
+            result["score"],
+            result["total"],
+            f"{'Сдал' if result['passed'] else 'Не сдал'}: {result['score']} из {result['total']}, {result['percent']}%",
+            json.dumps(review, ensure_ascii=False)[:20_000],
+            student_id=student_id,
+            student_session_id=session["session_id"],
+        )
+        return result
+
     def _playground(self, raw: bytes) -> None:
         if not _RATE.allow(f"play:{self._client_ip()}", self._cfg().rate_limit):
             bump("http_429")
@@ -303,6 +446,30 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/playground":
             self._send_file(WEB / "playground.html", "text/html; charset=utf-8", method)
+            return
+        if path == "/control":
+            self._send_file(WEB / "control.html", "text/html; charset=utf-8", method)
+            return
+        if path.startswith("/api/control/file/"):
+            name = path.removeprefix("/api/control/file/").strip("/")
+            file_path = task_file(name)
+            if file_path is None:
+                self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
+                return
+            if not self._student():
+                self._send_json({"detail": "Сначала укажи имя."}, 401, head=method == "HEAD")
+                return
+            data = file_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            self.send_response(200)
+            self._headers_sent = True
+            self._status = 200
+            self._security_headers()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(data)
             return
         if path == "/teacher":
             self._send_file(WEB / "teacher.html", "text/html; charset=utf-8", method)
@@ -471,7 +638,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         length = parse_content_length(self.headers.get("Content-Length"))
         if length is None:
-            self._send_json({"detail": "Некорректный запрос"}, 400)
+            self._bad_request()
             return
         max_len = {
             "/api/teacher/import": 8_000_000,
@@ -482,12 +649,22 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/teacher/login": 8_192,
             "/api/student/session": 8_192,
             "/api/exam": 8_192,
+            "/api/control/start": 8_192,
+            "/api/control/resume": 8_192,
+            "/api/control/grade": 16_384,
+            "/api/control/progress": 300_000,
             "/api/solution/view": 8_192,
         }.get(path, 8_192)
         if length > max_len:
             self._send_json({"detail": "Слишком большой запрос"}, 413)
             return
         raw = self.rfile.read(length) if length else b""
+        if len(raw) != length:
+            # The client closed the connection mid-body (or lied about
+            # Content-Length). Parsing a truncated JSON/cookie body and
+            # keeping the connection alive desynchronises the request stream.
+            self._bad_request()
+            return
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if path == "/api/teacher/restore.sqlite3":
             allowed_type = content_type in {"", "application/octet-stream", "application/vnd.sqlite3"}
@@ -495,7 +672,7 @@ class Handler(SimpleHTTPRequestHandler):
             allowed_type = content_type in {"", "application/json"}
         if path not in {"/api/teacher/logout", "/api/student/logout"} and not allowed_type:
             if length:
-                self._send_json({"detail": "Некорректный запрос"}, 400)
+                self._bad_request()
                 return
 
         if path == "/api/teacher/login":
@@ -637,9 +814,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_bytes(body, "text/csv; charset=utf-8", "attempts.csv")
                 return
             if path.endswith("export.json") or path.endswith("backup.json"):
-                payload = export_backup_json() if path.endswith("backup.json") else export_attempts(include_code=path.endswith("backup.json"))
-                if path.endswith("export.json"):
-                    payload = export_attempts(include_code=False)
+                payload = export_attempts(limit=None, include_code=False) if path.endswith("export.json") else export_backup_json()
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 name = "backup.json" if path.endswith("backup.json") else "attempts.json"
                 self._send_bytes(body, "application/json; charset=utf-8", name)
@@ -694,6 +869,9 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Некорректный запрос"}, 400)
             return
 
+        if path in {"/api/control/start", "/api/control/resume", "/api/control/grade", "/api/control/progress"}:
+            self._control(path, raw)
+            return
         if path == "/api/playground":
             self._playground(raw)
             return
@@ -859,6 +1037,13 @@ class Handler(SimpleHTTPRequestHandler):
             return False, "Сервис не готов"
         return True, "ok"
 
+    def _bad_request(self) -> None:
+        # A body with an invalid Content-Length leaves unread bytes on the
+        # socket; serving another request on this HTTP/1.1 connection would
+        # read them as the next request line. Tell the client to reconnect.
+        self.close_connection = True
+        self._send_json({"detail": "Некорректный запрос"}, 400, close=True)
+
     def _send_json(
         self,
         payload: dict | list,
@@ -867,6 +1052,7 @@ class Handler(SimpleHTTPRequestHandler):
         cookies: list[tuple[str, str, bool]] | None = None,
         cookie_age: int | None = None,
         head: bool = False,
+        close: bool = False,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -875,6 +1061,8 @@ class Handler(SimpleHTTPRequestHandler):
         self._security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if close:
+            self.send_header("Connection", "close")
         age = cookie_age if cookie_age is not None else 60 * 60 * self._cfg().session_hours
         items = list(cookies or [])
         if cookie is not None:
