@@ -35,6 +35,18 @@ def main() -> None:
         errors.append("student page has unexpected automatic scrollIntoView calls")
     if "capturePagePosition" not in app_js or "preventScroll" not in app_js:
         errors.append("student check does not preserve page scroll")
+    if "scrollToCard" in app_js:
+        errors.append("check still auto-scrolls to the explanation card")
+    if 'id="show-result"' not in index or "scrollResultIntoView" not in app_js:
+        errors.append("missing explicit jump to the explanation card")
+    if "replaceAll(\"\\n\", \" ↵ \")" in app_js or "replaceAll('\\n', ' ↵ ')" in app_js:
+        errors.append("preview still uses ↵ instead of a line break")
+    if "function ruPlural" not in app_js or "function ruPlural" not in teacher_js:
+        errors.append("missing Russian plural helper")
+    if "looksLikeSizedTable" not in app_js:
+        errors.append("reading guide still treats every n+row sample as two lines")
+    if "verdictLabel" not in app_js:
+        errors.append("test table still shows English verdicts")
     if "data-view-solution" not in app_js or "solution_views" not in teacher_js:
         errors.append("solution review workflow is missing from frontend")
     if "prefers-reduced-motion" not in style:

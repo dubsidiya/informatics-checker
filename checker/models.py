@@ -96,6 +96,7 @@ class Explanation:
     question: str = ""
     self_check: str = ""
     next_step: str = ""
+    retry: str = ""
     mentor: str = ""
     mentor_reason: str = ""
     mentor_path: str = ""
@@ -166,6 +167,7 @@ class GradeResult:
                     "question",
                     "self_check",
                     "next_step",
+                    "retry",
                     "mentor",
                     "mentor_reason",
                 ):
@@ -205,8 +207,13 @@ class GradeResult:
                         public_blobs.add(raw)
                         public_blobs.add(" ".join(raw.split()))
                 continue
-            for field in (item.expected, item.got, item.stdin, item.error):
-                found.extend(self._secret_pieces(field))
+            found.extend(self._secret_pieces(item.expected))
+            found.extend(self._secret_pieces(item.got))
+            found.extend(self._secret_pieces(item.stdin))
+            # Tracebacks are English boilerplate. Taking "with"/"base"/"range"
+            # from them used to punch holes in Russian advice. Keep only the
+            # quoted payload, which can echo the hidden input.
+            found.extend(self._secret_pieces(item.error, from_error=True))
         uniq: list[str] = []
         seen: set[str] = set()
         for secret in sorted(found, key=len, reverse=True):
@@ -240,28 +247,56 @@ class GradeResult:
             if token.strip("`'\"()[]{}.,;:")
         }
 
-    @staticmethod
-    def _secret_pieces(text: str) -> list[str]:
+    # Tokens that must never become secrets: they sit inside Python errors,
+    # keywords, and Russian explanation words such as «набор» / «работаешь».
+    _SCRUB_SKIP = frozenset({
+        "range", "print", "input", "int", "str", "list", "dict", "set", "tuple",
+        "len", "sum", "max", "min", "map", "open", "read", "split", "strip",
+        "append", "with", "base", "from", "for", "while", "true", "false",
+        "none", "and", "or", "not", "in", "is", "if", "else", "elif", "def",
+        "return", "import", "class", "try", "except", "name", "object",
+        "attribute", "invalid", "literal", "division", "zero", "index",
+        "error", "value", "type", "key", "module", "hidden", "line", "file",
+        "traceback", "most", "recent", "call", "last", "cannot", "convert",
+        "sequence", "empty", "argument", "integer", "float", "string",
+        "bytes", "utf", "ascii", "nameerror", "typeerror", "valueerror",
+        "indexerror", "keyerror", "attributeerror", "syntaxerror",
+        "набор", "ответ", "ошибка", "тест", "ввод", "вывод", "строка",
+        "число", "список", "условие", "пример", "скрытый",
+    })
+
+    @classmethod
+    def _secret_pieces(cls, text: str, *, from_error: bool = False) -> list[str]:
         raw = (text or "").strip()
         if not raw:
             return []
         pieces: list[str] = []
-        if raw:
-            pieces.append(f"`{raw}`")
-            pieces.append(raw)
+        if from_error:
+            for match in re.finditer(r"'([^']{1,120})'|\"([^\"]{1,120})\"", raw):
+                value = match.group(1) or match.group(2) or ""
+                if value and value.casefold() not in cls._SCRUB_SKIP:
+                    pieces.append(value)
+                    pieces.append(f"`{value}`")
+            return pieces
+        pieces.append(f"`{raw}`")
+        pieces.append(raw)
         compact = " ".join(raw.split())
         if compact != raw and len(compact) >= 2:
             pieces.append(compact)
         for token in re.split(r"[\s,;]+", raw):
-            bare = token.lstrip("-")
+            bare = token.strip("`'\"()[]{}.,;:")
+            if not bare or bare.casefold() in cls._SCRUB_SKIP:
+                continue
             if len(token) >= 4 or "." in token:
                 pieces.append(token)
+                if bare != token and len(bare) >= 4:
+                    pieces.append(bare)
             # Do not scrub one- to three-digit fragments globally.  Those
             # values routinely occur in public examples and replacing every
             # matching digit destroys useful feedback without protecting a
             # meaningful secret.  The complete hidden answer/string above is
             # still always redacted.
-            elif bare.isdigit() and len(bare) >= 4:
+            elif bare.lstrip("-").isdigit() and len(bare.lstrip("-")) >= 4:
                 pieces.append(token)
         return pieces
 
@@ -271,12 +306,11 @@ class GradeResult:
         for secret in secrets:
             if not secret:
                 continue
-            # Long answers can be replaced wherever they occur.  Very short
+            # Long answers can be replaced as whole tokens.  Very short
             # values (especially 0/1/2/3) are common in public examples, so
             # replace them only as a complete field or as an explicitly
-            # quoted/backticked value.  Otherwise a public counterexample
-            # such as `1 3 6 7 12` would be mangled merely because a hidden
-            # test also contains the number 3.
+            # quoted/backticked value.  Never replace a fragment inside a
+            # word: «набор» used to become «нскрытый ответор».
             bare = secret[1:-1] if secret.startswith("`") and secret.endswith("`") else secret
             if len(bare) < 4 and bare.lstrip("-").isdigit():
                 if secret.startswith("`") and secret.endswith("`"):
@@ -284,5 +318,8 @@ class GradeResult:
                 elif out.strip() == bare:
                     out = "скрытый ответ"
                 continue
-            out = out.replace(secret, "скрытый ответ")
+            if secret.startswith("`") and secret.endswith("`"):
+                out = out.replace(secret, "скрытый ответ")
+                continue
+            out = re.sub(rf"(?<![\w]){re.escape(secret)}(?![\w])", "скрытый ответ", out)
         return out

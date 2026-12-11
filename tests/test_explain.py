@@ -103,7 +103,14 @@ class ExplainTests(unittest.TestCase):
         result = grade_solution(get_problem("ege17-1"), "print(1)\n")
         how = (result.explanation.how or "").lower()
         self.assertNotIn("\u0441\u043e\u0441\u0435\u0434", how)
-        self.assertTrue("%" in how or "\u0434\u0435\u043b" in how)
+        self.assertTrue(
+            "%" in how
+            or "\u0434\u0435\u043b" in how
+            or "\u043a\u043e\u043d\u0441\u0442\u0430\u043d" in how
+            or "\u0433\u043e\u0442\u043e\u0432" in how
+            or "\u0434\u0432\u0430 \u0447\u0438\u0441\u043b" in how
+            or "\u043a\u043e\u043b\u0438\u0447" in how
+        )
 
     def test_intent_sees_hardcoded_answer(self):
         result = grade_solution(get_problem("ege17-1"), "print(1)\n")

@@ -2001,7 +2001,7 @@
   },
   {
     "id": "author-conditions-27",
-    "source": "x=int(input())\nprint(int(x==9 or x==9))\n"
+    "source": "x=int(input())\nprint(int(x==9 or x==11))\n"
   },
   {
     "id": "author-conditions-28",

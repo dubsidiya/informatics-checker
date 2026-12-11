@@ -275,6 +275,8 @@ def gen_conditions(generated: list, ids: set[str], count: int) -> None:
             fn = lambda x, d=d: int(x % d == 0)
         elif mode == 2:
             a, b = 4 + i % 7, 8 + i % 5
+            if a == b:
+                b = a + 2
             source = f"x=int(input())\nprint(int(x=={a} or x=={b}))"
             statement = f"Дано X. Выведи 1, если X равен {a} или {b}, иначе 0."
             fn = lambda x, a=a, b=b: int(x == a or x == b)
@@ -300,6 +302,8 @@ def gen_conditions(generated: list, ids: set[str], count: int) -> None:
             statement = "Дано X. Выведи 1, если ровно одно из условий выполнено: X чётен, X делится на 3."
             fn = lambda x: int((x % 2 == 0) != (x % 3 == 0))
         values = [-21, -10, -1, 0, 1, 4, 6, 12, 15, 20, 36, 101]
+        if mode == 2:
+            values = list(dict.fromkeys([*values, a, b]))
         append(generated, ids, task(
             problem_id=f"author-conditions-{i+1:02d}", title=f"Условия: упражнение {i+1}", topic=topic, index=i,
             tags=["author_basic", "integers_from_input", "single_int_out", "boolean_condition"], statement=statement,

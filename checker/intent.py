@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from checker.facts import closed_range_bounds, extract_facts, extract_outcome
+from checker.facts import closed_range_bounds, extract_facts, extract_outcome, range_error_supported
 from checker.models import GradeResult, Problem
 import re
 
@@ -60,7 +60,7 @@ def soften_headline(headline: str, kind: str, status: str) -> str:
     if text == "Программа думает слишком долго":
         return "Замысел есть, но программа зациклилась."
     if text == "Программа упала":
-        return "Я вижу, на какой команде код упал."
+        return "Код запустился и упал — смотри строку и сообщение Python."
     return text
 
 
@@ -82,6 +82,8 @@ def _runtime_plan(facts, first, source: str) -> str:
     if kind == "NameError":
         match = re.search(r"name '([^']+)'", err)
         name = match.group(1) if match else ""
+        if name and _looks_like_accumulator(source, name):
+            return f"Ты накапливаешь результат в `{name}`, но до цикла этой переменной ещё нет. Для суммы обычно начинают с 0, для произведения — с 1."
         if name:
             return f"Ты обращаешься к `{name}`, как будто эта переменная уже есть. Я её в коде не нашёл — опечатка или создаёшь позже, чем читаешь."
         return "Ты используешь имя, которого в программе ещё нет."
@@ -92,6 +94,9 @@ def _runtime_plan(facts, first, source: str) -> str:
             return "Ты хотел посчитать числа, но в этот момент в переменной ещё строка. input() без int так и оставляет текст."
         return "Ты вызвал операцию с не тем типом — часто строка вместо числа или число вместо списка."
     if kind == "ValueError":
+        err_l = err.lower()
+        if "empty" in err_l and ("max" in err_l or "min" in err_l or "sequence" in err_l):
+            return "Ты вызвал max или min, а после отбора на этом тесте список оказался пустым. int() тут ни при чём."
         return "Ты хотел превратить текст в число. int() падает, если в строке несколько чисел или пусто — сначала split()."
     if kind == "ZeroDivisionError":
         return "Ты делишь одно на другое, и на этом тесте знаменатель оказался 0."
@@ -102,6 +107,18 @@ def _runtime_plan(facts, first, source: str) -> str:
     if kind == "AttributeError":
         return "Ты вызываешь метод, которого у этого объекта нет. Например, .split() есть у строки, не у числа."
     return "Программа дошла до выполнения и упала. Я посмотрел сообщение Python и строку, на которой это случилось."
+
+
+def _looks_like_accumulator(source: str, name: str) -> bool:
+    if not name:
+        return False
+    compact = re.sub(r"\s+", "", source)
+    return bool(
+        re.search(rf"{re.escape(name)}\s*\+=", source)
+        or re.search(rf"{re.escape(name)}\s*\*=", source)
+        or f"{name}+=" in compact
+        or f"{name}*=" in compact
+    )
 
 
 def _tle_plan(facts, tags: set[str]) -> str:
@@ -118,13 +135,13 @@ def _tle_plan(facts, tags: set[str]) -> str:
 
 def _plan(facts, problem: Problem, tags: set[str], blob: str) -> str:
     src = facts.source
-    if facts.constant_prints and not facts.has_loop and not facts.has_open and not facts.has_range:
+    if facts.constant_prints and not facts.has_loop and not facts.has_open and not facts.has_range and not facts.has_if:
         return "По коду видно: ты напечатал готовое число, как в примере."
     if facts.raw_input_add:
         return "Ты хотел сложить два введённых значения."
     if facts.has_split and not facts.has_int and facts.has_print:
         return "Ты хотел взять два числа из одной строки и сложить их."
-    if facts.has_input and not facts.has_int and facts.has_print:
+    if "integers_from_input" in tags and facts.has_input and not facts.has_int and facts.has_print:
         return "Ты хотел прочитать ввод и что-то с ним сделать. Сейчас input() остаётся строкой."
 
     if "ege1" in tags:
@@ -225,7 +242,7 @@ def _gap(facts, problem: Problem, outcome, tags: set[str], blob: str) -> str:
         return ""
     if outcome.format_only:
         return "Сами значения уже те — разъехались пробелы, регистр или лишнее слово вокруг ответа."
-    if outcome.off_by_one:
+    if range_error_supported(facts, problem, outcome):
         return "Ответ рядом: ошибка на единицу. Часто виноват range без +1 или индекс на один шаг дальше."
     if outcome.sign_only:
         return "Модуль числа верный, знак — нет. Проверь abs и что просят: сумму, максимум или модуль."

@@ -61,10 +61,9 @@ def explain_result(problem: Problem, result: GradeResult, source: str = "") -> E
     if first.verdict == "TLE":
         return Explanation(
             headline="Программа думает слишком долго",
-            what=f"Тест {first.index + 1} не уложился во время. Проверяльщик остановил программу, чтобы она не зависла навсегда.",
-            why="Чаще всего виноват бесконечный while, слишком большой перебор или рекурсия без памяти.",
-            how=_how_from_hint(hint)
-            or "Найди цикл, который никогда не заканчивается, или сузь перебор. В №16 и №23 почти всегда нужен @lru_cache или массив.",
+            what=_tle_what(first),
+            why=_tle_why(problem),
+            how=_how_from_hint(hint) or _tle_how(problem),
             line=first.error_line or (hint.line if hint else None),
             kind="runtime",
         )
@@ -90,15 +89,29 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     if first.error and not first.hidden:
         what += f" Python сказал: {first.error}."
 
+    if kind in {"IndexError", "EOFError"}:
+        concrete = _concrete_hint(hint_list, kind)
+        if concrete is not None:
+            return Explanation(
+                headline=concrete.title,
+                what=what,
+                why=concrete.detail,
+                how=_how_from_hint(concrete) or _how_from_detail(concrete) or concrete.detail,
+                line=line or concrete.line,
+                kind=concrete.kind or "runtime",
+            )
+
     if kind == "NameError":
         why = (
             f"Имени `{name}` ещё нет. " if name else "Используется имя, которого нет. "
         ) + "Либо опечатка, либо переменную создают позже, чем читают."
-        how = (
-            f"Найди `{name}`{where}: либо исправь опечатку, либо создай переменную выше, например `{name} = int(input())`."
-            if name
-            else "Посмотри строку с ошибкой: это имя должно появиться раньше."
+        how = _name_how(name, source, where)
+        headline = (
+            "Нет начального значения накопителя"
+            if "накопител" in how
+            else "Имя ещё не создано"
         )
+        return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind="runtime")
     elif kind == "IndexError":
         why = "Обращение к элементу за границей списка. Индексы идут с 0 до len(список) − 1."
         how = _index_how(source, problem)
@@ -114,7 +127,7 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     elif kind == "TypeError":
         why = "Операция вызвана не с тем типом. Часто это строка вместо числа или минус между строками."
         how = _type_how(source, first.error or "")
-        headline = "input() остался строкой" if "int(input())" in how or "map(int" in how else "Минус между строками" if how.startswith("Замени `-`") else "Программа упала"
+        headline = "input() остался строкой" if "int(" in how or "map(int" in how or "строк" in how else "Минус между строками" if "Минус" in how else "Программа упала"
         return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind="runtime")
     elif kind == "ValueError":
         precise = next(
@@ -136,9 +149,36 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
                 line=line,
                 kind="runtime",
             )
+        err = (first.error or "").lower()
+        empty = next(
+            (
+                item
+                for item in hint_list
+                if item and ("пуст" in f"{item.title} {item.detail}".lower() or "max/min" in (item.title or "").lower())
+            ),
+            None,
+        )
+        if "empty" in err and ("max" in err or "min" in err or "sequence" in err):
+            why = (
+                empty.detail
+                if empty
+                else "max или min вызвали от пустого набора. На этом тесте после отбора не осталось ни одного элемента — это видно по сообщению Python, а не по догадке про int()."
+            )
+            how = _how_from_hint(empty) or (
+                "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."
+            )
+            return Explanation(
+                headline=empty.title if empty else "max/min от пустого списка",
+                what=what,
+                why=why,
+                how=how,
+                line=line,
+                kind="runtime",
+            )
         why = "Значение нельзя преобразовать. int() падает, если в строке не одно число — например «2 3» или пустая строка."
         how = _value_how(source, problem)
-        if how.startswith("Замени"):
+        split_src = source.replace(" ", "")
+        if "split(';')" in split_src or 'split(";")' in source or "split(',')" in split_src or 'split(",")' in source:
             return Explanation(
                 headline="Неверный разделитель",
                 what=what,
@@ -214,16 +254,16 @@ _GENERIC_RUNTIME = frozenset({
 
 def _type_how(source: str, error: str) -> str:
     if "str" in error and re.search(r"operand type\(s\) for -", error):
-        return "Замени `-` на `+`."
+        return "Минус в Python не работает со строками. Какая операция нужна, если складывают два числа?"
     if "string formatting" in error or "not all arguments converted" in error:
-        return "Замени `input() % ...` на `int(input()) % ...`."
+        return "`input()` даёт текст. Какой тип нужен, чтобы делать `%` как с числом?"
     if re.search(r"=\s*input\(\)\.split\(\)", source):
-        return "Замени `input().split()` на `map(int, input().split())`."
+        return "`split()` режет строку на куски текста. Как превратить эти куски в числа до арифметики?"
     wrapped = re.search(r"(?<![\w])int\s*\(\s*input\s*\(", source) or "map(int" in source
     if "input()" in source and not wrapped:
         if "split" in source:
-            return "Замени `input().split()` на `map(int, input().split())`."
-        return "Замени `input()` на `int(input())`."
+            return "`split()` режет строку на куски текста. Как превратить эти куски в числа до арифметики?"
+        return "`input()` возвращает строку. Какая функция делает из неё целое число?"
     return "Оберни строку в `int(...)` перед арифметикой."
 
 
@@ -231,13 +271,13 @@ def _value_how(source: str, problem: Problem | None) -> str:
     files = " ".join(problem.files) if problem is not None else ""
     statement = (problem.statement if problem is not None else "").lower()
     if ("split(';')" in source or 'split(";")' in source) and ".csv" not in files and "csv" not in statement:
-        return "Замени `split(';')` на `split()`."
+        return "В этой задаче числа разделены пробелами. Какой split нужен, если разделитель — пробел?"
     if "split(',')" in source or 'split(",")' in source:
         if ".csv" in files or "csv" in statement:
-            return "Замени `split(',')` на `split(';')`."
-        return "Замени `split(',')` на `split()`."
+            return "Посмотри разделитель в файле: часто это точка с запятой, не запятая."
+        return "Посмотри пример ввода: чем разделены числа в одной строке?"
     if "int(input())" in source.replace(" ", "") and "split" not in source:
-        return "Замени `int(input())` на `a, b = map(int, input().split())`."
+        return "`int(input())` ждёт одно число в строке. Если в строке несколько чисел, что сделать со строкой раньше?"
     return "Если в строке несколько чисел — сначала split(), потом map(int, ...). int(input()) подходит только для одного числа в строке."
 
 
@@ -263,21 +303,7 @@ def _recursion_how(source: str) -> str:
 
 def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint: Hint | None) -> Explanation:
     visible = not first.hidden
-    if visible:
-        got = (first.got or "").strip() or "ничего"
-        exp = (first.expected or "").strip() or "ответ из условия"
-        stdin = (first.stdin or "").strip()
-        what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
-        if stdin and not stdin.startswith("[файл"):
-            what += f" Ввод был: `{_short(stdin)}`."
-        elif stdin.startswith("[файл"):
-            what += " Данные берутся из файла задачи."
-    else:
-        what = (
-            f"Тест {first.index + 1} скрытый — это полный набор из условия, эталон ученику не показываем. "
-            "Примеры могли пройти, а настоящий ответ задачи — нет."
-        )
-
+    what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
     how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
     headline = hint.title if hint else "Ответ не тот"
@@ -286,16 +312,91 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind=kind)
 
 
+def _wa_what(result: GradeResult, first: TestResult) -> str:
+    if not first.hidden:
+        got = (first.got or "").strip() or "ничего"
+        exp = (first.expected or "").strip() or "ответ из условия"
+        stdin = (first.stdin or "").strip()
+        what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
+        if stdin and not stdin.startswith("[файл"):
+            what += f" Ввод был: `{_short(stdin)}`."
+        elif stdin.startswith("[файл"):
+            what += " Данные берутся из файла задачи."
+        return what
+
+    visible = [item for item in result.tests if not item.hidden]
+    passed = [item for item in visible if item.verdict == "OK"]
+    failed = [item for item in visible if item.verdict != "OK"]
+    if passed and not failed:
+        return (
+            f"Открытые примеры прошли, а скрытый тест {first.index + 1} — нет. "
+            "Эталон скрытой проверки ученику не показываем."
+        )
+    if failed:
+        return (
+            f"Уже открытый тест не сошёлся; скрытый тест {first.index + 1} это подтверждает. "
+            "Точный скрытый ввод не показываем."
+        )
+    return (
+        f"Скрытый тест {first.index + 1} не пройден. "
+        "Открытого примера с тем же вводом нет, поэтому не утверждаю, что «примеры прошли»."
+    )
+
+
 def _how_from_detail(hint: Hint | None) -> str:
+    # Keep the one-line `advice` from later main (ege8 / «замени X на Y»).
+    # Do not copy the whole hint detail as a finished recipe.
     advice = getattr(hint, "advice", "") if hint else ""
     if advice:
-        return "Сделай именно это: " + advice.rstrip(".") + "."
-    if not hint or not (hint.detail or "").strip():
-        return ""
-    detail = hint.detail.strip()
-    if detail.endswith("."):
-        detail = detail[:-1]
-    return "Сделай именно это: " + detail + ". Остальное в программе не ломай."
+        return advice.rstrip(".") + "."
+    return ""
+
+
+def _tle_what(first: TestResult) -> str:
+    where = f" на строке {first.error_line}" if first.error_line else ""
+    text = f"Тест {first.index + 1} не уложился во время{where}. Проверяльщик остановил программу, чтобы она не зависла."
+    if first.hidden:
+        text += " Ввод этого теста скрытый — не называю конкретное значение, на котором зациклилось."
+    return text
+
+
+def _tle_why(problem: Problem) -> str:
+    tags = set(problem.tags)
+    if "ege16" in tags or "ege23" in tags:
+        return "На больших значениях одни и те же ветки пересчитываются снова. Часто не хватает памяти @lru_cache или массива."
+    if "ege25" in tags:
+        return "Цикл, похоже, слишком широкий. В №25 маску обычно собирают, а не проверяют каждое число до огромной границы."
+    return "Чаще всего виноват while, который не меняет переменную, или слишком большой перебор. Это типичная причина, не доказанный номер строки."
+
+
+def _tle_how(problem: Problem) -> str:
+    tags = set(problem.tags)
+    if "ege16" in tags or "ege23" in tags:
+        return "Проверь, есть ли выход из рекурсии, и запомни уже посчитанные значения: @lru_cache или массив снизу вверх."
+    return (
+        "Найди цикл, который может не закончиться. Проверь крайние значения вроде 0 и 1 на бумаге: "
+        "меняется ли переменная на каждом шаге?"
+    )
+
+
+def _name_how(name: str, source: str, where: str) -> str:
+    if not name:
+        return "Посмотри строку с ошибкой: это имя должно появиться раньше."
+    compact = re.sub(r"\s+", "", source)
+    if re.search(rf"{re.escape(name)}\s*\+=", source) or f"{name}+=" in compact:
+        return (
+            f"Имя `{name}`{where} используется как накопитель суммы. "
+            f"Ему нужно начальное значение до цикла — обычно `{name} = 0`, а не новое чтение ввода."
+        )
+    if re.search(rf"{re.escape(name)}\s*\*=", source) or f"{name}*=" in compact:
+        return (
+            f"Имя `{name}`{where} используется как накопитель произведения. "
+            f"Ему нужно начальное значение до цикла — обычно `{name} = 1`."
+        )
+    return (
+        f"Найди `{name}`{where}: либо исправь опечатку, либо создай переменную выше. "
+        "Посмотри, это чтение ввода или накопитель в цикле?"
+    )
 
 
 def _ege17_how(problem: Problem) -> str:
@@ -358,11 +459,12 @@ def _hint_about(hint: Hint | None, words: tuple[str, ...]) -> Hint | None:
 def _how_from_hint(hint: Hint | None) -> str:
     if not hint:
         return ""
-    title = hint.title
-    for key, text in HOW_BY_TITLE:
-        if key.lower() in title.lower():
-            return text
-    return ""
+    title = (hint.title or "").lower()
+    matches = [(key, text) for key, text in HOW_BY_TITLE if key.lower() in title]
+    if not matches:
+        return ""
+    matches.sort(key=lambda item: len(item[0]), reverse=True)
+    return matches[0][1]
 
 
 def _syntax_how(explanation: str, line: int | None) -> str:
@@ -442,6 +544,22 @@ HOW_BY_TITLE = [
     ("нули кода", "Пиши `format(alphabet.index(ch), '02b')`. У A код 00, не 0."),
     ("стала числом", "Режь строку по два символа: `alphabet[int(bits[i:i + 2], 2)]`, где `alphabet = 'ABCD'`."),
     ("строка из файла", "Прочитай строку из файла: `s = open('24.txt').read().strip()`. Затем пройди её слева направо и обновляй длину текущей цепочки и максимум."),
+    ("ответ записан константой", "Число в print не должно быть готовым ответом. От каких данных в условии должен зависеть результат?"),
+    (
+        "два числа",
+        "В ответе должно быть два числа через пробел, как просят в условии. Что печатать первым — количество или экстремум?",
+    ),
+    ("ровно одно", "«Ровно одно» значит, что признаки разные: один истинный, другой нет. Чем это отличается от or? В конце нужен 1 или 0, не True/False."),
+    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Abba», если сравнивать как есть?"),
+    ("не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?"),
+    ("длина списка, не уникальные", "Сравни, сколько чисел во вводе и сколько среди них разных. Какая структура в Python убирает повторы?"),
+    ("max/min от пустого", "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."),
+    ("не хватает условия", "Формулировки нет — школьный шаблон ошибки не выбираю. Сверь вывод с ожидаемым без догадки про range."),
+    ("произведение начато с нуля", "Произведение с нуля всегда остаётся нулём. Какое стартовое значение не затирает умножение?"),
+    ("не прочитана первая строка", "Сверь формат: сколько строк во вводе и сколько раз вызывается input()? Первая строка часто — это N, а не сами числа."),
+    ("дубликаты максимума", "Если наибольшее число встречается дважды, второй с конца элемент списка снова оно. Чем множество отличается от списка с повторами?"),
+    ("високосном годе and вместо or", "«Делится на 4 и не на 100, либо на 400». Где в этом правиле or, а где and? Проверь 2000 и 1900."),
+    ("print стоит внутри цикла", "print с тем же отступом, что for/while, выполнится один раз. С отступом внутрь — на каждом круге. Куда его поставить, чтобы ответ напечатался один раз?"),
     ("не делится", "Добавь в if все «не делится на …» из условия: `x % k != 0` для каждого такого k."),
     ("нет проверки", "Допиши в if недостающую проверку из условия. Не выкидывай те, что уже стоят."),
 
@@ -453,13 +571,13 @@ HOW_BY_TITLE = [
     ("формат", "Печатай ровно то, что в примере: те же пробелы, регистр, без подписи «ответ:»."),
     ("напечатан список", "Вместо print(список) напиши print(*список) — числа через пробел, без скобок."),
     ("ошибка на единицу", "В вызове range допиши конец: range(1, n + 1) или range(A, B + 1), чтобы последнее значение вошло."),
-    ("range не включает N", "Замени `range(n)` на `range(1, n + 1)`."),
+    ("range не включает N", "range(n) даёт 0 … n-1. Если само N должно войти, какой второй аргумент нужен?"),
     ("файл не открывается", "Данные в файле. Напиши open('17.txt') или имя файла из условия — проверяльщик подставит его сам."),
     ("разделитель", "Посмотри файл: если числа через `;`, пиши split(';'). Если через пробел — split() без аргументов."),
     ("пары должны быть соседними", "В №17 пара — data[i] и data[i+1]. Не бери combinations всех элементов."),
     ("все пары, не соседние", "Один проход: for i in range(len(data) - 1). Два вложенных for дают все пары, это другая задача."),
-    ("стоит and вместо or", "Замени `and` на `or`."),
-    ("не доходит до n", "Замени `range(1, n)` на `range(1, n + 1)`."),
+    ("стоит and вместо or", "and оставляет только случаи, где оба условия сразу истинны. Если нужны числа, кратные 3 или 5, какой союз подходит?"),
+    ("не доходит до n", "range(1, n) останавливается на n-1. Если n само входит в произведение или сумму, где должна быть остановка?"),
     ("стоит and", "«Хотя бы одно» — это or. and оставляет только случаи, где условие у обоих сразу."),
     ("стоит or", "«Оба» — это and. or наберёт лишние пары."),
     ("последняя цифра без abs", "Для отрицательных пиши abs(x) % 10, иначе -17 % 10 в Python даст не 7."),
@@ -514,8 +632,8 @@ HOW_BY_TITLE = [
 def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> GradeResult:
     """Count the attempt and encourage one changed step on later tries.
 
-    ``how`` stays the single next step: retry advice is shown beside it, not
-    glued into it, so the child can tell the instruction from the praise.
+    ``how`` stays the single next step. Retry advice lives in ``retry``, not
+    in ``thought``, so the card does not replace a diagnosis with a nudge.
     """
     from checker.topics import retry_how
 
@@ -523,5 +641,5 @@ def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> Gra
     if result.explanation is not None:
         retry = retry_how(problem, result.tries, result.status)
         if retry:
-            result.explanation.thought = retry
+            result.explanation.retry = retry
     return result
