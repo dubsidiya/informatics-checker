@@ -848,6 +848,67 @@ class HiddenPayloadTests(unittest.TestCase):
         self.assertNotIn(secret_in, blob)
         self.assertIn("скрытый ответ", blob)
 
+    def test_hidden_sample_is_removed_and_other_teaching_words_stay(self):
+        """Hide the hidden input itself. Leave words that are not that input."""
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=2,
+            tests=[
+                TestResult(index=0, hidden=False, verdict="OK", stdin="1900", expected="NO", got="NO"),
+                TestResult(
+                    index=1,
+                    hidden=True,
+                    verdict="WA",
+                    stdin="Abba",
+                    expected="YES",
+                    got="NO",
+                ),
+            ],
+            public_corpus="Выведи YES или NO.\n1900\nNO",
+            explanation=Explanation(
+                headline="Регистр",
+                what="Слово «Анна» — учебный пример, не тест.",
+                why="Abba — палиндром. Проверь 1600 и 1900.",
+                how="полный набор, печатай YES или NO. range(1, n + 1). Нужно 8.",
+            ),
+            first_fail_index=1,
+        )
+        text = json.dumps(result.to_dict()["explanation"], ensure_ascii=False)
+        self.assertNotIn("Abba", text)
+        self.assertIn("скрытый ответ", text)
+        self.assertIn("Анна", text)
+        self.assertIn("1600", text)
+        self.assertIn("1900", text)
+        self.assertIn("набор", text)
+        self.assertIn("range(1, n + 1)", text)
+        self.assertIn("YES", text)
+        self.assertIn("Нужно 8", text)
+
+    def test_short_hidden_answer_quoted_as_data_is_hidden(self):
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=1,
+            tests=[
+                TestResult(index=0, hidden=True, verdict="WA", stdin="n", expected="8", got="7"),
+            ],
+            explanation=Explanation(
+                headline="нет",
+                what="Ожидалось 8, получилось 7.",
+                why="В формуле range(1, n + 1) единица не является ответом.",
+                how="Нужно 8.",
+            ),
+            first_fail_index=0,
+        )
+        text = json.dumps(result.to_dict()["explanation"], ensure_ascii=False)
+        self.assertNotIn("Ожидалось 8", text)
+        self.assertNotIn("Нужно 8", text)
+        self.assertIn("range(1, n + 1)", text)
+        self.assertIn("скрытый ответ", text)
+
 
 if __name__ == "__main__":
     unittest.main()

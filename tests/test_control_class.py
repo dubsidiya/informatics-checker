@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
@@ -21,6 +22,17 @@ CLASS_SIZE = 30
 SCHOOL_IP = "95.165.20.20"
 
 
+class _ClassServer(ThreadingHTTPServer):
+    """Listen backlog large enough for a whole class connecting at once.
+
+    The default queue of 5 resets the extra handshakes.  CI then reports
+    ConnectionResetError from test_thirty_students_hand_in_together.
+    """
+
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class ControlClassTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -32,7 +44,7 @@ class ControlClassTests(unittest.TestCase):
         reset_ready()
         from app import Handler
 
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.server = _ClassServer(("127.0.0.1", 0), Handler)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -47,6 +59,16 @@ class ControlClassTests(unittest.TestCase):
         Path(cls.tmp.name).unlink(missing_ok=True)
 
     def _request(self, method, path, body=None, cookie="", csrf="", timeout=30):
+        last_error = None
+        for attempt in range(4):
+            try:
+                return self._request_once(method, path, body, cookie, csrf, timeout)
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError) as exc:
+                last_error = exc
+                time.sleep(0.05 * (attempt + 1))
+        raise last_error
+
+    def _request_once(self, method, path, body, cookie, csrf, timeout):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         headers = {}
         payload = None
@@ -59,16 +81,20 @@ class ControlClassTests(unittest.TestCase):
         if csrf:
             headers["X-CSRF-Token"] = csrf
         headers["X-Forwarded-For"] = SCHOOL_IP
-        conn.request(method, path, body=payload, headers=headers)
-        response = conn.getresponse()
-        raw = response.read()
-        conn.close()
+        try:
+            conn.request(method, path, body=payload, headers=headers)
+            response = conn.getresponse()
+            raw = response.read()
+            headers_out = response.getheaders()
+            status = response.status
+        finally:
+            conn.close()
         text = raw.decode("utf-8")
         try:
             data = json.loads(text) if text else {}
         except json.JSONDecodeError:
             data = text
-        return response.status, response.getheaders(), data
+        return status, headers_out, data
 
     def _cookie(self, headers, name):
         for key, value in headers:

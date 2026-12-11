@@ -6,7 +6,7 @@ import unittest
 os.environ.setdefault("CHECKER_ENV", "test")
 os.environ.setdefault("CHECKER_RUNNER", "local")
 
-from checker.explain import deepen_explanation
+from checker.explain import deepen_explanation, reconcile_saved_explanation
 from checker.grade import grade_solution
 from checker.problems import get_problem
 
@@ -225,6 +225,148 @@ class RemainingExplanationTests(unittest.TestCase):
                     secret = (case.stdout or "").strip()
                     if len(secret) >= 4:
                         self.assertNotIn(secret, payload)
+
+
+class ExplanationAccuracyTests(unittest.TestCase):
+    def test_range_1_n_is_not_described_as_range_n(self):
+        result = grade_solution(
+            get_problem("sum-1-n"),
+            "n = int(input())\ns = 0\nfor i in range(1, n):\n    s += i\nprint(s)\n",
+        )
+        self.assertEqual(result.status, "fail")
+        shown = f"{result.explanation.why}\n{result.explanation.how}"
+        self.assertNotIn("Замени `range(n)`", shown)
+        self.assertNotIn("range(n) даёт", shown)
+        self.assertIn("range(1, n)", shown)
+        self.assertIn("range не включает N", result.explanation.headline)
+
+    def test_teaching_words_survive_hidden_tests(self):
+        palindrome = grade_solution(
+            get_problem("palindrome"),
+            "s = input()\nprint('YES' if s == s[::-1] else 'NO')\n",
+        )
+        text = json.dumps(palindrome.to_dict(), ensure_ascii=False)
+        self.assertIn("Анна", text)
+        self.assertNotIn("Abba", text)
+        self.assertNotIn("скрытый ответ", text)
+
+        leap = grade_solution(
+            get_problem("leap-year"),
+            "y = int(input())\n"
+            "if y % 4 == 0 and y % 100 != 0 and y % 400 == 0:\n"
+            "    print('YES')\n"
+            "else:\n"
+            "    print('NO')\n",
+        )
+        leap_text = json.dumps(leap.to_dict(), ensure_ascii=False)
+        self.assertIn("1600", leap_text)
+        self.assertIn("1900", leap_text)
+        self.assertNotIn("2000", leap_text)
+        self.assertNotIn("скрытый ответ", leap_text)
+
+    def test_hidden_samples_stay_out_of_real_reviews(self):
+        import re
+
+        for problem_id, source in (
+            ("palindrome", "s = input()\nprint('YES' if s == s[::-1] else 'NO')\n"),
+            ("leap-year", "y = int(input())\nprint('NO')\n"),
+            ("sum-1-n", "print(0)\n"),
+            ("ege17-271", "print(0)\n"),
+            ("pair-sum", "print(0)\n"),
+            ("even-odd", "print(0)\n"),
+            ("count-vowels", "print(0)\n"),
+        ):
+            problem = get_problem(problem_id)
+            result = grade_solution(problem, source)
+            blob = json.dumps(result.to_dict(), ensure_ascii=False)
+            visible = "\n".join(
+                [
+                    problem.statement,
+                    problem.input_format,
+                    problem.output_format,
+                    problem.title,
+                ]
+                + [example.stdin + "\n" + example.stdout for example in problem.examples]
+                + [
+                    (case.stdin or "") + "\n" + (case.stdout or "")
+                    for case in problem.tests
+                    if not case.hidden
+                ]
+            )
+            for case in problem.tests:
+                if not case.hidden:
+                    continue
+                for secret in ((case.stdin or "").strip(), (case.stdout or "").strip()):
+                    if len(secret) < 2 or secret in visible or "\n" in secret:
+                        continue
+                    with self.subTest(problem_id=problem_id, secret=secret[:40]):
+                        if secret.lstrip("-").isdigit() and len(secret.lstrip("-")) <= 2:
+                            self.assertNotIn(f"«{secret}»", blob)
+                            self.assertNotIn(f"нужно {secret}", blob.lower())
+                        else:
+                            self.assertIsNone(
+                                re.search(rf"(?<![\w]){re.escape(secret)}(?![\w])", blob),
+                                blob,
+                            )
+
+    def test_named_school_mistakes(self):
+        cases = [
+            ("count-vowels", "s = input().lower()\nprint(sum(ch in 'aeiou' for ch in s))\n", "латин"),
+            ("digit-sum", "n = int(input())\nprint(n % 10)\n", "цифр"),
+            ("last-digit", "n = int(input())\nprint(n // 10)\n", "10"),
+            ("gcd-two", "a, b = map(int, input().split())\nprint(min(a, b))\n", "нод"),
+            ("to-binary", "n = int(input())\nprint(bin(n))\n", "0b"),
+            ("reverse-digits", "n = int(input())\nprint(str(n)[::-1])\n", "строк"),
+            ("prefix-sum", "n = int(input())\na = list(map(int, input().split()))\nprint(sum(a))\n", "префикс"),
+            ("repeat-string", "s = input()\nk = int(input())\nprint(s + str(k))\n", "повтор"),
+            ("min-of-n", "n = int(input())\na = list(map(int, input().split()))\nprint(max(a))\n", "минимум"),
+            ("count-even", "n = int(input())\na = list(map(int, input().split()))\nprint(sum(x % 2 for x in a))\n", "нечёт"),
+            ("abs-diff", "a, b = map(int, input().split())\nprint(a - b)\n", "модул"),
+            (
+                "school-grade",
+                "n = int(input())\nprint(2 if n < 51 else 3 if n < 70 else 4 if n < 90 else 5)\n",
+                "50",
+            ),
+        ]
+        for problem_id, source, needle in cases:
+            with self.subTest(problem_id=problem_id):
+                result = grade_solution(get_problem(problem_id), source)
+                self.assertEqual(result.status, "fail")
+                blob = _blob(result).lower()
+                self.assertIn(needle, blob)
+                self.assertNotIn("на этом тесте получается другое число", blob)
+                self.assertNotIn("пройди пример из условия вручную", blob)
+                self.assertNotIn("скрытый ответ", json.dumps(result.to_dict(), ensure_ascii=False))
+
+    def test_factorial_names_the_accumulator(self):
+        result = grade_solution(
+            get_problem("factorial"),
+            "n = int(input())\nf = 0\nfor i in range(1, n + 1):\n    f *= i\nprint(f)\n",
+        )
+        self.assertIn("`f`", result.explanation.how)
+        self.assertNotIn("`p`", result.explanation.how)
+
+    def test_saved_range_line_is_rewritten_for_the_real_code(self):
+        saved = {
+            "headline": "range не включает N",
+            "why": "Замени `range(n)` на `range(1, n + 1)`.",
+            "how": "range(n) даёт 0 … n-1. Если само N должно войти, какой второй аргумент нужен?",
+        }
+        fixed = reconcile_saved_explanation(
+            "n = int(input())\nfor i in range(1, n):\n    pass\n",
+            saved,
+        )
+        self.assertNotIn("Замени `range(n)`", fixed["why"])
+        self.assertIn("range(1, n)", fixed["why"])
+        self.assertNotIn("range(n) даёт", fixed["how"])
+
+        unrelated = reconcile_saved_explanation("print(1)\n", dict(saved))
+        self.assertNotIn("range(n)", unrelated["why"])
+        self.assertNotIn("range(n)", unrelated["how"])
+        self.assertNotEqual(unrelated["headline"], "range не включает N")
+
+        kept = reconcile_saved_explanation("for i in range(n):\n    pass\n", dict(saved))
+        self.assertIn("Замени `range(n)`", kept["why"])
 
 
 if __name__ == "__main__":

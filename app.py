@@ -58,6 +58,8 @@ from checker.store import (
     latest_attempt,
     latest_control_records,
     list_attempts,
+    present_attempt,
+    present_attempts,
     finish_control_sitting,
     get_control_sitting,
     get_control_sitting_by_client,
@@ -159,6 +161,9 @@ def _fingerprint() -> str:
 
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    # A class of thirty pupils hits the server together.  The default listen
+    # backlog of 5 resets the extra connections (ConnectionResetError in CI).
+    request_queue_size = 128
     daemon_threads = True
 
     def __init__(self, addr, handler, thread_limit: int = 32):
@@ -852,11 +857,13 @@ class Handler(SimpleHTTPRequestHandler):
             student_id = (query.get("student_id") or [""])[0] or None
             problem_id = (query.get("problem_id") or [""])[0]
             self._send_json(
-                list_attempts(
-                    student=student,
-                    problem_id=problem_id,
-                    student_id=student_id,
-                    include_code=True,
+                present_attempts(
+                    list_attempts(
+                        student=student,
+                        problem_id=problem_id,
+                        student_id=student_id,
+                        include_code=True,
+                    )
                 ),
                 head=method == "HEAD",
             )
@@ -870,7 +877,7 @@ class Handler(SimpleHTTPRequestHandler):
                 attempt = get_attempt(int(raw_id))
             except ValueError:
                 attempt = None
-            self._send_attempt(attempt, "Попытка не найдена", method)
+            self._send_attempt(present_attempt(attempt), "Попытка не найдена", method)
             return
         if path == "/api/teacher/latest":
             if not self._teacher():
@@ -884,7 +891,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if (student or student_id) and problem_id
                 else None
             )
-            self._send_attempt(attempt, "Попыток нет", method)
+            self._send_attempt(present_attempt(attempt), "Попыток нет", method)
             return
         if path == "/api/teacher/solution-views":
             if not self._teacher():

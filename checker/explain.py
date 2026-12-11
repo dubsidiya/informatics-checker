@@ -8,8 +8,18 @@ from checker.models import Explanation, GradeResult, Hint, Problem, TestResult
 def attach_explanation(problem: Problem, result: GradeResult, source: str = "") -> GradeResult:
     from checker.intent import apply_intent
 
+    result.public_corpus = _public_corpus(problem)
     result.explanation = explain_result(problem, result, source)
     return apply_intent(problem, result, source)
+
+
+def _public_corpus(problem: Problem) -> str:
+    """Text the student already sees, so it is not a hidden secret."""
+    parts = [problem.statement, problem.input_format, problem.output_format, problem.title]
+    for example in problem.examples:
+        parts.append(example.stdin)
+        parts.append(example.stdout)
+    return "\n".join(part for part in parts if part)
 
 
 def explain_result(problem: Problem, result: GradeResult, source: str = "") -> Explanation:
@@ -175,7 +185,7 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
                 line=line,
                 kind="runtime",
             )
-        why = "Значение нельзя преобразовать. int() падает, если в строке не одно число — например «2 3» или пустая строка."
+        why = "Значение нельзя преобразовать. int() падает, если в строке не одно число, а несколько, или строка пустая."
         how = _value_how(source, problem)
         split_src = source.replace(" ", "")
         if "split(';')" in split_src or 'split(";")' in source or "split(',')" in split_src or 'split(",")' in source:
@@ -305,7 +315,7 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     visible = not first.hidden
     what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
-    how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
+    how = _how_from_detail(hint) or _how_from_hint(hint) or _generic_how(problem, visible)
     headline = hint.title if hint else "Ответ не тот"
     kind = hint.kind if hint else "logic"
     line = hint.line if hint else None
@@ -531,7 +541,7 @@ HOW_BY_TITLE = [
     ("нужны пробелы", "Замени `split(';')` или `split(',')` на `split()` без аргументов."),
     ("потеряно not", "Замени `and y` на `and not y`."),
     ("чтение не до нуля", "Замени цикл на `while x != 0:` и после прибавления или умножения снова напиши `x = int(input())`."),
-    ("произведение начато с нуля", "Замени `p = 0` на `p = 1`."),
+    ("произведение начато с нуля", "Произведение с нуля всегда остаётся нулём. Какое стартовое значение не затирает умножение?"),
     ("только первый делитель", "Убери `break` после `print(i)`."),
     ("считаются с единицы", "Замени `range(1, x + 1)` на `range(2, x + 1)`."),
     ("оставлены нечётные", "Замени `x % 2 == 1` на `x % 2 == 0`."),
@@ -550,15 +560,34 @@ HOW_BY_TITLE = [
         "В ответе должно быть два числа через пробел, как просят в условии. Что печатать первым — количество или экстремум?",
     ),
     ("ровно одно", "«Ровно одно» значит, что признаки разные: один истинный, другой нет. Чем это отличается от or? В конце нужен 1 или 0, не True/False."),
-    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Abba», если сравнивать как есть?"),
+    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Анна», если сравнивать как есть?"),
     ("не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?"),
     ("длина списка, не уникальные", "Сравни, сколько чисел во вводе и сколько среди них разных. Какая структура в Python убирает повторы?"),
     ("max/min от пустого", "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."),
     ("не хватает условия", "Формулировки нет — школьный шаблон ошибки не выбираю. Сверь вывод с ожидаемым без догадки про range."),
-    ("произведение начато с нуля", "Произведение с нуля всегда остаётся нулём. Какое стартовое значение не затирает умножение?"),
+    ("считаются латинские гласные", "В условии русские гласные: аеёиоуыэюя, вместе с заглавными. Набор aeiou на слове «привет» даёт 0. С каким набором ты сравниваешь букву?"),
+    ("нет списка русских гласных", "Заведи набор аеёиоуыэюя и заглавные буквы и считай вхождения. Без списка гласных считать нечего."),
+    ("взята только последняя цифра", "n % 10 — это одна цифра, не сумма всех. Как пройти по каждой цифре: циклом % 10 и // 10 или по str(n)?"),
+    ("цифры числа не разбираются", "Цифры числа берут циклом: цифра = n % 10, затем n //= 10. Либо идут по строке str(n)."),
+    ("взято // 10 вместо % 10", "// 10 отбрасывает последнюю цифру. Остаток от деления на 10 — это как раз последняя цифра. Какая операция даёт остаток?"),
+    ("последняя цифра не выделена", "Последняя цифра — это n % 10. Если число отрицательное, бери abs(n) % 10."),
+    ("взяли min вместо нод", "min(12, 18) равно 12, а наибольший общий делитель равен 6. Чем алгоритм Евклида отличается от минимума?"),
+    ("нет алгоритма евклида", "Пока второе число не ноль, заменяй пару (a, b) на (b, a % b). Либо вызови math.gcd."),
+    ("печатается префикс 0b", "bin(5) печатает 0b101. В ответе нужны только цифры, без приставки 0b. Что отрезает срез [2:]?"),
+    ("нет перевода в двоичную запись", "Либо bin(n)[2:], либо собирай остатки n % 2 и переверни строку. Для нуля ответ — 0."),
+    ("перевёрнута строка, не число", "str(120)[::-1] — это текст «021». Ведущий ноль пропадёт, если превратить строку в число. Какая функция это делает?"),
+    ("цифры не переставляются", "Либо int(str(n)[::-1]), либо копи число: result = result * 10 + n % 10, пока n не станет нулём."),
+    ("напечатана одна сумма, не префиксы", "Нужна нарастающая сумма на каждом шаге: 1 2 3 4 превращается в 1 3 6 10, а не в одно число."),
+    ("строка складывается, а не повторяется", "Плюс склеивает строку и текст числа: «hi» + «3» даёт hi3. Какая операция повторяет строку K раз?"),
+    ("ищется максимум, не минимум", "В условии нужно наименьшее число, а в коде вызывается max. Какая функция ищет минимум?"),
+    ("ищется минимум, не максимум", "В условии нужно наибольшее число, а в коде вызывается min. Какая функция ищет максимум?"),
+    ("считаются нечётные", "x % 2 равно 1 у нечётных чисел. Чтобы оставить чётные, что должно стоять рядом с % 2?"),
+    ("нет модуля разности", "a − b бывает отрицательным, а в ответе нужен модуль. Какая функция убирает знак?"),
+    ("не все границы оценки", "Сверь пороги по одному: меньше 50 — это 2, 50 уже 3, от 70 — это 4, от 90 — это 5. Какой порог в коде не тот?"),
+    ("граница 50 сдвинута", "50 баллов — это уже оценка 3, не 2. Какое сравнение ставит 2 только строго меньше 50?"),
     ("не прочитана первая строка", "Сверь формат: сколько строк во вводе и сколько раз вызывается input()? Первая строка часто — это N, а не сами числа."),
     ("дубликаты максимума", "Если наибольшее число встречается дважды, второй с конца элемент списка снова оно. Чем множество отличается от списка с повторами?"),
-    ("високосном годе and вместо or", "«Делится на 4 и не на 100, либо на 400». Где в этом правиле or, а где and? Проверь 2000 и 1900."),
+    ("високосном годе and вместо or", "«Делится на 4 и не на 100, либо на 400». Где в этом правиле or, а где and? Проверь 1600 и 1900."),
     ("print стоит внутри цикла", "print с тем же отступом, что for/while, выполнится один раз. С отступом внутрь — на каждом круге. Куда его поставить, чтобы ответ напечатался один раз?"),
     ("не делится", "Добавь в if все «не делится на …» из условия: `x % k != 0` для каждого такого k."),
     ("нет проверки", "Допиши в if недостающую проверку из условия. Не выкидывай те, что уже стоят."),
@@ -643,3 +672,60 @@ def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> Gra
         if retry:
             result.explanation.retry = retry
     return result
+
+
+_REPLACE_RANGE_N = re.compile(
+    r"Замени\s+`?range\(n\)`?\s+на\s+`?range\(1,\s*n\s*\+\s*1\)`?\.?"
+)
+_DESCRIBE_RANGE_N = re.compile(
+    r"range\(n\)\s+даёт\s+0\s*[…\.]\s*n-1\.\s*Если само N должно войти, какой второй аргумент нужен\?"
+)
+_OPEN_END_WHY = (
+    "range(1, n) останавливается на n−1, поэтому само N в сумму не входит. "
+    "Конец нужно сдвинуть: range(1, n + 1)."
+)
+_OPEN_END_HOW = "При n = 5 какие числа даёт range(1, n)? Входит ли 5, если складывать нужно до N?"
+
+
+def reconcile_saved_explanation(code: str, explanation: dict | None) -> dict | None:
+    """Drop a saved «замени range(n)» line when this program has no range(n).
+
+    Old attempts stored that sentence for every range without n + 1, including
+    range(1, n) and programs that do not use range at all.
+    """
+    if not isinstance(explanation, dict):
+        return explanation
+    compact = re.sub(r"\s+", "", re.sub(r"#.*", "", code or ""))
+    has_range_n = bool(re.search(r"range\(n\)|range\(0,n\)", compact))
+    if has_range_n:
+        return explanation
+    has_open_end = "range(1,n)" in compact and "n+1" not in compact
+    out = dict(explanation)
+    fields = (
+        "headline",
+        "what",
+        "why",
+        "how",
+        "thought",
+        "question",
+        "mentor",
+        "mentor_reason",
+        "retry",
+        "self_check",
+        "next_step",
+    )
+    for key in fields:
+        text = out.get(key)
+        if not isinstance(text, str) or "range(n)" not in text:
+            continue
+        if has_open_end:
+            text = _REPLACE_RANGE_N.sub(_OPEN_END_WHY, text)
+            text = _DESCRIBE_RANGE_N.sub(_OPEN_END_HOW, text)
+        else:
+            text = _REPLACE_RANGE_N.sub("", text)
+            text = _DESCRIBE_RANGE_N.sub("", text)
+            text = re.sub(r"[ \t]{2,}", " ", text).strip(" \n")
+        out[key] = text
+    if not has_open_end and out.get("headline") == "range не включает N" and "range(" not in compact:
+        out["headline"] = "Ответ не совпал с условием"
+    return out

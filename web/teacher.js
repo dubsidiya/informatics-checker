@@ -313,7 +313,7 @@ function renderClassroom() {
         <tbody>${controlShown.map((item) => {
           const passed = item.status === "ok";
           return `<tr>
-            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button>${item.same_name ? `<small class="twin-mark">отдельный ученик с тем же именем</small>` : ""}</td>
             <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
             <td>${item.passed} из ${item.total}</td>
             <td>${item.percent}%</td>
@@ -370,6 +370,29 @@ function controlDifficulty(rows) {
     .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
 }
 
+function renderPhoneJournal(rowsData, cols) {
+  const cards = rowsData.map((student) => {
+    const twin = student.display_name && student.display_name !== student.name
+      ? `<p class="twin-mark">отдельный ученик с тем же именем</p>`
+      : "";
+    const tasks = cols.map((problem) => {
+      const cell = student.problems[problem.id];
+      if (!cell || (colMode === "help" && cell.best_status === "ok")) return "";
+      const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
+      const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
+      const attemptId = cell.best_attempt_id || cell.attempt_id;
+      return `<li><button type="button" class="phone-task ${klass}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}"><span>${escapeHtml(problem.title)}</span><b>${label}</b><small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small></button></li>`;
+    }).join("");
+    return `<article class="phone-student">
+      <h3><button type="button" class="phone-name" data-student="${escapeHtml(student.name)}">${escapeHtml(student.name)}</button></h3>
+      ${twin}
+      <p class="muted">${topicScore(student)}</p>
+      <ul>${tasks}</ul>
+    </article>`;
+  }).join("");
+  grid.innerHTML = `<div class="phone-journal">${cards}</div>`;
+}
+
 function topicScore(student) {
   if (topicFilter === "все") return `${student.solved} сдано · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
   const ids = problems.filter((item) => item.topic === topicFilter).map((item) => item.id);
@@ -392,10 +415,15 @@ function renderGrid() {
     grid.innerHTML = `<p class="muted">Нет задач в этом фильтре. Переключи «Все задачи» или сбрось поиск.</p>`;
     return;
   }
+  const phone = window.matchMedia("(max-width: 820px)").matches;
+  if (phone) {
+    renderPhoneJournal(rowsData, cols);
+    return;
+  }
   const head = cols.map((problem) => `<th title="${escapeHtml(problem.title)}">${escapeHtml(problem.title)}</th>`).join("");
   const viewCounts = new Map();
   for (const item of solutionViews.filter((item) => inPeriod(item.ts))) {
-    const key = `${item.student}\u0000${item.problem_id}`;
+    const key = `${item.student_id || item.student}\u0000${item.problem_id}`;
     viewCounts.set(key, (viewCounts.get(key) || 0) + 1);
   }
   const rows = rowsData.map((student) => {
@@ -407,12 +435,12 @@ function renderGrid() {
       const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
       const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
       const attemptId = cell.best_attempt_id || cell.attempt_id;
-      const views = viewCounts.get(`${student.name}\u0000${problem.id}`) || 0;
+      const views = viewCounts.get(`${student.id || student.name}\u0000${problem.id}`) || 0;
       const viewMark = views ? `<small class="solution-view-mark">решение ×${views}</small>` : "";
       return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
+      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="${student.display_name && student.display_name !== student.name ? "Отдельный ученик: такое же имя есть ещё у кого-то в классе" : "Нажми, чтобы найти этого ученика"}">${escapeHtml(student.name)}${student.display_name && student.display_name !== student.name ? `<small class="twin-mark">отдельный ученик с тем же именем</small>` : ""}<small>${topicScore(student)}</small></th>
       ${cells}
     </tr>`;
   }).join("");
@@ -483,18 +511,28 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       </div>`;
     }).join("");
     const exp = item.explanation;
+    const whyExtra = exp && exp.why && exp.why !== exp.how
+      ? `<p>${escapeHtml(exp.why)}</p>`
+      : "";
+    const twinNote = item.same_name
+      ? `<p class="twin-note">В классе несколько учеников с именем «${escapeHtml(item.display_name || item.student)}». Это отдельный человек: ${escapeHtml(item.student)}.</p>`
+      : "";
     const explanationHtml = exp && (exp.headline || exp.what || exp.how)
       ? `<article class="teacher-explanation">
-          <h3>${escapeHtml(exp.headline || "Разбор, который видел ученик")}</h3>
+          <p class="muted">Разбор, который видел ученик</p>
+          <h3>${escapeHtml(exp.headline || "Разбор")}</h3>
           ${exp.what ? `<p>${escapeHtml(exp.what)}</p>` : ""}
-          ${exp.why ? `<p>${escapeHtml(exp.why)}</p>` : ""}
-          ${exp.how ? `<p><b>Что сделать.</b> ${escapeHtml(exp.how)}</p>` : ""}
+          ${exp.how ? `<p class="teacher-action"><b>Что сделать.</b> ${escapeHtml(exp.how)}</p>` : ""}
+          ${exp.thought ? `<p><b>Откуда ошибка.</b> ${escapeHtml(exp.thought)}</p>` : ""}
+          ${exp.question ? `<p><b>Вопрос ученику.</b> ${escapeHtml(exp.question)}</p>` : ""}
+          ${whyExtra}
         </article>`
       : `<p class="muted">Разбор этой попытки не сохранился — так бывает у старых записей до обновления журнала.</p>`;
     attemptBox.innerHTML = `
       <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
         ${escapeHtml(item.student)} · ${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))} · ${escapeHtml(item.message)}
       </div>
+      ${twinNote}
       <p class="muted">${when(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
       ${isControl ? "" : explanationHtml}
       <h3>История попыток</h3>
@@ -580,7 +618,7 @@ logout.addEventListener("click", async () => {
 
 grid.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
-  const name = event.target.closest("th.name-col[data-student]");
+  const name = event.target.closest("th.name-col[data-student], button.phone-name[data-student]");
   if (name) {
     event.preventDefault();
     query = name.dataset.student || "";
@@ -589,14 +627,14 @@ grid.addEventListener("keydown", (event) => {
     renderGrid();
     return;
   }
-  const cell = event.target.closest("td.cell[data-student]");
+  const cell = event.target.closest("td.cell[data-student], button.phone-task[data-student]");
   if (!cell) return;
   event.preventDefault();
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
 grid.addEventListener("click", (event) => {
-  const name = event.target.closest("th.name-col[data-student]");
+  const name = event.target.closest("th.name-col[data-student], button.phone-name[data-student]");
   if (name) {
     query = name.dataset.student || "";
     boardSearch.value = query;
@@ -604,7 +642,7 @@ grid.addEventListener("click", (event) => {
     renderGrid();
     return;
   }
-  const cell = event.target.closest("td.cell[data-student]");
+  const cell = event.target.closest("td.cell[data-student], button.phone-task[data-student]");
   if (!cell) return;
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
@@ -775,6 +813,10 @@ function bindExport(id, path, filename) {
     }
   });
 }
+
+window.matchMedia("(max-width: 820px)").addEventListener("change", () => {
+  if (grid && summary.students.length) renderGrid();
+});
 
 bindExport("export-csv", "/api/teacher/export.csv", "attempts.csv");
 bindExport("export-json", "/api/teacher/export.json", "attempts.json");

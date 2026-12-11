@@ -538,11 +538,44 @@ def _sum_two(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple
     return found
 
 
+def _zero_name(source: str) -> str:
+    match = re.search(r"\b([A-Za-z_]\w*)\s*=\s*0\b", source or "")
+    return match.group(1) if match else ""
+
+
+def _range_kind(source: str) -> str:
+    """How this program walks 1..N, if it uses range at all.
+
+    ``range(n)`` and ``range(1, n)`` are different mistakes.  Advice that
+    says «замени range(n)» is false when the code already says range(1, n).
+    """
+    compact = re.sub(r"\s+", "", source or "")
+    if "n+1" in compact:
+        return ""
+    if re.search(r"range\(n\)|range\(0,n\)", compact):
+        return "from_zero"
+    if re.search(r"range\(1,n\)", compact):
+        return "open_end"
+    return ""
+
+
 def _sum_1_n(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    found = []
-    if facts.has_range and "n + 1" not in facts.source and "n+1" not in facts.source:
-        found.append(hint("range не включает N", "Замени `range(n)` на `range(1, n + 1)`.", weight=93))
-    return found
+    kind = _range_kind(facts.source)
+    if kind == "from_zero":
+        return [hint(
+            "range не включает N",
+            "range(n) даёт 0, 1, …, n−1: ноль в сумму не нужен, а само N не входит. Для суммы от 1 до N пиши range(1, n + 1).",
+            advice="Какое последнее число даёт range(n), если n = 5? Сравни со списком чисел, которые нужно сложить.",
+            weight=93,
+        )]
+    if kind == "open_end":
+        return [hint(
+            "range не включает N",
+            "range(1, n) останавливается на n−1, поэтому само N в сумму не входит. Конец нужно сдвинуть: range(1, n + 1).",
+            advice="При n = 5 какие числа даёт range(1, n)? Входит ли 5, если складывать нужно до N?",
+            weight=93,
+        )]
+    return []
 
 
 def _max_three(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
@@ -584,11 +617,16 @@ def _abs_diff(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tupl
 
 
 def _school_grade(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
+    if "51" in facts.source or "<= 50" in facts.source or "<=50" in facts.source:
+        return [hint(
+            "Граница 50 сдвинута",
+            "50 баллов — это уже 3, не 2. Двойка ставится только строго меньше 50.",
+            advice="Какая оценка у ровно 50 баллов? Какое сравнение оставляет двойку только для чисел меньше 50?",
+            weight=93,
+        )]
     missing = [item for item in (50, 70, 90) if str(item) not in facts.source]
     if missing:
         return [hint("Не все границы оценки", "По условию: меньше 50 -> 2, от 50 до 69 -> 3, от 70 до 89 -> 4, от 90 -> 5. В коде нет границы " + ", ".join(str(item) for item in missing) + ".", weight=93)]
-    if "51" in facts.source or "<= 50" in facts.source or "<=50" in facts.source:
-        return [hint("Граница 50 сдвинута", "50 баллов — это уже 3, не 2. Пиши if n < 50.", weight=90)]
     if outcome.first.hidden:
         return [hint("Оценка не совпала на скрытом тесте", "Сверь пороги 50, 70, 90: меньше 50 — это 2, 50 уже 3.", weight=70)]
     return [hint("Оценка не совпала на этом балле", f"На вводе `{_preview(outcome.first.stdin)}` ждали {outcome.expected.strip()}, получилось {outcome.got.strip()}. Сверь пороги 50, 70, 90.", weight=70)]
@@ -645,9 +683,14 @@ def _factorial(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tup
     src = facts.source
     compact = src.replace(" ", "")
     if re.search(r"\b[fp]\s*=\s*0\b", src) or "p=0" in compact or "f=0" in compact:
+        name = _zero_name(src) or "f"
         return [hint(
             "Произведение начато с нуля",
             "Факториал — это произведение. Если накопитель с самого начала 0, любое умножение останется 0. Какое стартовое значение не затирает произведение? 0! при этом равен 1.",
+            advice=(
+                f"Произведение, которое начинается с нуля, так и останется нулём. "
+                f"Какое число поставить в `{name}` до цикла, чтобы умножение его не затирало?"
+            ),
             weight=96,
         )]
     if "range(n)" in src or ("range(" in src and "n + 1" not in src and "n+1" not in src):
@@ -656,8 +699,18 @@ def _factorial(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tup
 
 
 def _reverse_digits(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    if facts.reverse_slice and not facts.has_int:
-        return [hint("Перевёрнута строка, не число", "120 превращается в «021». Ведущие нули отбрасывает int(строка[::-1]).", weight=94)]
+    # int(input()) does not turn the reversed text into a number.
+    # Only int(...) around the slice does: int(str(n)[::-1]) or int(s[::-1]).
+    reversed_as_int = bool(re.search(r"(?<![\w])int\s*\(\s*str\s*\(", facts.source)) or bool(
+        re.search(r"(?<![\w])int\s*\([^)\n]*\[::-1\]", facts.source)
+    )
+    if facts.reverse_slice and not reversed_as_int:
+        return [hint(
+            "Перевёрнута строка, не число",
+            "120 превращается в «021». Ведущие нули отбрасывает int(строка[::-1]).",
+            advice="str(120)[::-1] — это текст «021». Какая функция делает из этой строки число 21?",
+            weight=94,
+        )]
     if not facts.reverse_slice and 10 not in facts.moduli:
         return [hint("Цифры не переставляются", "Либо int(str(n)[::-1]), либо result = result * 10 + n % 10.", weight=86)]
     return []
@@ -678,7 +731,7 @@ def _palindrome(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tu
     if not facts.reverse_slice and not facts.two_pointer_compare:
         found.append(hint("Строка не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?", weight=93))
     if not facts.has_lower:
-        found.append(hint("Регистр не приведён", "Abba — палиндром. Сначала приведи строку к одному регистру, иначе A и a разные.", weight=80))
+        found.append(hint("Регистр не приведён", "Анна — палиндром. Сначала приведи строку к одному регистру, иначе А и а разные.", weight=80))
     return found
 
 
@@ -689,8 +742,21 @@ def _fizz_count(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tu
     missing = [item for item in (3, 5) if item not in facts.moduli]
     if missing:
         found.append(hint(f"Нет проверки на {missing[0]}", f"Считай числа, кратные 3 или 5. В коде нет % {missing[0]}.", weight=90))
-    if facts.has_range and "n + 1" not in facts.source and "n+1" not in facts.source:
-        found.append(hint("range не включает N", "Если N само кратно 3 или 5, оно должно войти. Пиши range(1, n + 1).", weight=82))
+    kind = _range_kind(facts.source)
+    if kind == "from_zero":
+        found.append(hint(
+            "range не включает N",
+            "range(n) начинается с 0 и не доходит до N. Ноль здесь лишний, а если N само кратно 3 или 5, оно должно войти: range(1, n + 1).",
+            advice="При маленьком n какие числа попадают в range(n)? Есть ли среди них 0 и есть ли само N?",
+            weight=82,
+        ))
+    elif kind == "open_end":
+        found.append(hint(
+            "range не включает N",
+            "range(1, n) не включает N. Если N само кратно 3 или 5, оно должно войти: range(1, n + 1).",
+            advice="При n = 5 входит ли 5 в range(1, n)? А 5 кратно 5 и должно быть посчитано.",
+            weight=82,
+        ))
     return found
 
 
@@ -755,9 +821,13 @@ def _sum_until_zero(facts: CodeFacts, problem: Problem, outcome: Outcome) -> lis
 def _product_until_zero(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     compact = facts.source.replace(" ", "")
     if "p=0" in compact or "p*=0" in compact:
+        name = _zero_name(facts.source) or "p"
         return [hint(
             "Произведение начато с нуля",
             "Ноль в начале обнуляет всё произведение. Накопитель до цикла равен 1.",
+            advice=(
+                f"Замени `{name} = 0` на `{name} = 1`: произведение с нуля всегда остаётся нулём."
+            ),
             weight=96,
         )]
     if "while" not in facts.source:
@@ -847,13 +917,13 @@ def _leap_year(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tup
     if "and" in src and "or" not in src and has_400 and has_4:
         return [hint(
             "В високосном годе and вместо or",
-            "Год високосный, если делится на 4 и не на 100, либо делится на 400. «Либо 400» — это or, не третье and. Подставь 2000 и 1900: что должно получиться?",
+            "Год високосный, если делится на 4 и не на 100, либо делится на 400. «Либо 400» — это or, не третье and. Подставь 1600 и 1900: что должно получиться?",
             weight=96,
         )]
     if has_4 and not has_400:
         return [hint(
             "Не учтён год, кратный 400",
-            "Правило не только «делится на 4». 1900 не високосный, 2000 — високосный. Где в условии появляется 400?",
+            "Правило не только «делится на 4». 1900 не високосный, 1600 — високосный. Где в условии появляется 400?",
             weight=92,
         )]
     if has_4 and not has_100:

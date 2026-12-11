@@ -18,10 +18,12 @@ from checker.grade import grade_solution
 from checker.problems import get_problem
 from checker.migrations import CURRENT_SCHEMA_VERSION, _MIGRATIONS, migrate, schema_version
 from checker.store import (
+    control_report,
     create_student_session,
     get_attempt,
     get_student_session,
     import_journal,
+    present_attempt,
     record_attempt,
     reset_ready,
     revoke_student_session,
@@ -191,6 +193,49 @@ class StoreClassroomTests(unittest.TestCase):
         saved = get_attempt(attempt_id)
         self.assertEqual(saved["explanation"]["headline"], "Складываются строки")
         self.assertEqual(saved["code"], "print(1)")
+
+    def test_same_name_controls_stay_separate(self):
+        first = create_student_session("Саша")
+        second = create_student_session("Саша")
+        record_attempt(
+            "Саша", "control", "ok", 8, 10, "сдано", "[]",
+            student_id=first["student_id"],
+        )
+        record_attempt(
+            "Саша", "control", "fail", 3, 10, "не сдано", "[]",
+            student_id=second["student_id"],
+        )
+        names = [item["student"] for item in control_report()["latest"]]
+        self.assertEqual(names.count("Саша · 1") + names.count("Саша · 2"), 2)
+        self.assertIn("Саша · 1", names)
+        self.assertIn("Саша · 2", names)
+
+    def test_teacher_review_names_the_twin_and_drops_foreign_range_advice(self):
+        first = create_student_session("Саша")
+        second = create_student_session("Саша")
+        attempt_id = record_attempt(
+            "Саша",
+            "sum-1-n",
+            "fail",
+            0,
+            2,
+            "нет",
+            "for i in range(1, n):\n    s += i\n",
+            student_id=second["student_id"],
+            explanation={
+                "headline": "range не включает N",
+                "why": "Замени `range(n)` на `range(1, n + 1)`.",
+                "how": "range(n) даёт 0 … n-1. Если само N должно войти, какой второй аргумент нужен?",
+                "what": "10 вместо 15",
+            },
+        )
+        shown = present_attempt(get_attempt(attempt_id))
+        self.assertEqual(shown["student"], "Саша · 2")
+        self.assertTrue(shown["same_name"])
+        self.assertEqual(shown["display_name"], "Саша")
+        self.assertNotIn("Замени `range(n)`", shown["explanation"]["why"])
+        self.assertIn("range(1, n)", shown["explanation"]["why"])
+        self.assertNotEqual(first["student_id"], second["student_id"])
 
     def test_schema_v7_gains_explanation_column(self):
         reset_ready()

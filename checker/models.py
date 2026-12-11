@@ -136,6 +136,9 @@ class GradeResult:
     first_fail_index: int | None = None
     explanation: Explanation | None = None
     tries: int = 1
+    # Statement, examples and formats. Tokens the student already sees there
+    # are not secrets, even if a hidden test repeats them.
+    public_corpus: str = ""
 
     def to_dict(self, *, reveal_hidden: bool = False) -> dict[str, Any]:
         tests = []
@@ -207,13 +210,21 @@ class GradeResult:
                         public_blobs.add(raw)
                         public_blobs.add(" ".join(raw.split()))
                 continue
+            # Both the hidden answer and the hidden input are secrets, at any
+            # length.  A short word such as Abba is the hidden input, not a
+            # free teaching example.  Words that never occur in the hidden
+            # test are not secrets and must stay intact.
             found.extend(self._secret_pieces(item.expected))
-            found.extend(self._secret_pieces(item.got))
             found.extend(self._secret_pieces(item.stdin))
-            # Tracebacks are English boilerplate. Taking "with"/"base"/"range"
-            # from them used to punch holes in Russian advice. Keep only the
-            # quoted payload, which can echo the hidden input.
-            found.extend(self._secret_pieces(item.error, from_error=True))
+            found.extend(self._output_quotes(item.got))
+            found.extend(self._error_quotes(item.error, item.expected, item.stdin))
+        if self.public_corpus:
+            public_tokens.update(self._public_tokens(self.public_corpus))
+            for line in self.public_corpus.splitlines():
+                raw = line.strip()
+                if raw:
+                    public_blobs.add(raw)
+                    public_blobs.add(" ".join(raw.split()))
         uniq: list[str] = []
         seen: set[str] = set()
         for secret in sorted(found, key=len, reverse=True):
@@ -228,10 +239,10 @@ class GradeResult:
             # secret: the student already sees it on the open test.
             if bare in public_blobs or collapsed in public_blobs:
                 continue
-            # A short value such as 0, 3, YES or ODD is not useful as a secret
-            # when the same token is already present in a visible test.  Do
-            # not let it corrupt the public counterexample or its explanation.
-            if len(bare) <= 3 and bare in public_tokens:
+            # Any token the student already sees on an open test is not a
+            # secret.  A hidden test that repeats 1000 or YES must not punch
+            # that token out of the explanation of the open example.
+            if bare in public_tokens:
                 continue
             safe.append(secret)
         return safe
@@ -267,38 +278,89 @@ class GradeResult:
 
     @classmethod
     def _secret_pieces(cls, text: str, *, from_error: bool = False) -> list[str]:
+        """Full hidden input or answer, plus tokens that can stand alone.
+
+        One- and two-digit pieces are returned too, but ``_scrub`` only
+        removes those when the field is exactly that number or the text
+        quotes it as data.  A formula such as range(1, n) stays readable.
+        """
+        del from_error
         raw = (text or "").strip()
         if not raw:
             return []
-        pieces: list[str] = []
-        if from_error:
-            for match in re.finditer(r"'([^']{1,120})'|\"([^\"]{1,120})\"", raw):
-                value = match.group(1) or match.group(2) or ""
-                if value and value.casefold() not in cls._SCRUB_SKIP:
-                    pieces.append(value)
-                    pieces.append(f"`{value}`")
-            return pieces
-        pieces.append(f"`{raw}`")
-        pieces.append(raw)
+        pieces = [f"`{raw}`", raw]
         compact = " ".join(raw.split())
         if compact != raw and len(compact) >= 2:
             pieces.append(compact)
+        # A multi-line file is one secret.  Its separate lines are not, so a
+        # teaching phrase «2 3» is not eaten by a hidden file that merely
+        # starts with those two numbers.
+        single_line = "\n" not in raw and "\r" not in raw
+        if not single_line:
+            return pieces
         for token in re.split(r"[\s,;]+", raw):
             bare = token.strip("`'\"()[]{}.,;:")
             if not bare or bare.casefold() in cls._SCRUB_SKIP:
                 continue
-            if len(token) >= 4 or "." in token:
-                pieces.append(token)
-                if bare != token and len(bare) >= 4:
+            digits = bare.lstrip("-")
+            if digits.isdigit():
+                if len(digits) >= 1:
                     pieces.append(bare)
-            # Do not scrub one- to three-digit fragments globally.  Those
-            # values routinely occur in public examples and replacing every
-            # matching digit destroys useful feedback without protecting a
-            # meaningful secret.  The complete hidden answer/string above is
-            # still always redacted.
-            elif bare.lstrip("-").isdigit() and len(bare.lstrip("-")) >= 4:
-                pieces.append(token)
+            elif "." in bare and any(ch.isdigit() for ch in bare) and len(bare) >= 3:
+                pieces.append(bare)
+            elif len(bare) >= 2:
+                pieces.append(bare)
         return pieces
+
+    @classmethod
+    def _output_quotes(cls, text: str) -> list[str]:
+        """What the program printed on a hidden test.
+
+        The table already hides it.  A hint may still quote it in backticks.
+        """
+        raw = (text or "").strip()
+        if not raw:
+            return []
+        return [f"`{raw}`", raw]
+
+    @classmethod
+    def _error_quotes(cls, error: str, expected: str, stdin: str) -> list[str]:
+        """Quoted traceback text only when it is the hidden input or answer.
+
+        Python quotes 'int' and 'str' in almost every message.  Those are not
+        the hidden test.  A quote counts when it is the whole hidden input or
+        the whole hidden answer.
+        """
+        raw = (error or "").strip()
+        if not raw:
+            return []
+        whole = {(expected or "").strip(), (stdin or "").strip()}
+        whole.discard("")
+        pieces: list[str] = []
+        for match in re.finditer(r"'([^']{1,120})'|\"([^\"]{1,120})\"", raw):
+            value = match.group(1) or match.group(2) or ""
+            if not value or value.casefold() in cls._SCRUB_SKIP:
+                continue
+            if value in whole:
+                pieces.append(value)
+                pieces.append(f"`{value}`")
+        return pieces
+
+    @staticmethod
+    def _soft_secret(bare: str) -> bool:
+        """One- and two-digit values are too common to delete from every sentence.
+
+        They are still removed when the whole field is that number, when the
+        hint quotes them, or when the sentence presents them as the expected
+        or printed value.  Longer hidden data, including a 4-letter input, is
+        not soft.
+        """
+        digits = bare.lstrip("-")
+        if digits.isdigit() and len(digits) <= 2:
+            return True
+        # One letter sits inside range(n) and ordinary words.  Quote it when
+        # the sentence presents it as the hidden input, do not delete every n.
+        return len(bare) == 1
 
     @staticmethod
     def _scrub(text: str, secrets: list[str]) -> str:
@@ -306,19 +368,28 @@ class GradeResult:
         for secret in secrets:
             if not secret:
                 continue
-            # Long answers can be replaced as whole tokens.  Very short
-            # values (especially 0/1/2/3) are common in public examples, so
-            # replace them only as a complete field or as an explicitly
-            # quoted/backticked value.  Never replace a fragment inside a
-            # word: «набор» used to become «нскрытый ответор».
-            bare = secret[1:-1] if secret.startswith("`") and secret.endswith("`") else secret
-            if len(bare) < 4 and bare.lstrip("-").isdigit():
-                if secret.startswith("`") and secret.endswith("`"):
+            quoted = secret.startswith("`") and secret.endswith("`") and len(secret) >= 3
+            bare = secret[1:-1] if quoted else secret
+            # Never replace a fragment inside a word: «набор» used to become
+            # «нскрытый ответор».  Short ordinary values are replaced only as
+            # a whole field or as an explicit backtick quote.
+            if GradeResult._soft_secret(bare):
+                if quoted:
                     out = out.replace(secret, "скрытый ответ")
                 elif out.strip() == bare:
                     out = "скрытый ответ"
+                else:
+                    out = out.replace(f"«{bare}»", "«скрытый ответ»")
+                    out = out.replace(f'"{bare}"', '"скрытый ответ"')
+                    out = out.replace(f"'{bare}'", "'скрытый ответ'")
+                    out = re.sub(
+                        rf"((?:нужно|ожидалось|получилось|ждали)\s+)`?{re.escape(bare)}`?(?![\w])",
+                        r"\1скрытый ответ",
+                        out,
+                        flags=re.IGNORECASE,
+                    )
                 continue
-            if secret.startswith("`") and secret.endswith("`"):
+            if quoted:
                 out = out.replace(secret, "скрытый ответ")
                 continue
             out = re.sub(rf"(?<![\w]){re.escape(secret)}(?![\w])", "скрытый ответ", out)
