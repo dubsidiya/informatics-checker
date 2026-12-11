@@ -688,7 +688,7 @@ def _ege24(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[i
     if not facts.has_open:
         found.append(hint(
             "Строка из файла не прочитана",
-            "Данные лежат в файле задачи. Начни с `s = open('24.txt').read().strip()` — проверяльщик сам подставит нужный файл.",
+            "Данные лежат в файле задачи. Сначала прочитай всю строку из файла — проверяльщик сам подставит нужный файл.",
             weight=94,
         ))
     if "longest_run" in problem.tags and not facts.has_loop:

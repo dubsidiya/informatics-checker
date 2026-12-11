@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from checker.diagnose import diagnose
-from checker.facts import range_misses_end
+from checker.facts import has_task_context, range_misses_end
 from checker.models import Hint, Problem, TestResult, TraceStep
 
 
@@ -80,6 +80,12 @@ _FACT_HINTS_AHEAD = frozenset({
     "Получилось «хотя бы одно», а нужно «оба»",
     "Нужны оба условия",
     "Нужно ровно одно положительное",
+    "range не включает N",
+    "Считается длина списка, не уникальные",
+    "Регистр не приведён",
+    "Не хватает условия задачи",
+    "max/min от пустого списка",
+    "Строка не сравнивается с переворотом",
     "Шаг уходит от цели",
     "Ход записан с минусом",
     "Граница отрезка через равенство",
@@ -199,6 +205,8 @@ def build_hints(
             )
         )
     elif first.verdict == "RE" and first.error_type:
+        specific = _runtime_specific_hints(first)
+        hints.extend(specific)
         detail = RUNTIME_HINTS.get(
             first.error_type,
             "Программа упала во время выполнения.",
@@ -213,7 +221,6 @@ def build_hints(
                 line=first.error_line,
             )
         )
-        hints.extend(_runtime_specific_hints(first))
     if first.verdict in {"WA", "RE", "TLE"}:
         # Give priority to observable output mistakes (off-by-one, sign,
         # two-number order, YES/NO and similar) before broad topic hints.
@@ -225,9 +232,9 @@ def build_hints(
             item for item in topic_hints
             if item.title not in _GENERIC_WA_TITLES and item.title != "Программа ничего не вывела"
         ]
-        if first.verdict == "WA" and not first.hidden:
+        if first.verdict == "WA" and not first.hidden and has_task_context(problem):
             wa_hints = _wrong_answer_hints(first, problem, source)
-        elif first.verdict == "WA" and not normalize(first.got or "") and not named:
+        elif first.verdict == "WA" and not normalize(first.got or "") and not named and has_task_context(problem):
             wa_hints = _wrong_answer_hints(first, problem, source)
         hints.extend(_prefer_fact_hint(wa_hints, topic_hints))
         hints.extend(topic_hints)
