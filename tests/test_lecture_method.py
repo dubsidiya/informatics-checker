@@ -51,7 +51,9 @@ class LectureMethodTests(unittest.TestCase):
                 self.assertNotIn("не из лекции", (result.message or "").lower())
                 explanation = result.explanation
                 self.assertIsNotNone(explanation)
-                blob = f"{explanation.headline} {explanation.next_step} {explanation.how}".lower()
+                if problem_id == "keep-evens":
+                    self.assertNotIn("можно короче", (explanation.next_step or "").lower())
+                    continue
                 self.assertIn("можно короче", explanation.next_step.lower())
                 self.assertIn("напиши", explanation.next_step.lower())
 

@@ -3,6 +3,7 @@ const els = {
   start: document.getElementById("start"),
   status: document.getElementById("status"),
   clock: document.getElementById("clock"),
+  filled: document.getElementById("filled"),
   paper: document.getElementById("paper"),
   switcher: document.getElementById("task-switch"),
   taskView: document.getElementById("task-view"),
@@ -14,6 +15,8 @@ const els = {
   prev: document.getElementById("prev"),
   next: document.getElementById("next"),
   result: document.getElementById("result"),
+  tasksLink: document.getElementById("tasks-link"),
+  handIn: document.getElementById("hand-in"),
 };
 
 const TOKEN_KEY = "control-token";
@@ -34,6 +37,10 @@ let deadline = 0;
 let clockOffset = 0;
 let clockHandle = null;
 let finishing = false;
+let practiceOpen = true;
+let runBusy = false;
+let runAbort = null;
+let runTicket = 0;
 const fileCache = new Map();
 
 function readCookie(name) {
@@ -148,19 +155,30 @@ function sendProgress(progress, keepalive) {
   localStorage.setItem(progressStorageKey(), JSON.stringify(progress));
   saveAnswers();
   saveDrafts();
-  fetch("/api/control/progress", {
+  const request = fetch("/api/control/progress", {
     method: "POST",
     headers: headers(),
     body: JSON.stringify(Object.assign({ token }, progress)),
     keepalive: Boolean(keepalive),
+  });
+  if (keepalive) {
+    request.catch(() => {});
+    return;
+  }
+  request.then(async (response) => {
+    const data = await response.json().catch(() => ({}));
+    if (data && data.expired) finishByTimer();
   }).catch(() => {});
 }
 
 function persistProgress() {
   if (!token || locked || finished) return;
   const progress = snapshotProgress();
+  localStorage.setItem(progressStorageKey(), JSON.stringify(progress));
+  saveAnswers();
+  saveDrafts();
   clearTimeout(progressTimer);
-  progressTimer = setTimeout(() => sendProgress(progress, false), 300);
+  progressTimer = setTimeout(() => sendProgress(progress, false), 2000);
 }
 
 function flushProgress() {
@@ -172,7 +190,9 @@ function flushProgress() {
 function pickProgress(remote) {
   const local = loadProgressBlob();
   const remoteAt = remote && Number(remote.savedAt) || 0;
-  const localAt = Number(local.savedAt) || 0;
+  let localAt = Number(local.savedAt) || 0;
+  const serverNow = Date.now() + clockOffset;
+  if (localAt > serverNow + 60000) localAt = 0;
   return localAt > remoteAt ? local : (remote || local);
 }
 
@@ -279,7 +299,7 @@ function ensureEditor() {
 
 function starter(task) {
   if (task.file) {
-    return `# Черновик. На оценку не влияет.\n# Файл задачи уже лежит рядом и открывается по имени.\nnums = [int(x) for x in open("${task.file}").read().split()]\nprint(len(nums))\n`;
+    return `# Черновик. На оценку не влияет.\n# Файл задачи уже лежит рядом: open("${task.file}")\n\n`;
   }
   return "# Черновик. На оценку не влияет.\n\n";
 }
@@ -304,18 +324,35 @@ function applyDraft(task) {
     : "К этой задаче файла нет. Можно читать данные через input().";
 }
 
+function answerFilled(task) {
+  const value = answers[task.id];
+  if (Array.isArray(task.parts) && task.parts.length) {
+    if (!value || typeof value !== "object") return false;
+    return task.parts.every((part) => String(value[part.key] || "").trim());
+  }
+  return String(value || "").trim().length > 0;
+}
+
+function filledCount() {
+  return tasks.filter(answerFilled).length;
+}
+
 function renderTabs() {
   els.switcher.innerHTML = tasks.map((task, index) => {
     const mark = marks[task.id];
-    const state = mark && mark.ok === true ? "is-right" : mark && mark.ok === false ? "is-wrong" : "";
-    return `<button type="button" class="control-tab ${state}" data-index="${index}" aria-pressed="${index === current}" aria-label="Задача ${index + 1}. ${escapeHtml(task.title)}">${index + 1}</button>`;
+    const filled = !mark && answerFilled(task);
+    const state = mark && mark.ok === true ? "is-right" : mark && mark.ok === false ? "is-wrong" : (filled ? "is-filled" : "");
+    const note = mark && mark.ok === true ? "верно" : mark && mark.ok === false ? "неверно" : (filled ? "ответ есть" : "ответ пуст");
+    return `<button type="button" class="control-tab ${state}" data-index="${index}" aria-pressed="${index === current}" aria-label="Задача ${index + 1}, ${note}. ${escapeHtml(task.title)}">${index + 1}</button>`;
   }).join("");
+  if (els.filled) {
+    els.filled.textContent = tasks.length ? `Ответы ${filledCount()} из ${tasks.length}` : "";
+  }
   els.prev.disabled = current === 0;
   els.next.disabled = current === tasks.length - 1;
-  if (els.run) els.run.disabled = locked;
+  if (els.run) els.run.disabled = locked || runBusy;
   if (editor) editor.setOption("readOnly", locked);
-  const submit = els.paper.querySelector("button[type=submit]");
-  if (submit) submit.disabled = locked;
+  if (els.handIn) els.handIn.disabled = locked;
 }
 
 function renderTask() {
@@ -324,7 +361,7 @@ function renderTask() {
   const taskOk = mark && mark.ok === true;
   const taskBad = mark && mark.ok === false;
   const file = task.file
-    ? `<p><a href="/api/control/file/${encodeURIComponent(task.file)}">Скачать файл к задаче</a></p>`
+    ? `<p><a href="/api/control/file/${encodeURIComponent(task.file)}" download="${escapeHtml(task.file)}">Скачать файл к задаче</a></p>`
     : "";
   const saved = answers[task.id];
   const fields = Array.isArray(task.parts) && task.parts.length
@@ -332,7 +369,7 @@ function renderTask() {
       const partOk = mark && Array.isArray(mark.parts) ? mark.parts[index] : null;
       const state = partOk === true ? " is-right" : partOk === false ? " is-wrong" : "";
       const value = saved && typeof saved === "object" ? saved[part.key] || "" : "";
-      const partMark = partOk === true ? "Верно" : partOk === false ? "Неверно" : "";
+      const partMark = partOk === true ? "Верно" : partOk === false ? (mark && mark.needs_code ? "Нужен код" : "Неверно") : "";
       return `<label class="control-field${state}">
         <span>${escapeHtml(part.label)}. ${escapeHtml(part.hint)}</span>
         <div class="control-prompt">${escapeHtml(part.prompt)}</div>
@@ -343,7 +380,7 @@ function renderTask() {
     : `<label class="control-field${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}">
         <span>${escapeHtml(task.hint)}. Это поле идёт в зачёт</span>
         <input name="${escapeHtml(task.id)}" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="${escapeHtml(typeof saved === "string" ? saved : "")}"${locked ? " disabled" : ""}>
-        <p class="control-mark"${mark ? "" : " hidden"}>${taskOk ? "Верно" : "Неверно"}</p>
+        <p class="control-mark"${mark ? "" : " hidden"}>${taskOk ? "Верно" : (mark && mark.needs_code ? "Нужен код" : "Неверно")}</p>
       </label>`;
   els.taskView.className = `panel control-task${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}`;
   els.taskView.innerHTML = `
@@ -359,9 +396,11 @@ function renderTask() {
 
 function showTask(index) {
   if (!tasks.length) return;
+  const next = Math.max(0, Math.min(tasks.length - 1, index));
+  if (next !== current && runAbort) runAbort.abort();
   rememberDraft();
   readAnswerFields();
-  current = Math.max(0, Math.min(tasks.length - 1, index));
+  current = next;
   renderTask();
   persistProgress();
 }
@@ -401,11 +440,12 @@ function showScore(data) {
 }
 
 function showVariant(data) {
+  clockOffset = Number(data.now || Date.now()) - Date.now();
   const same = token && token === data.token;
   token = data.token;
   tasks = data.tasks || [];
   if (!same) {
-    const progress = pickProgress(data.progress);
+    const progress = data.finished ? (data.progress || {}) : pickProgress(data.progress);
     answers = progress.answers && typeof progress.answers === "object" ? progress.answers : {};
     drafts = progress.drafts && typeof progress.drafts === "object" ? progress.drafts : {};
     current = Math.max(0, Math.min(Math.max(tasks.length - 1, 0), Number(progress.current) || 0));
@@ -421,18 +461,20 @@ function showVariant(data) {
     locked = true;
     marks = {};
     data.results.forEach((item) => {
-      marks[item.id] = item.ok;
+      marks[item.id] = item;
     });
     renderTask();
     showScore(data);
     stopClock();
     renderClock();
-    setStatus("Контрольная уже сдана.");
+    els.start.textContent = "Собрать новый вариант";
+    setStatus("Контрольная уже сдана. Можно собрать новый вариант.");
     return;
   }
+  els.start.textContent = "Собрать вариант";
   renderTask();
   armTimer(data);
-  setStatus("4 часа с запуска. Код можно запускать сколько угодно, в зачёт идёт поле ответа.");
+  setStatus("4 часа с запуска. Код можно запускать сколько угодно. Ответ без кода в редакторе не засчитывается.");
   if (data.expired || remainingMs() <= 0) finishByTimer();
 }
 
@@ -482,6 +524,7 @@ function collectAnswers() {
 els.paper.addEventListener("input", (event) => {
   if (locked || !event.target.name) return;
   readAnswerFields();
+  renderTabs();
   persistProgress();
 });
 els.stdin.addEventListener("input", () => {
@@ -499,46 +542,65 @@ els.next.addEventListener("click", () => showTask(current + 1));
 async function submitGrade() {
   if (!token || finishing) return false;
   if (finished) return true;
+  if (runAbort) runAbort.abort();
   finishing = true;
+  const progress = snapshotProgress();
   locked = true;
-  finished = true;
   stopClock();
-  renderClock();
   renderTask();
-  const button = els.paper.querySelector("button[type=submit]");
+  const button = els.handIn;
   if (button) button.disabled = true;
   setStatus("Проверяю ответы…");
   try {
     if (!(await ensureSession())) {
-      finished = false;
       locked = false;
       renderTask();
       if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
       return false;
     }
+    try {
+      await fetch("/api/control/progress", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify(Object.assign({ token }, progress)),
+        keepalive: true,
+      });
+    } catch (error) {
+      /* grade still sends the code that was in the editor */
+    }
     const response = await fetch("/api/control/grade", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ token, answers: collectAnswers() }),
+      body: JSON.stringify({ token, answers: collectAnswers(), drafts: progress.drafts }),
+      keepalive: true,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      finished = false;
       locked = false;
       setStatus(data.detail || "Не удалось проверить.");
       renderTask();
+      if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
       return false;
     }
+    finished = true;
+    stopClock();
+    renderClock();
     paint(data.results || []);
     showScore(data);
-    setStatus(data.expired ? "Время вышло." : "");
+    if (data.saved_to) {
+      setStatus((data.expired ? "Время вышло. " : "") + "Работа сохранена: " + data.saved_to);
+    } else if (data.save_error) {
+      setStatus(data.save_error);
+    } else {
+      setStatus(data.expired ? "Время вышло." : "");
+    }
     els.result.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return true;
   } catch (error) {
-    finished = false;
     locked = false;
     setStatus("Нет связи с проверяльщиком.");
     renderTask();
+    if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
     return false;
   } finally {
     finishing = false;
@@ -554,8 +616,35 @@ function finishByTimer() {
 
 els.paper.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!finished) submitGrade();
 });
+if (els.handIn) {
+  els.handIn.addEventListener("click", () => {
+    if (finished || finishing) return;
+    readAnswerFields();
+    const blank = tasks.length - filledCount();
+    if (blank > 0 && !window.confirm(`Пустых ответов: ${blank} из ${tasks.length}. Сдать работу как есть?`)) return;
+    submitGrade();
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight") && token && !finished) {
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest("input, textarea, .CodeMirror")) {
+      event.preventDefault();
+      showTask(current + (event.key === "ArrowRight" ? 1 : -1));
+      return;
+    }
+  }
+  if (event.key !== "Enter" || event.isComposing) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest("textarea, .CodeMirror")) return;
+  if (target.id === "hand-in") return;
+  if (!target.closest("#paper")) return;
+  if (target.closest("button, a")) return;
+  event.preventDefault();
+}, true);
 
 async function taskFile(task) {
   if (!task.file) return { filename: "", file: "" };
@@ -568,10 +657,17 @@ async function taskFile(task) {
 }
 
 let timerHandle = null;
-function startTimer() {
+
+function runStillHere(ticket, taskId) {
+  return ticket === runTicket && tasks[current] && tasks[current].id === taskId;
+}
+
+function startTimer(ticket, taskId) {
   const started = performance.now();
-  els.timer.textContent = "Время: 0.0 с";
+  if (runStillHere(ticket, taskId)) els.timer.textContent = "Время: 0.0 с";
+  clearInterval(timerHandle);
   timerHandle = setInterval(() => {
+    if (!runStillHere(ticket, taskId)) return;
     els.timer.textContent = `Время: ${((performance.now() - started) / 1000).toFixed(1)} с`;
   }, 100);
 }
@@ -583,24 +679,35 @@ function stopTimer(elapsedMs) {
 
 async function runCode() {
   const task = tasks[current];
-  if (!task || !editor || locked || els.run.disabled) return;
+  if (!task || !editor || locked || runBusy) return;
+  const ticket = ++runTicket;
+  const taskId = task.id;
+  const source = editor.getValue();
+  const stdin = els.stdin.value;
+  const controller = new AbortController();
+  runAbort = controller;
+  runBusy = true;
+  if (els.run) els.run.disabled = true;
   rememberDraft();
-  els.run.disabled = true;
-  startTimer();
+  startTimer(ticket, taskId);
   els.output.textContent = "Запускаю…";
+  let settled = false;
   try {
     const uploaded = await taskFile(task);
+    if (!runStillHere(ticket, taskId)) return;
     const response = await fetch("/api/playground", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
-        code: editor.getValue(),
-        stdin: els.stdin.value,
+        code: source,
+        stdin,
         filename: uploaded.filename,
         file: uploaded.file,
       }),
     });
     const data = await response.json().catch(() => ({}));
+    if (!runStillHere(ticket, taskId)) return;
     if (!response.ok || data.ok === false) {
       els.output.textContent = data.detail || "Не удалось запустить программу.";
       return;
@@ -612,11 +719,22 @@ async function runCode() {
     if (data.translation) parts.push(data.translation);
     els.output.textContent = parts.join("\n") || "Программа завершилась без вывода.";
     stopTimer(data.elapsed_ms);
+    settled = true;
   } catch (error) {
-    els.output.textContent = error.message || "Не удалось связаться с сервером.";
+    if (runStillHere(ticket, taskId) && !(error && error.name === "AbortError")) {
+      els.output.textContent = error.message || "Не удалось связаться с сервером.";
+    }
   } finally {
-    if (timerHandle) stopTimer();
-    els.run.disabled = false;
+    if (ticket === runTicket) {
+      runBusy = false;
+      if (runAbort === controller) runAbort = null;
+      if (timerHandle) {
+        clearInterval(timerHandle);
+        timerHandle = null;
+        if (runStillHere(ticket, taskId) && !settled) els.timer.textContent = "Время: —";
+      }
+      if (els.run) els.run.disabled = locked || runBusy;
+    }
   }
 }
 
@@ -628,44 +746,53 @@ document.getElementById("theme-toggle").addEventListener("click", () => {
 
 const leaveDialog = document.getElementById("leave");
 const leaveStay = document.getElementById("leave-stay");
-const leaveFinish = document.getElementById("leave-finish");
-let pendingLeave = "";
 let allowLeave = false;
 
 function examLive() {
   return Boolean(token) && !finished && tasks.length > 0;
 }
 
-function askLeave(href) {
-  pendingLeave = href || "";
+function askLeave() {
   leaveDialog.classList.remove("hidden");
   leaveStay.focus();
 }
 
 function hideLeave() {
-  pendingLeave = "";
   leaveDialog.classList.add("hidden");
 }
 
 leaveStay.addEventListener("click", hideLeave);
-leaveFinish.addEventListener("click", async () => {
-  leaveFinish.disabled = true;
-  const href = pendingLeave;
-  const ok = await submitGrade();
-  leaveFinish.disabled = false;
-  if (!ok) return;
-  hideLeave();
-  if (href) {
-    allowLeave = true;
-    location.href = href;
-  }
+leaveDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") event.preventDefault();
 });
+async function downloadTaskFile(name) {
+  const response = await fetch(`/api/control/file/${encodeURIComponent(name)}`);
+  if (!response.ok) {
+    setStatus("Не удалось скачать файл.");
+    return;
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a[href]");
   if (!link || !examLive() || allowLeave) return;
-  if (link.target === "_blank" || link.hasAttribute("download")) return;
   const url = new URL(link.href, location.href);
-  if (url.origin === location.origin && (url.pathname === "/control" || url.pathname.startsWith("/api/control/file/"))) return;
+  if (!practiceOpen && url.pathname === "/") return;
+  if (url.origin === location.origin && url.pathname.startsWith("/api/control/file/")) {
+    event.preventDefault();
+    const name = decodeURIComponent(url.pathname.split("/").pop() || "");
+    downloadTaskFile(name);
+    return;
+  }
+  if (link.target === "_blank" || link.hasAttribute("download")) return;
+  if (url.origin === location.origin && url.pathname === "/control") return;
   event.preventDefault();
   askLeave(url.href);
 });
@@ -675,6 +802,14 @@ window.addEventListener("beforeunload", (event) => {
   event.preventDefault();
   event.returnValue = "";
 });
+
+fetch("/api/site")
+  .then((response) => response.json())
+  .then((data) => {
+    practiceOpen = data.practice !== false;
+    if (!practiceOpen && els.tasksLink) els.tasksLink.hidden = true;
+  })
+  .catch(() => {});
 
 els.student.value = localStorage.getItem("student") || "";
 csrf = readCookie("student_csrf");

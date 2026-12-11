@@ -21,9 +21,9 @@ def complete(messages: list[dict[str, str]]) -> str | None:
             "model": cfg.llm_model,
             "stream": False,
             "think": False,
-            "keep_alive": "30m",
+            "keep_alive": "3m",
             "messages": messages,
-            "options": {"temperature": 0.2, "num_predict": 420},
+            "options": {"temperature": 0.2, "num_predict": 560, "num_ctx": 6144},
         }
     ).encode("utf-8")
     headers = {"Content-Type": "application/json"}

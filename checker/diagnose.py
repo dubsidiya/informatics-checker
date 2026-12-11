@@ -10,6 +10,7 @@ from checker.facts import (
     example_outputs,
     extract_facts,
     extract_outcome,
+    has_task_context,
     parse_div_filters,
 )
 from checker.ege_hints import diagnose_ege
@@ -30,6 +31,17 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
         return []
 
     findings = _common(facts, problem, outcome)
+    if not has_task_context(problem):
+        findings.append(
+            hint(
+                "Не хватает условия задачи",
+                "Формулировки и темы нет, поэтому школьный шаблон ошибки не выбираю. "
+                "Видно только, что вывод не совпал с ожидаемым — без утверждения, какая именно логика виновата.",
+                weight=70,
+            )
+        )
+        return _dedupe(_sorted(findings))[:3]
+
     handler = HANDLERS.get(problem.id)
     if handler:
         findings.extend(handler(facts, problem, outcome))
@@ -57,7 +69,7 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
         findings.append(
             hint(
                 "В условии два числа",
-                "Замени печать одного числа на `print(количество, максимум)`.",
+                "В ответе должно быть два числа через пробел. Что печатать первым — количество или экстремум?",
                 weight=99,
             )
         )
@@ -101,7 +113,6 @@ def _task_specific_findings(
     if calibrated:
         return calibrated
     precise = any(weight >= 90 for weight, _item in (prior or []))
-    fallback: dict[str, str] | None = None
     for raw in problem.mistake_hints:
         title = raw.get("title", "Типичная ошибка именно в этой задаче").strip()
         detail = raw.get("detail", "Сверь шаги решения с формулировкой этой задачи.").strip()
@@ -114,17 +125,14 @@ def _task_specific_findings(
             continue
         if not _mistake_claim_visible(title, facts, problem):
             continue
-        item = {"title": title, "detail": detail, "signal": raw.get("signal", "always")}
-        gated = item["signal"].startswith("when-")
-        if fallback is None and not gated:
-            fallback = item
-        if _mistake_signal_matches(item["signal"], facts, outcome, problem):
+        signal = raw.get("signal", "always")
+        if _mistake_signal_matches(signal, facts, outcome, problem):
             weight = 91
-            if precise and item["signal"] in {"always", "algorithm", "logic"}:
+            if precise and signal in {"always", "algorithm", "logic"}:
                 weight = 74
             return [hint(title, detail, weight=weight)]
-    if fallback and not (precise and fallback["signal"] in {"always", "algorithm", "logic"}):
-        return [hint(fallback["title"], fallback["detail"], weight=88)]
+    # Do not invent a leftover recipe such as «Граница проверена не отдельно»
+    # when none of the task signals actually matched the code.
     return []
 
 
@@ -327,8 +335,18 @@ def _common(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[
 
     examples = example_outputs(problem)
     if facts.hardcoded_loop and facts.constant_prints:
-        if any(item in examples or item == outcome.expected.strip() for item in facts.constant_prints):
-            found.append(hint("Ответ записан константой", "Программа печатает число из примера, а не считает его. На другом наборе так не сработает.", weight=86))
+        copied_sample = any(
+            item in examples or item == outcome.expected.strip() for item in facts.constant_prints
+        )
+        no_data = not facts.has_input and not facts.has_open
+        if copied_sample or no_data:
+            found.append(
+                hint(
+                    "Ответ записан константой",
+                    "Программа печатает готовое число, а не считает его по вводу или файлу. На другом наборе так не сработает.",
+                    weight=86,
+                )
+            )
 
     if "two_int_out" in tags and len(outcome.got_tokens) == 1 and len(outcome.exp_tokens) == 2:
         if "closed_range" in tags:
@@ -594,7 +612,9 @@ def _min_of_n(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tupl
 
 
 def _power_of_two(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    if 2 in facts.moduli and not facts.bit_and and "n - 1" not in facts.source and "n-1" not in facts.source:
+    if facts.divides_out_twos or facts.bit_and:
+        return _yes_no_words(outcome)
+    if 2 in facts.moduli and "n - 1" not in facts.source and "n-1" not in facts.source:
         return [hint("Проверяется чётность, не степень двойки", "6 чётное, но не степень двойки. Нужно n > 0 и n & (n - 1) == 0, либо делить на 2, пока не останется 1.", weight=94)]
     return _yes_no_words(outcome)
 
@@ -623,8 +643,15 @@ def _linear_search(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list
 
 def _factorial(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     src = facts.source
+    compact = src.replace(" ", "")
+    if re.search(r"\b[fp]\s*=\s*0\b", src) or "p=0" in compact or "f=0" in compact:
+        return [hint(
+            "Произведение начато с нуля",
+            "Факториал — это произведение. Если накопитель с самого начала 0, любое умножение останется 0. Какое стартовое значение не затирает произведение? 0! при этом равен 1.",
+            weight=96,
+        )]
     if "range(n)" in src or ("range(" in src and "n + 1" not in src and "n+1" not in src):
-        return [hint("range не доходит до n", "Для n! цикл должен умножить на n. range(n) останавливается на n-1, а старт с 0 обнуляет произведение. Пиши range(1, n + 1), 0! = 1.", weight=94)]
+        return [hint("range не доходит до n", "Для n! цикл должен умножить на n. range(n) останавливается на n-1, а старт с 0 обнуляет произведение. До какого числа должен дойти цикл, если n само входит в произведение?", weight=94)]
     return []
 
 
@@ -648,10 +675,10 @@ def _count_vowels(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[
 
 def _palindrome(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     found = []
-    if not facts.reverse_slice:
-        found.append(hint("Строка не сравнивается с переворотом", "Палиндром: s == s[::-1]. Сравнение строки с собой всегда YES.", weight=93))
+    if not facts.reverse_slice and not facts.two_pointer_compare:
+        found.append(hint("Строка не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?", weight=93))
     if not facts.has_lower:
-        found.append(hint("Регистр не приведён", "Abba — палиндром. Сначала s = s.lower(), иначе A и a разные.", weight=80))
+        found.append(hint("Регистр не приведён", "Abba — палиндром. Сначала приведи строку к одному регистру, иначе A и a разные.", weight=80))
     return found
 
 
@@ -684,8 +711,10 @@ def _to_binary(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tup
 
 
 def _unique_count(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    if "len(" in facts.source and not facts.uses_set:
-        return [hint("Считается длина списка, не уникальные", "len(a) — сколько чисел всего. Различных: len(set(a)). Для 1 2 2 3 1 ответ 3, не 5.", weight=94)]
+    if facts.uses_set or facts.uses_fromkeys:
+        return []
+    if "len(" in facts.source:
+        return [hint("Считается длина списка, не уникальные", "len(a) — сколько чисел всего. Для 1 2 2 3 1 ответ 3, не 5. Чем число элементов отличается от числа уникальных — какая роль у set?", weight=94)]
     return []
 
 
@@ -696,10 +725,20 @@ def _prefix_sum(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tu
 
 
 def _second_max(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    if facts.uses_max and "[-2]" not in facts.source and "sorted" not in facts.source:
-        return [hint("Напечатан обычный максимум", "Нужен второй среди различных. На 1 5 3 5 2 max даёт 5, ждать 3. Собери set, отсортируй, возьми предпоследний.", weight=94)]
+    if facts.input_count < 2 and "two_line_input" in problem.tags:
+        return [hint(
+            "Не прочитана первая строка N",
+            "Во вводе две строки: сначала N, потом сами числа. Один input() читает только N, и список получается коротким или пустым.",
+            weight=96,
+        )]
+    if facts.max_calls >= 2 or facts.uses_set or "[-2]" in facts.source:
+        if ("sorted" in facts.source or "[-2]" in facts.source) and not facts.uses_set:
+            return [hint("Дубликаты максимума не убраны", "Если 5 встречается дважды, a[-2] или sorted(a)[-2] снова 5. Чем множество отличается от списка с повторами?", weight=92)]
+        return []
+    if facts.uses_max and "sorted" not in facts.source:
+        return [hint("Напечатан обычный максимум", "Нужен второй среди различных. На 1 5 3 5 2 max даёт 5, ждать 3.", weight=94)]
     if "sorted" in facts.source and not facts.uses_set:
-        return [hint("Дубликаты максимума не убраны", "Если 5 встречается дважды, sorted(a)[-2] снова 5. Сначала set(a).", weight=92)]
+        return [hint("Дубликаты максимума не убраны", "Если 5 встречается дважды, sorted(a)[-2] снова 5. Чем множество отличается от списка с повторами?", weight=92)]
     return []
 
 
@@ -799,7 +838,37 @@ def _pair_sum(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tupl
     return found
 
 
+def _leap_year(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
+    src = facts.source
+    compact = src.replace(" ", "")
+    has_400 = "400" in src
+    has_100 = "100" in src
+    has_4 = "%4" in compact or "% 4" in src
+    if "and" in src and "or" not in src and has_400 and has_4:
+        return [hint(
+            "В високосном годе and вместо or",
+            "Год високосный, если делится на 4 и не на 100, либо делится на 400. «Либо 400» — это or, не третье and. Подставь 2000 и 1900: что должно получиться?",
+            weight=96,
+        )]
+    if has_4 and not has_400:
+        return [hint(
+            "Не учтён год, кратный 400",
+            "Правило не только «делится на 4». 1900 не високосный, 2000 — високосный. Где в условии появляется 400?",
+            weight=92,
+        )]
+    if has_4 and not has_100:
+        return [hint(
+            "Не учтены годы, кратные 100",
+            "Кратность 4 недостаточна: 1900 делится на 4, но не високосный. Какое ещё исключение есть в условии?",
+            weight=92,
+        )]
+    return _yes_no_words(outcome)
+
+
 def _ege_range(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
+    if not facts.has_range and not facts.has_loop:
+        # print(число) is not a weak filter — don't invent a missing divisor.
+        return []
     found = []
     must, must_not = parse_div_filters(problem.statement)
     bounds = closed_range_bounds(problem.statement)
@@ -937,6 +1006,7 @@ HANDLERS = {
     "ege5-three-condition": _ege5_logic,
     "sum-two": _sum_two,
     "sum-1-n": _sum_1_n,
+    "leap-year": _leap_year,
     "max-three": _max_three,
     "even-odd": _even_odd,
     "last-digit": _last_digit,

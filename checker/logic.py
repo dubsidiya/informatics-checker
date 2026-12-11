@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import ast
 import re
 
 from checker.diagnose import diagnose
-from checker.facts import range_misses_end
+from checker.facts import extract_facts, has_task_context, range_misses_end
 from checker.models import Hint, Problem, TestResult, TraceStep
 
 
@@ -22,6 +23,8 @@ _GENERIC_WA_TITLES = frozenset({
     "Количество совпало, второе число нет",
     "Второе число совпало, счётчик нет",
     "Последнее число не вошло в сумму",
+    "Условие сработало наоборот",
+    "Слова ответа перепутаны",
 })
 _FACT_HINTS_AHEAD = frozenset({
     "Степень не из списка смежности",
@@ -80,6 +83,17 @@ _FACT_HINTS_AHEAD = frozenset({
     "Получилось «хотя бы одно», а нужно «оба»",
     "Нужны оба условия",
     "Нужно ровно одно положительное",
+    "range не включает N",
+    "Считается длина списка, не уникальные",
+    "Регистр не приведён",
+    "Не хватает условия задачи",
+    "max/min от пустого списка",
+    "Строка не сравнивается с переворотом",
+    "Произведение начато с нуля",
+    "Не прочитана первая строка N",
+    "Дубликаты максимума не убраны",
+    "В високосном годе and вместо or",
+    "print стоит внутри цикла",
     "Шаг уходит от цели",
     "Ход записан с минусом",
     "Граница отрезка через равенство",
@@ -199,6 +213,8 @@ def build_hints(
             )
         )
     elif first.verdict == "RE" and first.error_type:
+        specific = _runtime_specific_hints(first)
+        hints.extend(specific)
         detail = RUNTIME_HINTS.get(
             first.error_type,
             "Программа упала во время выполнения.",
@@ -213,7 +229,6 @@ def build_hints(
                 line=first.error_line,
             )
         )
-        hints.extend(_runtime_specific_hints(first))
     if first.verdict in {"WA", "RE", "TLE"}:
         # Give priority to observable output mistakes (off-by-one, sign,
         # two-number order, YES/NO and similar) before broad topic hints.
@@ -225,9 +240,9 @@ def build_hints(
             item for item in topic_hints
             if item.title not in _GENERIC_WA_TITLES and item.title != "Программа ничего не вывела"
         ]
-        if first.verdict == "WA" and not first.hidden:
+        if first.verdict == "WA" and not first.hidden and has_task_context(problem):
             wa_hints = _wrong_answer_hints(first, problem, source)
-        elif first.verdict == "WA" and not normalize(first.got or "") and not named:
+        elif first.verdict == "WA" and not normalize(first.got or "") and not named and has_task_context(problem):
             wa_hints = _wrong_answer_hints(first, problem, source)
         hints.extend(_prefer_fact_hint(wa_hints, topic_hints))
         hints.extend(topic_hints)
@@ -286,7 +301,7 @@ def _wrong_answer_hints(test: TestResult, problem: Problem, source: str = "") ->
         )
         return hints
 
-    pair_hints = _two_number_hints(got, expected, problem)
+    pair_hints = _two_number_hints(got, expected, problem, source)
     if pair_hints:
         return pair_hints
 
@@ -342,7 +357,7 @@ def _wrong_answer_hints(test: TestResult, problem: Problem, source: str = "") ->
                 Hint(
                     kind="logic",
                     title="На этом тесте получается другое число",
-                    detail=_compare_numbers(got_n, exp_n, test),
+                    detail=_compare_numbers(got_n, exp_n, test, source),
                 )
             )
         return hints
@@ -393,13 +408,23 @@ def _wrong_answer_hints(test: TestResult, problem: Problem, source: str = "") ->
         return hints
 
     if compact(expected) in compact(got) and compact(got) != compact(expected):
-        hints.append(
-            Hint(
-                kind="format",
-                title="В выводе есть лишний текст",
-                detail="Кроме ответа программа печатает подсказки вроде «Введите n». Для автоматической проверки нужен только ответ.",
+        facts = extract_facts(source) if source else None
+        if facts is not None and facts.print_inside_loop:
+            hints.append(
+                Hint(
+                    kind="format",
+                    title="print стоит внутри цикла",
+                    detail="Ответ печатается на каждом круге цикла, поэтому в выводе несколько копий. Вынеси print на тот же уровень, что и цикл: после него, с тем же отступом, что for/while.",
+                )
             )
-        )
+        else:
+            hints.append(
+                Hint(
+                    kind="format",
+                    title="В выводе есть лишний текст",
+                    detail="Кроме ответа программа печатает подсказки вроде «Введите n». Для автоматической проверки нужен только ответ.",
+                )
+            )
         return hints
 
     hints.append(
@@ -489,7 +514,7 @@ def _tokens(text: str) -> list[str]:
     return compact(text.replace(",", " ").replace(";", " ")).split()
 
 
-def _two_number_hints(got: str, expected: str, problem: Problem) -> list[Hint]:
+def _two_number_hints(got: str, expected: str, problem: Problem, source: str = "") -> list[Hint]:
     exp = _tokens(expected)
     got_t = _tokens(got)
     if len(exp) != 2:
@@ -537,7 +562,7 @@ def _two_number_hints(got: str, expected: str, problem: Problem) -> list[Hint]:
             Hint(
                 kind="logic",
                 title="Второе число совпало, счётчик нет",
-                detail=_count_wrong_value_ok(got_t[0], exp[0], tags),
+                detail=_count_wrong_value_ok(got_t[0], exp[0], tags, source),
             )
         ]
     if "ege17" in tags or "pairs" in tags or "closed_range" in tags:
@@ -574,7 +599,7 @@ def _count_ok_value_wrong(tags: set[str]) -> str:
     return "Первое число ответа верное, второе нет. Перечитай, что именно просят вывести вторым."
 
 
-def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str]) -> str:
+def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str], source: str = "") -> str:
     extra = _int_or_none(got_count)
     need = _int_or_none(exp_count)
     more = extra is not None and need is not None and extra > need
@@ -603,7 +628,9 @@ def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str]) -> str
             return f"Второе число верное, а {who} больше. Условие отбора шире.{how}"
         return f"Второе число верное, а {who} меньше. Условие отбора уже.{how}"
 
-    return "Второе число совпало, а первое нет. Замени оператор в фильтре на тот, что в условии: and или or."
+    if re.search(r"\b(and|or)\b", source):
+        return "Второе число совпало, а первое нет. Замени оператор в фильтре на тот, что в условии: and или or."
+    return "Второе число совпало, а первое нет. Первое число — сколько значений подошло. Проверь условие отбора."
 
 
 def _both_wrong(tags: set[str]) -> str:
@@ -634,9 +661,20 @@ def _looks_like_missing_last(got: float, expected: float, stdin: str) -> bool:
     return got in {missing_n, missing_last_range}
 
 
-def _compare_numbers(got: float, expected: float, test: TestResult) -> str:
+def _has_binary_add_or_sub(source: str) -> bool:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return any(isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)) for node in ast.walk(tree))
+
+
+def _compare_numbers(got: float, expected: float, test: TestResult, source: str = "") -> str:
     _ = (got, expected, test)
-    return "Число на этом тесте другое. Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
+    base = "Число на этом тесте другое."
+    if _has_binary_add_or_sub(source):
+        return base + " Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
+    return base
 
 
 def _as_int(value: float) -> str:

@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261208leave">
+  <link rel="stylesheet" href="/static/style.css?v=20261211exp">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -26,7 +26,7 @@
           <span>Имя ученика</span>
           <input id="student" type="text" maxlength="80" placeholder="Как подписать работу" autocomplete="name">
         </label>
-        <a class="ghost-link" href="/">К задачам</a>
+        <a id="tasks-link" class="ghost-link" href="/">К задачам</a>
         <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Переключить тему">
           <span class="icon" aria-hidden="true"></span><span class="label">Тема</span>
         </button>
@@ -36,17 +36,20 @@
     <main id="main">
       <section class="panel control-intro">
         <p>Вариант — 10 задач, каждая в своём окне. Код справа можно запускать сколько угодно: это черновик, как в песочнице.</p>
-        <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. В зачёт идёт только поле ответа. Сдал — от 80%.</p>
+        <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. В зачёт идёт поле ответа, но без кода в редакторе оно не принимается. Сдал — от 80%.</p>
         <div class="control-actions">
           <button id="start" type="button">Собрать вариант</button>
         </div>
         <p id="status" class="muted" role="status"></p>
       </section>
 
-      <form id="paper" class="control-workspace hidden">
+      <form id="paper" class="control-workspace hidden" onsubmit="return false">
         <div class="control-switch-row">
           <nav id="task-switch" class="control-switch" aria-label="Задачи варианта"></nav>
-          <p id="clock" class="control-clock" aria-live="polite">04:00:00</p>
+          <div class="control-status-side">
+            <p id="filled" class="control-filled" aria-live="polite"></p>
+            <p id="clock" class="control-clock" aria-live="polite">04:00:00</p>
+          </div>
         </div>
         <div class="control-stage">
           <section id="task-view" class="panel control-task"></section>
@@ -55,7 +58,7 @@
               <h2>Код для себя</h2>
               <button id="run" type="button">Запустить</button>
             </div>
-            <p class="muted">Запуски не проверяются и не сохраняются учителю. На оценку влияет только поле ответа.</p>
+            <p class="muted">Правильность смотрит поле ответа. Без кода в этом редакторе ответ не засчитывается. Учитель увидит и ответ, и код.</p>
             <textarea id="code" spellcheck="false" autocomplete="off"></textarea>
             <label class="control-field">Ввод для input()
               <textarea id="stdin" class="plain-input" placeholder="Если программа читает input()"></textarea>
@@ -69,7 +72,7 @@
         <div class="control-nav-row">
           <button id="prev" type="button" class="ghost-btn">Предыдущая</button>
           <button id="next" type="button" class="ghost-btn">Следующая</button>
-          <button type="submit">Сдать контрольную</button>
+          <button id="hand-in" type="button">Сдать контрольную</button>
         </div>
       </form>
 
@@ -79,10 +82,9 @@
   <div id="leave" class="leave-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="leave-title">
     <div class="panel leave-card">
       <h2 id="leave-title">Контрольная ещё идёт</h2>
-      <p>Можно остаться и дорешать. Если выйти, работа сразу сдаётся с теми ответами, которые уже вписаны.</p>
+      <p>Сдать работу можно только кнопкой «Сдать контрольную». Уход со страницы её не сдаёт.</p>
       <div class="control-actions">
         <button id="leave-stay" type="button">Остаться</button>
-        <button id="leave-finish" type="button" class="ghost-btn">Завершить контрольную</button>
       </div>
     </div>
   </div>
@@ -99,6 +101,6 @@
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
   <script src="/vendor/codemirror/addon/search/search.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/control.js?v=20261208leave"></script>
+  <script src="/static/control.js?v=20261209ease"></script>
 </body>
 </html>

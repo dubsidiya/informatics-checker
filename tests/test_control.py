@@ -12,7 +12,16 @@ os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
 os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 
-from checker.control import BY_ID, grade_variant, new_variant, normalize_answer, tasks
+from checker.control import (
+    BY_ID,
+    expected_answer,
+    grade_variant,
+    new_variant,
+    normalize_answer,
+    papers_text,
+    reject_bare_answers,
+    tasks,
+)
 from checker.store import reset_ready
 
 
@@ -23,6 +32,45 @@ def _numbers(name: str) -> list[int]:
 
 
 class ControlBankTests(unittest.TestCase):
+    def test_every_statement_is_readable(self):
+        import re
+
+        from checker.control import clarify_statement, public_task
+
+        for item in tasks():
+            shown = clarify_statement(item["statement"])
+            public = public_task(item["id"])["statement"]
+            self.assertNotRegex(shown, r"[0-9A-Za-z]_\d{1,2}\b")
+            self.assertNotIn("^", shown)
+            if re.search(r"[0-9A-Za-z]_\d{1,2}\b", item["statement"]):
+                self.assertIn("основание системы счисления", shown)
+                self.assertTrue(any(ch in shown for ch in "₀₁₂₃₄₅₆₇₈₉"))
+            if "^" in item["statement"]:
+                self.assertIn("степень", public)
+            if item["file"]:
+                self.assertIn(item["file"], public)
+                self.assertIn("open(", public)
+        titles = [item["title"] for item in tasks()]
+        self.assertEqual(len(titles), len(set(titles)))
+        task = BY_ID["14-in-1"]
+        self.assertEqual(expected_answer({"title": task["title"]}), task["answer"])
+        game = next(item for item in tasks() if item.get("parts"))
+        part = game["parts"][1]
+        self.assertEqual(
+            expected_answer({"title": f"{game['title']} · {part['label']}"}),
+            game["answer"][1],
+        )
+        self.assertEqual(papers_text([]), "Контрольных пока нет.\n")
+
+        mixed = clarify_statement("4B3x1C7_14 + 5xG83F7_17")
+        self.assertIn("(4B3x1C7)₁₄", mixed)
+        self.assertIn("(5xG83F7)₁₇", mixed)
+        self.assertIn("основанием 14", mixed)
+        power = clarify_statement("7^170 + 7^100 - x")
+        self.assertIn("7¹⁷⁰", power)
+        self.assertIn("в степени 170", power)
+        self.assertIn("основание уже 17", mixed)
+
     def test_variant_is_ten_balanced_tasks_without_answers(self):
         variant = new_variant("student-1")
         items = variant["tasks"]
@@ -95,6 +143,42 @@ class ControlBankTests(unittest.TestCase):
         row = next(item for item in hit["results"] if item["id"] == game["id"])
         self.assertEqual(row["parts"], [True, True, True])
         self.assertTrue(row["ok"])
+
+    def test_answer_without_code_does_not_count(self):
+        variant = new_variant("bare")
+        ids = [item["id"] for item in variant["tasks"]]
+        answers = {task_id: BY_ID[task_id]["answer"] for task_id in ids}
+        bare = reject_bare_answers(grade_variant("bare", variant["token"], answers), answers, {})
+        self.assertEqual(bare["score"], 0)
+        self.assertTrue(all(item.get("needs_code") for item in bare["results"]))
+        drafts = {task_id: {"code": "print(1)\n"} for task_id in ids}
+        kept = reject_bare_answers(grade_variant("bare", variant["token"], answers), answers, drafts)
+        self.assertEqual(kept["score"], 10)
+        drafts[ids[0]] = {"code": "# только комментарий\n"}
+        dropped = reject_bare_answers(grade_variant("bare", variant["token"], answers), answers, drafts)
+        self.assertEqual(dropped["score"], 9)
+        missed = next(item for item in dropped["results"] if item["id"] == ids[0])
+        self.assertTrue(missed["needs_code"])
+        self.assertFalse(missed["ok"])
+
+    def test_late_body_loses_to_the_saved_draft(self):
+        from checker.control import answers_on_time, clean_progress
+
+        self.assertEqual(answers_on_time(100, {"a": "1"}, {"a": "0"}, now=110), {"a": "1"})
+        self.assertEqual(answers_on_time(100, {"a": "1"}, {"a": "0"}, now=130), {"a": "0"})
+        ahead = int(__import__("time").time() * 1000) + 10**12
+        self.assertLessEqual(clean_progress({"savedAt": ahead})["savedAt"], int(__import__("time").time() * 1000))
+
+    def test_one_student_cannot_spend_the_shared_request_budget(self):
+        from checker.http_security import RateLimiter
+
+        limiter = RateLimiter()
+        self.assertTrue(limiter.allow_many([("person", 1), ("room", 1)]))
+        self.assertFalse(limiter.allow_many([("person", 1), ("room", 10)]))
+        self.assertTrue(limiter.allow("room", 2))
+        for index in range(30):
+            self.assertTrue(limiter.allow_many([(f"student-{index}", 5), ("class", 30)]))
+        self.assertFalse(limiter.allow_many([("student-extra", 5), ("class", 30)]))
 
     def test_clock_starts_at_four_hours(self):
         variant = new_variant("timer-student")
@@ -207,10 +291,12 @@ class ControlApiTests(unittest.TestCase):
         answers = {item["id"]: BY_ID[item["id"]]["answer"] for item in variant["tasks"]}
         answers[variant["tasks"][0]["id"]] = "0"
         answers[variant["tasks"][1]["id"]] = ""
+        drafts = {item["id"]: {"code": "print(1)\n"} for item in variant["tasks"]}
+        drafts[task_id] = {"code": "print(42)\n"}
         status, _, graded = self._request(
             "POST",
             "/api/control/grade",
-            {"token": variant["token"], "answers": answers},
+            {"token": variant["token"], "answers": answers, "drafts": drafts},
             cookie,
             csrf,
         )
@@ -232,6 +318,38 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(saved[0]["passed"], 8)
         self.assertEqual(saved[0]["percent"], 80)
         self.assertEqual(saved[0]["status"], "ok")
+        status, _, attempt = self._request("GET", f"/api/teacher/attempts/{saved[0]['id']}", cookie=teacher, csrf=login["csrf"])
+        self.assertEqual(status, 200)
+        review = json.loads(attempt["code"])
+        self.assertTrue(any(item.get("code") == "print(42)\n" for item in review))
+        self.assertTrue(review)
+        for item in review:
+            task = BY_ID[item["id"]]
+            if item.get("part"):
+                index = next(i for i, part in enumerate(task["parts"]) if part["key"] == item["part"])
+                self.assertEqual(item["expected"], task["answer"][index])
+            else:
+                self.assertEqual(item["expected"], task["answer"])
+            if item.get("part") and item.get("ok"):
+                self.assertTrue(str(item.get("answer") or "").strip())
+        for item in graded["results"]:
+            self.assertNotIn("expected", item)
+        status, _, denied = self._request("POST", "/api/teacher/controls.txt")
+        self.assertEqual(status, 401)
+        status, _, exported = self._request("POST", "/api/teacher/controls.txt", cookie=teacher, csrf=login["csrf"])
+        self.assertEqual(status, 200)
+        self.assertIn("Контрольная", exported)
+        self.assertIn("Верный ответ", exported)
+        self.assertIn("print(42)", exported)
+        status, _, future = self._request(
+            "POST",
+            "/api/teacher/controls.txt?since=9999999999",
+            cookie=teacher,
+            csrf=login["csrf"],
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("пока нет", future)
+        self.assertTrue(any(item["items"] for item in saved))
         file_name = next(item["file"] for item in variant["tasks"] if item["file"]) if any(item["file"] for item in variant["tasks"]) else "1_1.txt"
         status, _, body = self._request("GET", f"/api/control/file/{file_name}", cookie=cookie)
         self.assertEqual(status, 200)
@@ -270,16 +388,116 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(kept["token"], first["token"])
         self.assertTrue(kept["finished"])
         self.assertEqual(kept["score"], graded["score"])
+        status, _, again = self._request("POST", "/api/control/start", {"restart": True}, cookie, csrf)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(again["token"], first["token"])
+        self.assertNotIn("finished", again)
+        self.assertGreater(again["deadline"] - again["now"], 3 * 60 * 60 * 1000)
         os.environ["CHECKER_CONTROL_SECONDS"] = "1"
         try:
-            status, _, fresh = self._request("POST", "/api/control/start", {"restart": True}, cookie, csrf)
+            status, headers, short = self._request("POST", "/api/student/session", {"student": "Короткий"})
             self.assertEqual(status, 200)
-            self.assertNotEqual(fresh["token"], first["token"])
+            short_cookie = self._cookie(headers, "student")
+            status, _, fresh = self._request("POST", "/api/control/start", {}, short_cookie, short["csrf"])
+            self.assertEqual(status, 200)
             self.assertLess(fresh["deadline"] - fresh["now"], 3000)
             time.sleep(1.2)
-            status, _, expired = self._request("POST", "/api/control/start", {}, cookie, csrf)
+            status, _, expired = self._request("POST", "/api/control/start", {"restart": True}, short_cookie, short["csrf"])
             self.assertEqual(expired["token"], fresh["token"])
             self.assertTrue(expired["expired"])
             self.assertNotIn("finished", expired)
         finally:
             os.environ.pop("CHECKER_CONTROL_SECONDS", None)
+
+    def test_same_browser_keeps_the_paper_under_a_new_name(self):
+        status, headers, session = self._request("POST", "/api/student/session", {"student": "Первый ученик"})
+        self.assertEqual(status, 200)
+        cookie = self._cookie(headers, "student")
+        status, start_headers, first = self._request("POST", "/api/control/start", {}, cookie, session["csrf"])
+        self.assertEqual(status, 200)
+        client = self._cookie(start_headers, "control_client")
+        self.assertTrue(client.startswith("control_client="))
+        status, headers, other = self._request("POST", "/api/student/session", {"student": "Второй ученик"})
+        self.assertEqual(status, 200)
+        renamed = self._cookie(headers, "student") + "; " + client
+        status, _, second = self._request(
+            "POST", "/api/control/start", {"restart": True}, renamed, other["csrf"]
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(second["token"], first["token"])
+        self.assertNotIn("finished", second)
+        status, _, graded = self._request(
+            "POST",
+            "/api/control/grade",
+            {"token": first["token"], "answers": {first["tasks"][0]["id"]: "0"}},
+            renamed,
+            other["csrf"],
+        )
+        self.assertEqual(status, 200)
+        status, login_headers, login = self._request("POST", "/api/teacher/login", {"pin": "test-teacher-pin"})
+        teacher = self._cookie(login_headers, "teacher")
+        status, _, summary = self._request("GET", "/api/teacher/summary", cookie=teacher, csrf=login["csrf"])
+        names = [item["student"] for item in summary["controls"]["latest"]]
+        self.assertIn("Первый ученик", names)
+        self.assertNotIn("Второй ученик", names)
+
+    def test_answers_after_the_deadline_stay_as_saved(self):
+        import sqlite3
+        import time
+
+        status, headers, session = self._request("POST", "/api/student/session", {"student": "Опоздавший"})
+        cookie = self._cookie(headers, "student")
+        csrf = session["csrf"]
+        status, start_headers, variant = self._request("POST", "/api/control/start", {}, cookie, csrf)
+        bound = cookie + "; " + self._cookie(start_headers, "control_client")
+        task_id = variant["tasks"][0]["id"]
+        status, _, saved = self._request(
+            "POST",
+            "/api/control/progress",
+            {"token": variant["token"], "answers": {task_id: "0"}, "current": 0, "savedAt": 5},
+            bound,
+            csrf,
+        )
+        self.assertTrue(saved["ok"])
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute(
+                "UPDATE control_sittings SET deadline = ? WHERE token = ?",
+                (time.time() - 5, variant["token"]),
+            )
+        correct = {}
+        for item in variant["tasks"]:
+            answer = BY_ID[item["id"]]["answer"]
+            correct[item["id"]] = {part["key"]: answer[index] for index, part in enumerate(item["parts"])} if item.get("parts") else answer
+        drafts = {item["id"]: {"code": "print(1)\n"} for item in variant["tasks"]}
+        status, _, graded = self._request(
+            "POST",
+            "/api/control/grade",
+            {"token": variant["token"], "answers": correct, "drafts": drafts},
+            bound,
+            csrf,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(graded["score"], 10)
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute(
+                "UPDATE control_sittings SET finished_at = NULL, result_json = NULL, deadline = ? WHERE token = ?",
+                (time.time() - 120, variant["token"]),
+            )
+        status, _, late_save = self._request(
+            "POST",
+            "/api/control/progress",
+            {"token": variant["token"], "answers": correct, "current": 0, "savedAt": 9},
+            bound,
+            csrf,
+        )
+        self.assertFalse(late_save["ok"])
+        self.assertTrue(late_save["expired"])
+        status, _, late = self._request(
+            "POST",
+            "/api/control/grade",
+            {"token": variant["token"], "answers": correct},
+            bound,
+            csrf,
+        )
+        self.assertEqual(late["score"], 0)
+        self.assertFalse(late["passed"])

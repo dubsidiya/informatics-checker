@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 from collections.abc import Callable
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 8
 
 
 class MigrationError(RuntimeError):
@@ -311,6 +311,19 @@ def _migration_6(conn: sqlite3.Connection) -> None:
     _add_column(conn, "control_sittings", "progress_json TEXT")
 
 
+def _migration_7(conn: sqlite3.Connection) -> None:
+    """Tie a paper to the browser so a new name cannot roll a new variant."""
+    _add_column(conn, "control_sittings", "client_key TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_control_sittings_client ON control_sittings(client_key)"
+    )
+
+
+def _migration_8(conn: sqlite3.Connection) -> None:
+    """Keep the explanation the pupil actually saw, for the teacher cabinet."""
+    _add_column(conn, "attempts", "explanation_json TEXT")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migration_1,
     2: _migration_2,
@@ -318,6 +331,8 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     4: _migration_4,
     5: _migration_5,
     6: _migration_6,
+    7: _migration_7,
+    8: _migration_8,
 }
 
 

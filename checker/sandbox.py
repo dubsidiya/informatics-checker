@@ -7,6 +7,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,33 +27,140 @@ LIMITED_ENV = {
     "HOME": tempfile.gettempdir(),
     "TMPDIR": tempfile.gettempdir(),
 }
+if os.name == "nt":
+    # Windows Python will not start if these are missing from the environment.
+    LIMITED_ENV["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    LIMITED_ENV["WINDIR"] = os.environ.get("WINDIR", r"C:\Windows")
+    LIMITED_ENV["TEMP"] = tempfile.gettempdir()
+    LIMITED_ENV["TMP"] = tempfile.gettempdir()
+    LIMITED_ENV["PATHEXT"] = ".EXE;.PY"
+
+# Installed before pupil code. import sys keeps working, but the module the
+# pupil receives cannot see sys.modules, sys.path or the import hooks. The
+# interpreter itself keeps the real sys, so math and itertools still import.
+SYS_GUARD = """\
+import sys as _checker_sys
+import types as _checker_types
+
+_checker_blocked = {
+    "modules",
+    "meta_path",
+    "path",
+    "path_hooks",
+    "path_importer_cache",
+    "builtin_module_names",
+    "stdlib_module_names",
+    "flags",
+    "__dict__",
+}
+
+
+def _checker_from_student():
+    # Libraries such as string/re/json read sys.modules while importing.
+    # Block the sensitive attributes only when student.py is the caller.
+    try:
+        frame = _checker_sys._getframe(2)
+    except ValueError:
+        return False
+    name = frame.f_code.co_filename.replace("\\\\", "/").rsplit("/", 1)[-1]
+    return name == "student.py"
+
+
+class _CheckerSys(_checker_types.ModuleType):
+    def __getattribute__(self, name):
+        if name in _checker_blocked and _checker_from_student():
+            raise AttributeError(name)
+        return getattr(_checker_sys, name)
+
+    def __setattr__(self, name, value):
+        if name in _checker_blocked and _checker_from_student():
+            raise AttributeError(name)
+        setattr(_checker_sys, name, value)
+
+
+_checker_sys.modules["sys"] = _CheckerSys("sys")
+"""
 
 LAUNCHER = """\
 import builtins
 import io
+import os
 import runpy
 
-_real_open = builtins.open
-ALLOWED = {allowed!r}
-_READ = frozenset("rbtU")
+ALLOWED = __ALLOWED__
 
 
-def _safe_open(file, mode="r", *args, **kwargs):
-    mode = mode or "r"
-    flags = str(mode)
-    if any(flag not in _READ for flag in flags):
-        raise PermissionError("запись в файл на проверяльщике запрещена")
+def _resolve(file):
+    # Every read path is the task file. Students often paste a desktop path
+    # or a short alias; both should see the fixture, never the real disk.
     name = file if isinstance(file, (str, bytes)) else getattr(file, "name", None)
     if isinstance(name, bytes):
         name = name.decode("utf-8", "replace")
-    # Any read path is the task file. Students often paste a desktop path
-    # or a short alias; both should see the fixture, never the real disk.
-    target = name if isinstance(name, str) and name in ALLOWED else ALLOWED[0]
-    return _real_open(target, flags, *args, **kwargs)
+    return name if isinstance(name, str) and name in ALLOWED else ALLOWED[0]
 
 
-builtins.open = _safe_open
-io.open = _safe_open
+def _real(file, *args, **kwargs):
+    # shim_open still points at the genuine builtins.open even after we rebind
+    # the name below (and even when reachable as builtins.open), so there is
+    # no hole where a student can grab the original through its alias.
+    # Writes never go to the fixture: the launcher only exists when the task
+    # has files, so a write mode is always a programming mistake.
+    mode = args[0] if args else kwargs.get("mode", "r")
+    if any(flag not in "rbtU" for flag in str(mode or "r")):
+        raise PermissionError("запись в файл на проверяльщике запрещена")
+    return shim_open(_resolve(file), *args, **kwargs)
+
+
+def _install(module):
+    if module is None:
+        return
+    try:
+        setattr(module, "open", _real)
+    except (AttributeError, TypeError):
+        pass
+    # io and builtins publish open() in __all__ as well.
+    names = getattr(module, "__all__", None)
+    if isinstance(names, (list, tuple)) and "open" in names:
+        try:
+            module.__all__ = tuple("builtins" if item == "open" else item for item in names)
+        except (AttributeError, TypeError):
+            pass
+
+
+def _close_handles():
+    # Drop any file descriptor the interpreter opened before student code runs
+    # (e.g. via -X importtime logs) so its text is not readable through
+    # /proc/self/fd/N. Linux only; silently skipped elsewhere.
+    root = "/proc/self/fd"
+    try:
+        entries = os.listdir(root)
+    except OSError:
+        return
+    for name in entries:
+        try:
+            number = int(name)
+        except ValueError:
+            continue
+        if number in {0, 1, 2}:
+            continue
+        try:
+            os.close(number)
+        except OSError:
+            continue
+
+
+shim_open = builtins.open
+_install(builtins)
+_install(io)
+_close_handles()
+
+# runpy imports these while the pupil program starts. Load them first, while
+# sys is still the real module, so their own "import sys" does not see the guard.
+import pkgutil
+import collections
+import importlib
+
+""" + SYS_GUARD + """
 runpy.run_path("student.py", run_name="__main__")
 """
 
@@ -160,7 +270,42 @@ def _kill_group(proc: subprocess.Popen) -> None:
             return
 
 
-def _run_command(command: list[str], stdin: str, timeout: float, cwd: str) -> RunResult:
+CAPTURE_LIMIT = 200_000
+
+
+def _read_capped(stream, buf: bytearray, limit: int, overflow: list[bool]) -> None:
+    try:
+        while len(buf) < limit:
+            chunk = stream.read(min(65_536, limit - len(buf)))
+            if not chunk:
+                return
+            buf.extend(chunk)
+        overflow[0] = True
+    except Exception:
+        return
+
+
+def _write_stdin(proc: subprocess.Popen, data: bytes) -> None:
+    try:
+        if data and proc.stdin:
+            proc.stdin.write(data)
+        if proc.stdin:
+            proc.stdin.close()
+    except Exception:
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            return
+
+
+def _run_command(
+    command: list[str],
+    stdin: str,
+    timeout: float,
+    cwd: str,
+    cancel: Callable[[], bool] | None = None,
+) -> RunResult:
     kwargs: dict = {
         "stdin": subprocess.PIPE,
         "stdout": subprocess.PIPE,
@@ -171,17 +316,61 @@ def _run_command(command: list[str], stdin: str, timeout: float, cwd: str) -> Ru
     if os.name == "posix":
         kwargs["start_new_session"] = True
     proc = subprocess.Popen(command, **kwargs)
-    try:
-        stdout_b, stderr_b = proc.communicate(stdin.encode("utf-8"), timeout=timeout)
-    except subprocess.TimeoutExpired:
+    stdout_b = bytearray()
+    stderr_b = bytearray()
+    overflow = [False]
+    threads = [
+        threading.Thread(target=_read_capped, args=(proc.stdout, stdout_b, CAPTURE_LIMIT, overflow), daemon=True),
+        threading.Thread(target=_read_capped, args=(proc.stderr, stderr_b, CAPTURE_LIMIT, overflow), daemon=True),
+        threading.Thread(target=_write_stdin, args=(proc, stdin.encode("utf-8")), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    cancelled = False
+    while proc.poll() is None and not overflow[0] and time.monotonic() < deadline:
+        if cancel is not None and cancel():
+            cancelled = True
+            break
+        time.sleep(0.05)
+    if cancelled or overflow[0] or proc.poll() is None:
+        timed_out = proc.poll() is None and not overflow[0] and not cancelled
         _kill_group(proc)
+    try:
+        proc.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=1)
+    for thread in threads:
+        thread.join(timeout=1)
+    for stream in (proc.stdout, proc.stderr, proc.stdin):
         try:
-            stdout_b, stderr_b = proc.communicate(timeout=1)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout_b, stderr_b = proc.communicate()
-        stdout = clip_output((stdout_b or b"").decode("utf-8", errors="replace"))
-        stderr = clip_output((stderr_b or b"").decode("utf-8", errors="replace"))
+            if stream:
+                stream.close()
+        except Exception:
+            pass
+    stdout = clip_output(stdout_b.decode("utf-8", errors="replace"))
+    stderr = clip_output(stderr_b.decode("utf-8", errors="replace"))
+    if overflow[0]:
+        return RunResult(
+            stdout=stdout,
+            stderr=stderr,
+            returncode=-1,
+            timed_out=False,
+            error_type="OutputLimit",
+            error_message="Программа напечатала слишком много и была остановлена.",
+        )
+    if cancelled:
+        return RunResult(
+            stdout=stdout,
+            stderr=stderr,
+            returncode=-1,
+            timed_out=False,
+            error_type="Cancelled",
+            error_message="Запуск остановлен.",
+        )
+    if timed_out or proc.returncode is None:
         return RunResult(
             stdout=stdout,
             stderr=stderr,
@@ -190,8 +379,6 @@ def _run_command(command: list[str], stdin: str, timeout: float, cwd: str) -> Ru
             error_type="TimeoutError",
             error_message="Программа не уложилась во время — возможно, бесконечный цикл или слишком тяжёлый перебор.",
         )
-    stdout = clip_output((stdout_b or b"").decode("utf-8", errors="replace"))
-    stderr = clip_output((stderr_b or b"").decode("utf-8", errors="replace"))
     error_type, error_line, error_message = parse_traceback(stderr)
     return RunResult(
         stdout=stdout,
@@ -210,6 +397,7 @@ def run_playground(
     upload_name: str = "",
     upload_text: str = "",
     timeout: float = 3.0,
+    cancel: Callable[[], bool] | None = None,
 ) -> RunResult:
     """Run free-form code with one optional uploaded text file.
 
@@ -225,15 +413,14 @@ def run_playground(
         allowed: list[str] = []
         name = _safe_upload_name(upload_name)
         if name:
-            (work / name).write_text(upload_text, encoding="utf-8")
+            (work / name).write_text(upload_text, encoding="utf-8", errors="replace")
             allowed.append(name)
-        if allowed:
-            (work / "_launcher.py").write_text(LAUNCHER.format(allowed=allowed), encoding="utf-8")
-            target = str(work / "_launcher.py")
-        else:
-            target = str(student)
-        command = [sys.executable, str(wrapper), str(cpu_limit(timeout)), "1024", target]
-        return _run_command(command, normalize_stdin(stdin), timeout, str(work))
+        (work / "_launcher.py").write_text(
+            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            encoding="utf-8",
+        )
+        command = [sys.executable, str(wrapper), str(cpu_limit(timeout)), "128", str(work / "_launcher.py")]
+        return _run_command(command, normalize_stdin(stdin), timeout, str(work), cancel)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -254,19 +441,25 @@ def run_student(
     timeout: float = 1.5,
     files: list[str] | None = None,
 ) -> RunResult:
-    work = Path(tempfile.mkdtemp(prefix="chk_"))
+    # Private workspace with mode 0700: on a shared host another local user
+    # must not read the fixtures our student process is allowed to see.
+    base = tempfile.mkdtemp(prefix="chk_")
+    try:
+        os.chmod(base, 0o700)
+    except OSError:
+        pass
+    work = Path(base)
     try:
         student = work / "student.py"
         student.write_text(source if source.endswith("\n") else source + "\n", encoding="utf-8")
         wrapper = work / "_limits.py"
         wrapper.write_text(LIMIT_WRAPPER, encoding="utf-8")
         allowed = _prepare_files(work, files or [])
-        if allowed:
-            (work / "_launcher.py").write_text(LAUNCHER.format(allowed=allowed), encoding="utf-8")
-            target = str(work / "_launcher.py")
-        else:
-            target = str(student)
-        command = [sys.executable, str(wrapper), str(cpu_limit(timeout)), "256", target]
+        (work / "_launcher.py").write_text(
+            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            encoding="utf-8",
+        )
+        command = [sys.executable, "-I", "-B", str(wrapper), str(cpu_limit(timeout)), "256", str(work / "_launcher.py")]
         return _run_command(command, normalize_stdin(stdin), timeout, str(work))
     finally:
         shutil.rmtree(work, ignore_errors=True)

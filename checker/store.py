@@ -90,6 +90,18 @@ def clean_student_name(raw: object) -> str:
     return display
 
 
+def _insert_student(conn: sqlite3.Connection, display: str, normalised: str) -> str:
+    sid = secrets.token_hex(16)
+    conn.execute(
+        """
+        INSERT INTO students (id, display_name, normalized_name, created_at, legacy)
+        VALUES (?, ?, ?, ?, 0)
+        """,
+        (sid, display, normalised, time.time()),
+    )
+    return sid
+
+
 def _get_or_create_student(conn: sqlite3.Connection, name: str) -> str:
     display, normalised = _normalise_name(name)
     row = conn.execute(
@@ -103,15 +115,110 @@ def _get_or_create_student(conn: sqlite3.Connection, name: str) -> str:
     ).fetchone()
     if row:
         return str(row["id"])
-    sid = secrets.token_hex(16)
-    conn.execute(
+    return _insert_student(conn, display, normalised)
+
+
+def _live_session_exists(conn: sqlite3.Connection, student_id: str) -> bool:
+    now = time.time()
+    row = conn.execute(
         """
-        INSERT INTO students (id, display_name, normalized_name, created_at, legacy)
-        VALUES (?, ?, ?, ?, 0)
+        SELECT 1 FROM student_sessions
+        WHERE student_id = ? AND revoked_at IS NULL AND expires_at > ?
+        LIMIT 1
         """,
-        (sid, display, normalised, time.time()),
-    )
-    return sid
+        (student_id, now),
+    ).fetchone()
+    return row is not None
+
+
+def _student_for_login(conn: sqlite3.Connection, name: str) -> str:
+    """Give each live session its own identity when two pupils share a name.
+
+    A returning pupil whose previous session has expired reuses that identity.
+    A second pupil who logs in while the first session is still live gets a
+    new row, so their progress does not overwrite the first.
+    """
+    display, normalised = _normalise_name(name)
+    rows = conn.execute(
+        """
+        SELECT id FROM students
+        WHERE normalized_name = ?
+        ORDER BY created_at ASC, id ASC
+        """,
+        (normalised,),
+    ).fetchall()
+    ids = [str(row["id"]) for row in rows]
+    if any(_live_session_exists(conn, sid) for sid in ids):
+        return _insert_student(conn, display, normalised)
+    if not ids:
+        return _insert_student(conn, display, normalised)
+    qmarks = ",".join("?" * len(ids))
+    recent = conn.execute(
+        f"""
+        SELECT student_id FROM attempts
+        WHERE student_id IN ({qmarks})
+        ORDER BY ts DESC LIMIT 1
+        """,
+        ids,
+    ).fetchone()
+    if recent and recent["student_id"]:
+        return str(recent["student_id"])
+    return ids[-1]
+
+
+def _dump_explanation(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        return text[:200_000] if text else None
+    try:
+        return json.dumps(value, ensure_ascii=False)[:200_000]
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_explanation(raw: object) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    if isinstance(raw, dict):
+        return raw
+    try:
+        data = json.loads(str(raw))
+    except (TypeError, json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _attempt_payload(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["explanation"] = _load_explanation(item.pop("explanation_json", None))
+    return item
+
+
+def _student_display_labels(conn: sqlite3.Connection) -> dict[str, str]:
+    rows = conn.execute(
+        """
+        SELECT id, display_name, created_at
+        FROM students
+        ORDER BY created_at ASC, id ASC
+        """
+    ).fetchall()
+    counts: dict[str, int] = {}
+    indexes: dict[str, int] = {}
+    for row in rows:
+        key = str(row["display_name"]).casefold()
+        counts[key] = counts.get(key, 0) + 1
+        indexes[str(row["id"])] = counts[key]
+    labels: dict[str, str] = {}
+    for row in rows:
+        sid = str(row["id"])
+        name = str(row["display_name"])
+        if counts.get(name.casefold(), 0) <= 1:
+            labels[sid] = name
+        else:
+            labels[sid] = f"{name} · {indexes[sid]}"
+    return labels
 
 
 def record_attempt(
@@ -125,6 +232,7 @@ def record_attempt(
     ts: float | None = None,
     student_id: str | None = None,
     student_session_id: str | None = None,
+    explanation: dict[str, Any] | str | None = None,
 ) -> int:
     init_store()
     stamp = float(ts) if ts else time.time()
@@ -149,9 +257,9 @@ def record_attempt(
             """
             INSERT INTO attempts (
                 ts, student, problem_id, status, passed, total, message, code,
-                student_id, student_session_id, attempt_no, exam_id
+                student_id, student_session_id, attempt_no, exam_id, explanation_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 stamp,
@@ -166,6 +274,7 @@ def record_attempt(
                 student_session_id,
                 attempt_no,
                 exam_id,
+                _dump_explanation(explanation),
             ),
         )
         conn.commit()
@@ -196,17 +305,29 @@ def _solution_view_exists(conn: sqlite3.Connection, student: str, problem_id: st
     return row is not None
 
 
-def list_attempts(student: str = "", problem_id: str = "", limit: int = 120) -> list[dict[str, Any]]:
+def list_attempts(
+    student: str = "",
+    problem_id: str = "",
+    limit: int = 120,
+    student_id: str | None = None,
+    include_code: bool = False,
+) -> list[dict[str, Any]]:
     init_store()
     where: list[str] = []
     args: list[object] = []
-    if student:
+    if student_id:
+        where.append("student_id = ?")
+        args.append(student_id)
+    elif student:
         where.append("student = ?")
         args.append(student)
     if problem_id:
         where.append("problem_id = ?")
         args.append(problem_id)
-    sql = "SELECT id, ts, student, problem_id, status, passed, total, message FROM attempts"
+    fields = "id, ts, student, problem_id, status, passed, total, message, student_id, explanation_json"
+    if include_code:
+        fields += ", code"
+    sql = f"SELECT {fields} FROM attempts"
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY ts DESC LIMIT ?"
@@ -214,7 +335,7 @@ def list_attempts(student: str = "", problem_id: str = "", limit: int = 120) -> 
     with _LOCK:
         conn = _connect()
         rows = conn.execute(sql, args).fetchall()
-    return [dict(row) for row in rows]
+    return [_attempt_payload(row) for row in rows]
 
 
 def get_attempt(attempt_id: int) -> dict[str, Any] | None:
@@ -223,28 +344,46 @@ def get_attempt(attempt_id: int) -> dict[str, Any] | None:
         conn = _connect()
         row = conn.execute(
             """
-            SELECT id, ts, student, problem_id, status, passed, total, message, code
+            SELECT id, ts, student, problem_id, status, passed, total, message, code,
+                   student_id, explanation_json
             FROM attempts WHERE id = ?
             """,
             (attempt_id,),
         ).fetchone()
-    return dict(row) if row else None
+    return _attempt_payload(row) if row else None
 
 
-def latest_attempt(student: str, problem_id: str) -> dict[str, Any] | None:
+def latest_attempt(
+    student: str,
+    problem_id: str,
+    student_id: str | None = None,
+) -> dict[str, Any] | None:
     init_store()
     with _LOCK:
         conn = _connect()
-        row = conn.execute(
-            """
-            SELECT id, ts, student, problem_id, status, passed, total, message, code
-            FROM attempts
-            WHERE student = ? AND problem_id = ?
-            ORDER BY ts DESC LIMIT 1
-            """,
-            (student, problem_id),
-        ).fetchone()
-    return dict(row) if row else None
+        if student_id:
+            row = conn.execute(
+                """
+                SELECT id, ts, student, problem_id, status, passed, total, message, code,
+                       student_id, explanation_json
+                FROM attempts
+                WHERE student_id = ? AND problem_id = ?
+                ORDER BY ts DESC LIMIT 1
+                """,
+                (student_id, problem_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT id, ts, student, problem_id, status, passed, total, message, code,
+                       student_id, explanation_json
+                FROM attempts
+                WHERE student = ? AND problem_id = ?
+                ORDER BY ts DESC LIMIT 1
+                """,
+                (student, problem_id),
+            ).fetchone()
+    return _attempt_payload(row) if row else None
 
 
 def student_progress(student: str, student_id: str | None = None) -> dict[str, Any]:
@@ -444,18 +583,29 @@ def summarize() -> dict[str, Any]:
         conn = _connect()
         rows = conn.execute(
             """
-            SELECT id, ts, student, problem_id, status, passed, total, message
+            SELECT id, ts, student, problem_id, status, passed, total, message, student_id
             FROM attempts
             ORDER BY ts ASC
             """
         ).fetchall()
+        labels = _student_display_labels(conn)
         total_attempts = len(rows)
     students: dict[str, dict[str, Any]] = {}
     for row in rows:
-        name = row["student"]
+        sid = str(row["student_id"] or "")
+        key = sid or f"name:{row['student']}"
+        name = labels.get(sid) or row["student"]
         bucket = students.setdefault(
-            name,
-            {"name": name, "attempts": 0, "solved": 0, "last_ts": 0.0, "problems": {}},
+            key,
+            {
+                "id": sid,
+                "name": name,
+                "display_name": row["student"],
+                "attempts": 0,
+                "solved": 0,
+                "last_ts": 0.0,
+                "problems": {},
+            },
         )
         bucket["attempts"] += 1
         bucket["last_ts"] = row["ts"]
@@ -507,6 +657,7 @@ def summarize() -> dict[str, Any]:
             stuck.append(
                 {
                     "student": bucket["name"],
+                    "student_id": bucket.get("id") or "",
                     "problem_id": cell["problem_id"],
                     "attempts": cell["attempts"],
                     "passed": cell.get("best_passed", cell.get("passed", 0)),
@@ -569,7 +720,7 @@ def summarize() -> dict[str, Any]:
     hard_tasks.sort(key=lambda item: (-item["fails"], item["success_rate"], -item["attempts"]))
     now = time.time()
     inactive = [
-        {"name": item["name"], "last_ts": item["last_ts"]}
+        {"name": item["name"], "student_id": item.get("id") or "", "last_ts": item["last_ts"]}
         for item in roster
         if not item["last_ts"] or now - item["last_ts"] > 45 * 60
     ]
@@ -587,19 +738,63 @@ def summarize() -> dict[str, Any]:
     }
 
 
-def control_report() -> dict[str, Any]:
-    """Latest control result for each student name, plus papers still in progress."""
+def _control_items(code: str) -> list[dict[str, Any]]:
+    """Per-task marks for the class table. Answers and code stay out of the summary."""
+    try:
+        review = json.loads(code or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(review, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for row in review:
+        if not isinstance(row, dict):
+            continue
+        items.append({
+            "topic": str(row.get("topic") or "")[:80],
+            "title": str(row.get("title") or "")[:160],
+            "ok": bool(row.get("ok")),
+        })
+    return items
+
+
+def latest_control_records() -> list[dict[str, Any]]:
+    """Newest finished paper for each student name, including the stored review."""
     init_store()
     with _LOCK:
         conn = _connect()
         rows = conn.execute(
             """
-            SELECT id, ts, student, status, passed, total, message
+            SELECT id, ts, student, status, passed, total, message, code
             FROM attempts
             WHERE problem_id = 'control'
             ORDER BY ts DESC
             """
         ).fetchall()
+    latest: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {}
+    order: list[str] = []
+    for row in rows:
+        name = str(row["student"])
+        counts[name] = counts.get(name, 0) + 1
+        if name in latest:
+            continue
+        latest[name] = dict(row)
+        order.append(name)
+    records = []
+    for name in order:
+        item = latest[name]
+        item["attempts"] = counts[name]
+        records.append(item)
+    return records
+
+
+def control_report() -> dict[str, Any]:
+    """Latest control result for each student name, plus papers still in progress."""
+    records = latest_control_records()
+    init_store()
+    with _LOCK:
+        conn = _connect()
         live_rows = conn.execute(
             """
             SELECT students.display_name AS student, control_sittings.started, control_sittings.deadline
@@ -609,28 +804,24 @@ def control_report() -> dict[str, Any]:
             ORDER BY control_sittings.started DESC
             """
         ).fetchall()
-    latest: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for row in rows:
-        name = str(row["student"])
+    latest = []
+    for row in records:
         passed = int(row["passed"] or 0)
         total = int(row["total"] or 0)
-        if name not in latest:
-            latest[name] = {
-                "student": name,
-                "id": int(row["id"]),
-                "ts": row["ts"],
-                "status": row["status"],
-                "passed": passed,
-                "total": total,
-                "percent": (passed * 100 // total) if total else 0,
-                "message": row["message"],
-                "attempts": 0,
-            }
-            order.append(name)
-        latest[name]["attempts"] += 1
+        latest.append({
+            "student": row["student"],
+            "id": int(row["id"]),
+            "ts": row["ts"],
+            "status": row["status"],
+            "passed": passed,
+            "total": total,
+            "percent": (passed * 100 // total) if total else 0,
+            "message": row["message"],
+            "attempts": int(row["attempts"]),
+            "items": _control_items(str(row.get("code") or "")),
+        })
     return {
-        "latest": [latest[name] for name in order],
+        "latest": latest,
         "live": [
             {"student": row["student"], "started": row["started"], "deadline": row["deadline"]}
             for row in live_rows
@@ -910,11 +1101,7 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
     init_store()
     with _LOCK:
         conn = _connect()
-        sid = _get_or_create_student(conn, clean)
-        conn.execute(
-            "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
-            (now, sid),
-        )
+        sid = _student_for_login(conn, clean)
         conn.execute(
             """
             INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
@@ -1137,9 +1324,9 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 """
                 INSERT INTO attempts (
                     ts, student, problem_id, status, passed, total, message, code,
-                    student_id, attempt_no
+                    student_id, attempt_no, explanation_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     stamp,
@@ -1152,6 +1339,7 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                     str(item.get("code") or "")[:80_000],
                     sid,
                     attempt_no,
+                    _dump_explanation(item.get("explanation_json") or item.get("explanation")),
                 ),
             )
             inserted += 1
@@ -1280,11 +1468,24 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
             conn.execute(
                 """
                 INSERT INTO attempts (
-                    ts, student, problem_id, status, passed, total, message, code, student_id, attempt_no
+                    ts, student, problem_id, status, passed, total, message, code,
+                    student_id, attempt_no, explanation_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (stamp, student, problem_id, status, passed, total, message, code, sid, attempt_no),
+                (
+                    stamp,
+                    student,
+                    problem_id,
+                    status,
+                    passed,
+                    total,
+                    message,
+                    code,
+                    sid,
+                    attempt_no,
+                    _dump_explanation(item.get("explanation_json") or item.get("explanation")),
+                ),
             )
             inserted += 1
         conn.commit()
@@ -1297,7 +1498,7 @@ def get_control_sitting(student_id: str) -> dict[str, Any] | None:
         conn = _connect()
         row = conn.execute(
             """
-            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
             FROM control_sittings WHERE student_id = ?
             """,
             (student_id,),
@@ -1307,28 +1508,80 @@ def get_control_sitting(student_id: str) -> dict[str, Any] | None:
     return dict(row)
 
 
-def save_control_sitting(student_id: str, token: str, started: float, deadline: float) -> None:
+def student_display_name(student_id: str) -> str:
+    if not student_id:
+        return ""
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT display_name FROM students WHERE id = ?", (student_id,)).fetchone()
+    return str(row["display_name"]) if row else ""
+
+
+def get_control_sitting_by_client(client_key: str) -> dict[str, Any] | None:
+    if not client_key:
+        return None
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            """
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            FROM control_sittings
+            WHERE client_key = ?
+            ORDER BY (finished_at IS NULL) DESC, started DESC
+            LIMIT 1
+            """,
+            (client_key,),
+        ).fetchone()
+    if not row:
+        return None
+    return dict(row)
+
+
+def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:
+    """Unfinished papers whose deadline and grace period have both passed."""
+    init_store()
+    cutoff = time.time() - float(grace_seconds)
+    with _LOCK:
+        conn = _connect()
+        rows = conn.execute(
+            """
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            FROM control_sittings
+            WHERE finished_at IS NULL AND deadline < ?
+            """,
+            (cutoff,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def save_control_sitting(student_id: str, token: str, started: float, deadline: float, client_key: str = "") -> None:
     init_store()
     with _LOCK:
         conn = _connect()
         conn.execute(
             """
-            INSERT INTO control_sittings (student_id, token, started, deadline, finished_at, result_json)
-            VALUES (?, ?, ?, ?, NULL, NULL)
+            INSERT INTO control_sittings (
+                student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            )
+            VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?)
             ON CONFLICT(student_id) DO UPDATE SET
                 token = excluded.token,
                 started = excluded.started,
                 deadline = excluded.deadline,
                 finished_at = NULL,
-                result_json = NULL
+                result_json = NULL,
+                progress_json = NULL,
+                client_key = excluded.client_key
             """,
-            (student_id, token, float(started), float(deadline)),
+            (student_id, token, float(started), float(deadline), client_key),
         )
         conn.commit()
 
 
-def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> bool:
-    """Store answers and drafts for an unfinished paper. Returns False if it is already finished."""
+def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> str:
+    """Save a draft only before the deadline. Returns saved, expired, finished, or missing."""
     init_store()
     with _LOCK:
         conn = _connect()
@@ -1336,34 +1589,47 @@ def save_control_progress(student_id: str, token: str, progress: dict[str, Any])
             """
             UPDATE control_sittings
             SET progress_json = ?
-            WHERE student_id = ? AND token = ? AND finished_at IS NULL
+            WHERE student_id = ? AND token = ? AND finished_at IS NULL AND deadline >= ?
             """,
-            (json.dumps(progress, ensure_ascii=False), student_id, token),
+            (json.dumps(progress, ensure_ascii=False), student_id, token, time.time()),
         )
+        if cursor.rowcount:
+            conn.commit()
+            return "saved"
+        row = conn.execute(
+            "SELECT finished_at, deadline FROM control_sittings WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
         conn.commit()
-        return cursor.rowcount > 0
+    if not row:
+        return "missing"
+    if row["finished_at"]:
+        return "finished"
+    return "expired"
 
 
 def finish_control_sitting(student_id: str, token: str, result: dict[str, Any]) -> dict[str, Any] | None:
-    """Save the first finish. If this paper was already finished, return that result."""
+    """Save the first finish. A second finish returns the result already stored."""
     init_store()
+    payload = json.dumps(result, ensure_ascii=False)
     with _LOCK:
         conn = _connect()
-        row = conn.execute(
-            "SELECT token, finished_at, result_json FROM control_sittings WHERE student_id = ?",
-            (student_id,),
-        ).fetchone()
-        if row and row["finished_at"] and row["result_json"] and row["token"] == token:
-            return json.loads(row["result_json"])
-        if row and row["token"] != token:
-            return None
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE control_sittings
             SET finished_at = ?, result_json = ?
-            WHERE student_id = ? AND token = ?
+            WHERE student_id = ? AND token = ? AND finished_at IS NULL
             """,
-            (time.time(), json.dumps(result, ensure_ascii=False), student_id, token),
+            (time.time(), payload, student_id, token),
         )
+        if cursor.rowcount:
+            conn.commit()
+            return None
+        row = conn.execute(
+            "SELECT token, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
         conn.commit()
+    if row and row["result_json"]:
+        return json.loads(row["result_json"])
     return None

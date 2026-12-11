@@ -696,6 +696,52 @@ class HiddenPayloadTests(unittest.TestCase):
         self.assertNotIn("получилось 7", blob)
         self.assertIn("скрытый ответ", blob)
 
+    def test_public_sample_is_not_renamed_hidden(self):
+        shared = "27 24"
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=2,
+            tests=[
+                TestResult(index=0, hidden=False, verdict="WA", stdin="2\n3 4\n5 7", expected=shared, got="1"),
+                TestResult(index=1, hidden=True, verdict="WA", stdin="2\n3 4\n5 7", expected=shared, got="1"),
+            ],
+            explanation=Explanation(
+                headline="нет",
+                what=f"напечатала `1`, а нужно `{shared}`. Ввод был: `2 3 4 5 7`.",
+                why="",
+                how="",
+            ),
+            first_fail_index=0,
+        )
+        text = result.to_dict()["explanation"]["what"]
+        self.assertIn(shared, text)
+        self.assertIn("2 3 4 5 7", text)
+        self.assertNotIn("скрытый ответ", text)
+
+    def test_constant_print_does_not_blame_plus_or_minus(self):
+        from checker.logic import _compare_numbers, _count_wrong_value_ok
+
+        sample = TestResult(index=0, hidden=False, verdict="WA", stdin="2 3", expected="5", got="1")
+        plain = _compare_numbers(1, 5, sample, "print(1)\n")
+        self.assertNotIn("или `-", plain)
+        signed = _compare_numbers(1, 5, sample, "a = 2\nprint(a - 3)\n")
+        self.assertIn("или `-", signed)
+        unary = _compare_numbers(1, 5, sample, "print(-1)\n")
+        self.assertNotIn("или `-", unary)
+        quoted = _compare_numbers(1, 5, sample, 'print("a+b")\n')
+        self.assertNotIn("или `-", quoted)
+        without = _count_wrong_value_ok("1", "3", set(), "print(1, 10)\n")
+        self.assertNotIn("and", without)
+        self.assertNotIn("or", without)
+        with_op = _count_wrong_value_ok("1", "3", set(), "if a and b:\n    pass\n")
+        self.assertIn("and", with_op)
+        graded = grade_solution(get_problem("sum-two"), "print(1)\n")
+        shown = (graded.explanation.how or "") + (graded.explanation.mentor or "")
+        self.assertNotIn("или `-", shown)
+        self.assertTrue(shown.strip())
+
     def test_hidden_answer_is_scrubbed_from_coach_fields(self):
         result = GradeResult(
             status="fail",
@@ -735,6 +781,72 @@ class HiddenPayloadTests(unittest.TestCase):
         payload = result.to_dict()
         self.assertEqual(payload["tests"][0]["stdin"], "1 3 6 7 12")
         self.assertIn("1 3 6 7 12", payload["hints"][0]["detail"])
+
+    def test_hidden_tokens_do_not_corrupt_russian_words(self):
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=2,
+            tests=[
+                TestResult(index=0, hidden=False, verdict="WA", stdin="aba", expected="YES", got="NO"),
+                TestResult(
+                    index=1,
+                    hidden=True,
+                    verdict="RE",
+                    stdin="аб",
+                    expected="YES",
+                    got="",
+                    error="invalid literal for int() with base 10: '2 3'",
+                ),
+            ],
+            explanation=Explanation(
+                headline="Регистр не приведён",
+                what="полный набор",
+                why="ты работаешь не со строкой",
+                how="пиши `range(len(a) - 1)`",
+            ),
+            first_fail_index=1,
+        )
+        payload = result.to_dict()["explanation"]
+        blob = json.dumps(payload, ensure_ascii=False)
+        self.assertNotIn("нскрытый ответор", blob)
+        self.assertNotIn("рскрытый ответотаешь", blob)
+        self.assertEqual(payload["what"], "полный набор")
+        self.assertEqual(payload["why"], "ты работаешь не со строкой")
+        self.assertIn("range", payload["how"])
+        self.assertNotIn("2 3", blob)
+
+    def test_hidden_answer_and_input_still_do_not_leak(self):
+        secret_out = "секретный-ответ-9911"
+        secret_in = "скрытый-ввод-абвг"
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=1,
+            tests=[
+                TestResult(
+                    index=0,
+                    hidden=True,
+                    verdict="WA",
+                    stdin=secret_in,
+                    expected=secret_out,
+                    got="другое",
+                ),
+            ],
+            explanation=Explanation(
+                headline="нет",
+                what=f"нужно {secret_out}, ввод {secret_in}",
+                why=secret_out,
+                how=secret_in,
+            ),
+            first_fail_index=0,
+        )
+        blob = json.dumps(result.to_dict(), ensure_ascii=False)
+        self.assertNotIn(secret_out, blob)
+        self.assertNotIn(secret_in, blob)
+        self.assertIn("скрытый ответ", blob)
 
 
 if __name__ == "__main__":

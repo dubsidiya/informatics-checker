@@ -98,28 +98,21 @@ PY
 
 Копии нужно регулярно переносить за пределы сервера. Если сервер выйдет из строя, локальная копия на том же диске не поможет.
 
-## Наводки MiMo на Mac
+## Наводки модели на Mac
 
-Модель крутится на Mac учителя, не на сервере. Проверяльщик на сервере ходит к ней через SSH-туннель. Пока туннель или модель молчат, ученик получает обычный разбор автотестов, вердикт от модели не зависит.
+Модель не крутится на сервере. Проверяльщик ходит на Mac учителя через SSH-туннель, а Mac уже спрашивает облако. Пока туннель или облако молчат, ученик получает короткую строку вместо наводки. Вердикт тестов от модели не зависит. Контрольная этот адрес не вызывает.
 
-На Mac один раз. `ollama pull` с Hugging Face здесь обрывается, файл качается напрямую, около 5.8 GB:
+Ключ облака лежит только на Mac в `secrets/mimo.env` (файл в gitignore). На сервер его не копируют. Туда попадает только `LLM_TOKEN` — пароль туннеля, не ключ модели.
 
 ```bash
-brew install ollama
-brew services start ollama
-mkdir -p "$HOME/Library/Application Support/informatics-checker"
-curl -L --fail --retry 8 -C - \
-  -o "$HOME/Library/Application Support/informatics-checker/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf" \
-  "https://huggingface.co/bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF/resolve/main/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf"
-cat > /tmp/mimo.Modelfile <<EOF
-FROM $HOME/Library/Application Support/informatics-checker/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
-PARAMETER temperature 0.2
-PARAMETER num_ctx 8192
-EOF
-ollama create mimo-v2.6 -f /tmp/mimo.Modelfile
+# secrets/mimo.env
+LLM_TOKEN=тот же токен, что на сервере
+XAI_API_KEY=ключ с console.x.ai
+CLOUD_MODEL=grok-4.7
+CLOUD_REASONING=low
 ```
 
-Токен шлюза лежит только на Mac в `secrets/mimo.env` (файл в gitignore) и копируется в `/etc/informatics-checker.env` на сервере как `LLM_TOKEN`. Шлюз слушает `127.0.0.1:8788` и пускает только `/api/chat`.
+Шлюз слушает `127.0.0.1:8788` и пускает только `/api/chat`. Если `XAI_API_KEY` задан, запрос уходит в `https://api.x.ai/v1`, а ученику возвращается ответ в прежнем виде. Без ключа шлюз по-прежнему зовёт локальную Ollama.
 
 ```bash
 set -a; source secrets/mimo.env; set +a
@@ -127,7 +120,7 @@ python -m checker.llm_gateway
 ssh -N -R 127.0.0.1:8788:127.0.0.1:8788 root@77.90.25.82
 ```
 
-На сервере в `/etc/informatics-checker.env`:
+На сервере в `/etc/informatics-checker.env` адрес не меняется:
 
 ```bash
 LLM_URL=http://127.0.0.1:8788
@@ -135,7 +128,7 @@ LLM_MODEL=mimo-v2.6
 LLM_TOKEN=тот же токен, что на Mac
 ```
 
-После правки env: `systemctl restart informatics-checker`. Mac при этом должен быть включён, шлюз и туннель — запущены.
+После правки кода на сервере: `systemctl restart informatics-checker`. Mac при этом должен быть включён, шлюз и туннель — запущены. Сервер ждёт ответ до `LLM_TIMEOUT_SECONDS` (по умолчанию 40). Знакомые ошибки в коде (не то число из условия, потерянный return) по-прежнему разбирает сам проверяльщик, без облака. Облако говорит, когда такого правила нет: что не сходится с условием и одна идея, куда смотреть. Готовую программу оно не пишет.
 
 ## После изменений
 

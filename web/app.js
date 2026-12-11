@@ -14,6 +14,7 @@ const els = {
   readHelp: document.getElementById("read-help"),
   code: document.getElementById("code"),
   run: document.getElementById("run"),
+  showResult: document.getElementById("show-result"),
   result: document.getElementById("result"),
   student: document.getElementById("student"),
   full: document.getElementById("editor-full"),
@@ -253,10 +254,41 @@ function resultKey(id) {
   return `result:${studentName() || "_"}:${id}`;
 }
 
+function codeStamp(text) {
+  let hash = 0;
+  const value = String(text || "");
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 33 + value.charCodeAt(i)) >>> 0;
+  }
+  return String(hash);
+}
+
+function resultMatchesCode(saved) {
+  return Boolean(saved && saved.codeStamp && saved.codeStamp === codeStamp(getCode()));
+}
+
+function setResultOpen(open) {
+  if (!els.result) return;
+  els.result.classList.toggle("hidden", !open);
+  if (els.showResult) els.showResult.classList.toggle("hidden", !open);
+}
+
+function forgetStaleResult() {
+  if (!currentId) return;
+  const saved = loadResult(currentId);
+  if (!saved || resultMatchesCode(saved)) return;
+  localStorage.removeItem(resultKey(currentId));
+  if (els.result && !els.result.classList.contains("hidden")) {
+    setResultOpen(false);
+    els.result.innerHTML = "";
+  }
+}
+
 function saveResult(id, data) {
   try {
-    // Keep the last check after a reload; the server remains authoritative.
-    localStorage.setItem(resultKey(id), JSON.stringify(data));
+    // Keep the last check after a reload, but only for the code that was graded.
+    const payload = Object.assign({}, data, { codeStamp: codeStamp(getCode()) });
+    localStorage.setItem(resultKey(id), JSON.stringify(payload));
   } catch {
     /* quota */
   }
@@ -528,24 +560,24 @@ async function startExam() {
     if (!await ensureSession()) {
       markNameState();
       els.student.focus();
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `<div class="banner warn">Напиши имя сверху — учитель увидит, кто пишет зачёт.</div>`;
       return;
     }
   } catch (error) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
   const topic = topicFilter !== "все" ? topicFilter : (currentProblem && currentProblem.topic);
   if (!topic || topic === "все") {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Сначала выбери тему слева сверху. Экзамен — 8 задач одной темы, как зачёт.</div>`;
     return;
   }
   const exam = await pingExam("start", { topic });
   if (!exam || !applyExam(exam)) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Не удалось начать зачёт. Обнови страницу.</div>`;
     return;
   }
@@ -573,7 +605,7 @@ function stopExam() {
   examSkip = new Set();
   examCache = null;
   localStorage.removeItem(examKey());
-  els.result.classList.add("hidden");
+  setResultOpen(false);
   els.result.innerHTML = "";
   renderExamBar();
   renderChips();
@@ -696,7 +728,7 @@ function renderList() {
     const fails = problemStats[item.id]?.fails || 0;
     const mark = solved.has(item.id) ? "<i>✓</i>" : examSkip.has(item.id) ? "<i>~</i>" : "";
     const authorMark = item.author_created ? " · тренировка" : "";
-    const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${fails} попыток` : ""}`;
+    const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${ruPlural(fails, "попытка", "попытки", "попыток")}` : ""}`;
     button.innerHTML = `
       <span class="task-title">${mark}${escapeHtml(item.title)}</span>
       <small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${extra}</small>
@@ -743,12 +775,21 @@ async function boot() {
     applyExam(me.exam);
   }
   renderOnboard();
+  if (!examMode) {
+    const savedTopic = localStorage.getItem("lesson-topic");
+    if (savedTopic === "все" || problems.some((item) => item.topic === savedTopic)) {
+      topicFilter = savedTopic;
+    }
+  }
   renderChips();
   renderProgress();
   renderCoach(examMode ? examTopic : topicFilter);
   if (!me || !me.ok) await syncProgress();
   const fromHash = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-  let start = problems.some((item) => item.id === fromHash) ? fromHash : problems[0]?.id;
+  const savedTask = localStorage.getItem("lesson-task") || "";
+  let start = problems.some((item) => item.id === fromHash)
+    ? fromHash
+    : (!examMode && problems.some((item) => item.id === savedTask) ? savedTask : problems[0]?.id);
   if (examMode) {
     const solved = solvedSet();
     const items = examProblems();
@@ -773,10 +814,76 @@ function pickCompletion(cm) {
   return false;
 }
 
+function lineIndent(line) {
+  return (line.match(/^[ \t]*/) || [""])[0];
+}
+
+function growIndent(pad) {
+  const unit = pad.includes("\t") && !pad.includes(" ") ? "\t" : "    ";
+  return pad + unit;
+}
+
+function shrinkIndent(pad) {
+  if (pad.endsWith("\t")) return pad.slice(0, -1);
+  if (pad.endsWith("    ")) return pad.slice(0, -4);
+  return pad.replace(/[ \t]+$/, "");
+}
+
+function scanPythonPrefix(left) {
+  let quote = "";
+  let code = "";
+  const stack = [];
+  const pairs = { ")": "(", "]": "[", "}": "{" };
+  for (let i = 0; i < left.length; i += 1) {
+    const ch = left[i];
+    if (quote) {
+      if (ch === "\\" && quote.length === 1) {
+        i += 1;
+        continue;
+      }
+      if (left.startsWith(quote, i)) {
+        i += quote.length - 1;
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === "#") break;
+    if (ch === "'" || ch === '"') {
+      quote = left.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      i += quote.length - 1;
+      continue;
+    }
+    code += ch;
+    if ("([{".includes(ch)) stack.push(ch);
+    else if (pairs[ch] && stack[stack.length - 1] === pairs[ch]) stack.pop();
+  }
+  return { code: code.trimEnd(), open: stack.length > 0 };
+}
+
+function indentForEnter(line, ch) {
+  const pad = lineIndent(line);
+  if (ch < pad.length) return null;
+  const scanned = scanPythonPrefix(line.slice(0, ch));
+  if (scanned.open || /:\s*$/.test(scanned.code)) return growIndent(pad);
+  const atEnd = ch >= line.trimEnd().length;
+  if (atEnd && /^(return|break|continue|pass|raise)\b/.test(scanned.code.trim())) return shrinkIndent(pad);
+  return pad;
+}
+
+function indentFromPrevious(cm, lineNo) {
+  let prev = lineNo - 1;
+  while (prev >= 0 && /^[ \t]*$/.test(cm.getLine(prev))) prev -= 1;
+  if (prev < 0) return "";
+  const text = cm.getLine(prev);
+  const pad = indentForEnter(text, text.length);
+  return pad == null ? lineIndent(text) : pad;
+}
+
 function insertSnippet(cm, data, completion) {
   const from = completion.from || data.from;
   const to = completion.to || data.to;
-  const raw = completion.snippet;
+  const pad = lineIndent(cm.getLine(from.line));
+  const raw = (completion.snippet || "").split("\n").map((part, index) => (index === 0 ? part : pad + part)).join("\n");
   const mark = raw.indexOf("|");
   const text = raw.replace("|", "");
   cm.replaceRange(text, from, to);
@@ -912,39 +1019,82 @@ function smartBackspace(cm) {
 
 function pythonEnter(cm) {
   if (pickCompletion(cm)) return;
-  if (cm.somethingSelected()) {
-    cm.execCommand("newlineAndIndent");
-    return;
-  }
-  const cursor = cm.getCursor();
-  const line = cm.getLine(cursor.line);
-  const left = line.slice(0, cursor.ch);
-  const right = line.slice(cursor.ch);
-  const pairs = { "(": ")", "[": "]", "{": "}" };
-  const open = left.slice(-1);
-  if (pairs[open] && right.startsWith(pairs[open])) {
-    const pad = (left.match(/^ +/) || [""])[0];
-    cm.replaceSelection(`\n${pad}    \n${pad}`, "end");
-    cm.setCursor({ line: cursor.line + 1, ch: pad.length + 4 });
-    return;
-  }
-  const indentMore = /:\s*(#.*)?$/.test(left);
-  const indentLess = /^(return|break|continue|pass|raise)\b/.test(left.trim());
-  const prevPad = (left.match(/^ +/) || [""])[0];
-  cm.execCommand("newlineAndIndent");
-  if (indentMore) {
-    const now = cm.getCursor();
-    const pad = (cm.getLine(now.line).match(/^ +/) || [""])[0];
-    if (pad.length <= prevPad.length) {
-      cm.replaceSelection("    ", "end");
+  const primary = cm.getCursor();
+  const ranges = cm.listSelections().map((range) => ({
+    anchor: range.anchor,
+    head: range.head,
+    from: range.from(),
+    to: range.to(),
+  }));
+  ranges.sort((a, b) => CodeMirror.cmpPos(b.from, a.from));
+  const marks = [];
+  cm.operation(() => {
+    for (const range of ranges) {
+      const from = range.from;
+      const to = range.to;
+      const line = cm.getLine(from.line);
+      const sameLine = from.line === to.line;
+      const empty = sameLine && from.ch === to.ch;
+      const left = line.slice(0, from.ch);
+      const right = sameLine ? line.slice(to.ch) : "";
+      const closers = { "(": ")", "[": "]", "{": "}" };
+      const open = left.slice(-1);
+      let cursor = null;
+      if (empty && closers[open] && right.startsWith(closers[open])) {
+        const pad = lineIndent(line);
+        const inner = growIndent(pad);
+        cm.replaceRange(`\n${inner}\n${pad}`, from, to, "+input");
+        cursor = CodeMirror.Pos(from.line + 1, inner.length);
+      } else {
+        let pad = indentForEnter(line, from.ch);
+        if (pad == null) {
+          cm.replaceRange("\n", from, to, "+input");
+          cursor = CodeMirror.Pos(from.line, from.ch);
+        } else {
+          const restBlank = sameLine && /^[ \t]*$/.test(line.slice(to.ch));
+          if (!pad && restBlank && /^[ \t]*$/.test(left)) pad = indentFromPrevious(cm, from.line);
+          cm.replaceRange(`\n${pad}`, from, to, "+input");
+          cursor = CodeMirror.Pos(from.line + 1, pad.length);
+        }
+      }
+      marks.push({
+        mark: cm.setBookmark(cursor),
+        primary: CodeMirror.cmpPos(range.head, primary) === 0,
+      });
     }
-  } else if (indentLess) {
-    const now = cm.getCursor();
-    const pad = (cm.getLine(now.line).match(/^ +/) || [""])[0];
-    if (pad.length >= 4) {
-      cm.replaceRange(pad.slice(0, -4), { line: now.line, ch: 0 }, { line: now.line, ch: pad.length });
+    const placed = marks.map((item) => ({ pos: item.mark.find(), primary: item.primary }));
+    marks.forEach((item) => item.mark.clear());
+    const ordered = placed.filter((item) => item.pos).sort((a, b) => CodeMirror.cmpPos(a.pos, b.pos));
+    if (!ordered.length) return;
+    const prim = Math.max(0, ordered.findIndex((item) => item.primary));
+    cm.setSelections(ordered.map((item) => ({ anchor: item.pos, head: item.pos })), prim);
+  });
+}
+
+function bindEnterGuard(cm) {
+  const wrap = cm.getWrapperElement();
+  wrap.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    const field = cm.getInputField();
+    if (!field || (event.target !== field && !field.contains(event.target))) return;
+    if (event.target === field) return;
+    if (event.altKey) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey) {
+      check();
+      return;
     }
-  }
+    if (event.shiftKey) insertLineAfter(cm);
+    else pythonEnter(cm);
+  }, true);
+  // The browser's own Enter in contenteditable inserts a newline at column 0
+  // and wipes the indent. Cancel that break; Enter is handled in pythonEnter.
+  wrap.addEventListener("beforeinput", (event) => {
+    if (event.inputType !== "insertParagraph" && event.inputType !== "insertLineBreak") return;
+    const field = cm.getInputField();
+    if (!field || (event.target !== field && !field.contains(event.target))) return;
+    event.preventDefault();
+  }, true);
 }
 
 function duplicateLine(cm) {
@@ -1077,6 +1227,7 @@ function fillShortcutHelp() {
   const mod = IS_MAC ? "⌘" : "Ctrl";
   const rows = [
     [IS_MAC ? "Ctrl + Space / Alt + Space" : "Ctrl + Space", "подсказки"],
+    ["Enter", "новая строка с тем же отступом"],
     ["Tab / Shift+Tab", "принять шаблон или отступ"],
     [`${mod} + /`, "комментарий"],
     [`${mod} + D`, "дублировать"],
@@ -1115,7 +1266,7 @@ function setupEditor() {
     indentWithTabs: false,
     lineWrapping: true,
     matchBrackets: true,
-    autoCloseBrackets: true,
+    autoCloseBrackets: { pairs: "()[]{}''\"\"", triples: "'\"", explode: "" },
     styleActiveLine: true,
     foldGutter: true,
     scrollPastEnd: true,
@@ -1156,9 +1307,11 @@ function setupEditor() {
   const wrap = editor.getWrapperElement();
   wrap.style.clipPath = "none";
   wrap.addEventListener("mousedown", () => editor.focus());
+  bindEnterGuard(editor);
   editor.setOption("readOnly", false);
   editor.on("change", (cm) => {
     persistCode();
+    forgetStaleResult();
     clearTimeout(lintTimer);
     lintTimer = setTimeout(() => lintBrackets(cm), 280);
     updateStatus(cm);
@@ -1187,7 +1340,10 @@ function setupEditor() {
     console.error(err);
     editor = null;
     els.code.style.display = "block";
-    els.code.addEventListener("input", persistCode);
+    els.code.addEventListener("input", () => {
+      persistCode();
+      forgetStaleResult();
+    });
     const note = document.createElement("p");
     note.className = "muted";
     note.textContent = "Редактор с подсветкой не загрузился — можно писать в этом поле.";
@@ -1206,13 +1362,14 @@ async function openProblem(id, updateHash) {
   checkGeneration += 1;
   const gen = ++openGen;
   currentId = id;
+  if (!examMode && id) localStorage.setItem("lesson-task", id);
   if (updateHash) {
     history.replaceState(null, "", `#${id}`);
   }
   renderList();
   els.title.textContent = "Загрузка…";
   els.statement.textContent = "";
-  els.result.classList.add("hidden");
+  setResultOpen(false);
   els.result.innerHTML = "";
   try {
     const response = await fetch(`/api/problems/${encodeURIComponent(id)}`);
@@ -1258,10 +1415,16 @@ async function openProblem(id, updateHash) {
     }
     els.input.textContent = problem.input_format;
     els.output.textContent = problem.output_format;
-    els.examples.innerHTML = (problem.examples || []).map((example) => `
+    els.examples.innerHTML = (problem.examples || []).map((example, index) => `
       <div class="example">
-        <div><strong>вход</strong>\n${escapeHtml(example.stdin)}</div>
-        <div><strong>выход</strong>\n${escapeHtml(example.stdout)}</div>
+        <div>
+          <div class="example-tools"><strong>вход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdin">копировать</button></div>
+          ${escapeHtml(example.stdin)}
+        </div>
+        <div>
+          <div class="example-tools"><strong>выход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdout">копировать</button></div>
+          ${escapeHtml(example.stdout)}
+        </div>
       </div>
     `).join("") || `<p class="muted">Для этой задачи отдельный пример ввода не показан — смотри условие.</p>`;
     if (problem.fast_path && els.coach) {
@@ -1281,7 +1444,9 @@ async function openProblem(id, updateHash) {
     const saved = loadSavedCode(id);
     setCode(saved && saved.trim() ? saved : starterFor(problem));
     const previous = loadResult(id);
-    if (previous) {
+    if (previous && !resultMatchesCode(previous)) {
+      localStorage.removeItem(resultKey(id));
+    } else if (previous) {
       if (previous.status === "solution_viewed" && previous.solution) {
         renderSolution(previous.solution, { scroll: false });
       } else {
@@ -1292,13 +1457,13 @@ async function openProblem(id, updateHash) {
       }
     } else if ((problemStats[id]?.fails || 0) >= 10) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `
-        <div class="banner warn">По этой задаче уже ${problemStats[id].fails} неудачных попыток.${priorViews ? " Разбор уже открывали ранее." : ""}</div>
+        <div class="banner warn">По этой задаче уже ${ruPlural(problemStats[id].fails, "неудачная попытка", "неудачные попытки", "неудачных попыток")}.${priorViews ? " Разбор уже открывали ранее." : ""}</div>
         <button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>
       `;
     } else {
-      els.result.classList.add("hidden");
+      setResultOpen(false);
     }
     if (editor) {
       editor.getWrapperElement().classList.remove("syntax-mark");
@@ -1324,12 +1489,12 @@ async function check() {
     if (!await ensureSession()) {
       markNameState();
       els.student.focus();
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `<div class="banner warn">Напиши своё имя сверху, чтобы учитель увидел работу.</div>`;
       return;
     }
   } catch (error) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
@@ -1364,10 +1529,10 @@ async function check() {
       data.tries = sameErrorTries(data);
     }
     saveResult(currentId, data);
-    renderResult(data, { scrollToCard: true, x: checkPagePosition.x, y: checkPagePosition.y });
+    renderResult(data, checkPagePosition);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     const message = error.name === "AbortError"
       ? "Проверка заняла слишком много времени или соединение прервалось."
       : (error.message || "Не удалось связаться с проверяющей системой.");
@@ -1385,7 +1550,7 @@ async function check() {
 }
 
 function renderResult(data, savedPosition = capturePagePosition()) {
-  els.result.classList.remove("hidden");
+  setResultOpen(true);
   const wrap = editor ? editor.getWrapperElement() : els.code;
   wrap.classList.toggle("syntax-mark", data.status === "syntax");
 
@@ -1397,14 +1562,14 @@ function renderResult(data, savedPosition = capturePagePosition()) {
 
   if (data.status === "ok") {
     els.result.innerHTML = `${explain}${examBit}`;
-    settleAfterCheck(savedPosition);
+    restorePageScroll(savedPosition);
     renderExamBar();
     return;
   }
 
-  els.result.innerHTML = `${explain}${solutionBit}`;
+  els.result.innerHTML = `${explain}${examBit}${solutionBit}`;
   placeCursor(data);
-  settleAfterCheck(savedPosition);
+  restorePageScroll(savedPosition);
 }
 
 function renderSolution(data, options = {}) {
@@ -1413,7 +1578,7 @@ function renderSolution(data, options = {}) {
   `).join("");
   const steps = (data.steps || []).map((step) => `<li><b>${escapeHtml(step.title)}</b><span>${escapeHtml(step.text)}</span></li>`).join("");
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
-  els.result.classList.remove("hidden");
+  setResultOpen(true);
   els.result.innerHTML = `
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после 10 неудачных попыток</p>
@@ -1471,7 +1636,7 @@ function lineFromExplanation(data) {
   if (exp && Number.isInteger(exp.line) && exp.line > 0) return exp.line;
   if (data && data.syntax && data.syntax.line) return data.syntax.line;
   if (!editor) return 0;
-  const how = (exp && exp.how) || "";
+  const how = (exp && (exp.mentor || exp.how)) || "";
   const snippets = [...how.matchAll(/`([^`]+)`/g)]
     .map((match) => match[1].replace(/\s+/g, ""))
     .filter((snippet) => snippet);
@@ -1493,19 +1658,6 @@ function placeCursor(data) {
 }
 
 function settleAfterCheck(savedPosition) {
-  if (savedPosition && savedPosition.scrollToCard) {
-    collapseStatement();
-    const jump = () => {
-      if (!els.result || els.result.classList.contains("hidden")) return;
-      const top = els.result.getBoundingClientRect().top + window.scrollY - 12;
-      window.scrollTo(0, Math.max(0, top));
-    };
-    jump();
-    requestAnimationFrame(jump);
-    setTimeout(jump, 60);
-    setTimeout(jump, 180);
-    return;
-  }
   restorePageScroll(savedPosition);
 }
 
@@ -1553,9 +1705,9 @@ function sameErrorTries(data) {
 }
 
 function retryLine(exp) {
-  const text = (exp && exp.thought) || "";
-  if (!text.includes('\u0443\u0436\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u043b')) return "";
-  return `<p class="explain-kicker">${escapeHtml(text)}</p>`;
+  const text = ((exp && exp.retry) || "").trim();
+  if (!text) return "";
+  return `<p class="retry-note">${escapeHtml(text)}</p>`;
 }
 
 function shorterHint(exp) {
@@ -1570,10 +1722,11 @@ function openFailure(data) {
 
 function counterexampleBlock(test) {
   if (!test) return "";
+  const row = (label, value) => `<span>${label}</span><code>${escapeHtml(preview(value))}</code>`;
   return `<div class="counterexample">
-      <code>ввод: ${escapeHtml(preview(test.stdin))}</code>
-      <code>нужно: ${escapeHtml(preview(test.expected))}</code>
-      <code>получилось: ${escapeHtml(preview(test.got || test.error || "ничего"))}</code>
+      ${row("Ввод", test.stdin)}
+      ${row("Нужно", test.expected)}
+      ${row("Получилось", test.got || test.error || "ничего")}
     </div>`;
 }
 
@@ -1583,11 +1736,15 @@ function explainBlock(label, text, extraClass) {
   return `<div class="${cls}"><span>${label}</span><p>${escapeHtml(text)}</p></div>`;
 }
 
+function verdictLabel(verdict) {
+  return { OK: "верно", WA: "неверно", RE: "ошибка", TLE: "время", SE: "ошибка" }[verdict] || verdict;
+}
+
 function testsTable(data) {
   const rows = (data.tests || []).map((test) => `
     <tr>
       <td>${test.index + 1}${test.hidden ? " · скрытый" : ""}</td>
-      <td><span class="pill ${test.verdict}">${test.verdict}</span></td>
+      <td><span class="pill ${test.verdict}">${escapeHtml(verdictLabel(test.verdict))}</span></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.stdin))}</code></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.expected))}</code></td>
       <td><code>${test.hidden ? (test.verdict === "OK" ? "совпало" : escapeHtml(test.error || "не совпало")) : escapeHtml(test.verdict === "OK" ? (test.got || "").trim() : (test.got || test.error || "—"))}</code></td>
@@ -1600,45 +1757,43 @@ function testsTable(data) {
     </table>`;
 }
 
-function explainMore(exp, data) {
-  const checks = (data.hints || []).slice(0, 3).map((hint) => `
-    <li><b>${escapeHtml(hint.title)}</b><span>${escapeHtml(hint.detail)}</span></li>
-  `).join("");
+function explainMore(exp, data, options = {}) {
   const trace = (data.trace || []).map((step) => {
     const locals = Object.entries(step.locals || {})
       .map(([key, value]) => `${key} = ${value}`)
       .join(", ");
     return `<div class="trace"><b>стр. ${step.line}</b> ${escapeHtml(locals || "—")}</div>`;
   }).join("");
-  const snippet = data.syntax && data.syntax.snippet
+  const snippet = !options.omitSnippet && data.syntax && data.syntax.snippet
     ? `<pre class="snippet">${escapeHtml(data.syntax.snippet)}</pre>`
     : "";
-  const tries = data.tries > 1 ? `<p class="explain-kicker">попытка ${data.tries}</p>` : "";
   const inner = [
-    tries,
-    explainBlock("Как я прочитал твой замысел", exp.intent, "intent"),
-    explainBlock("Возможная мысль, которая подвела", exp.thought, "thought"),
-    explainBlock("Что случилось", exp.what),
-    explainBlock("Почему так", exp.why),
-    explainBlock("Как можно решить быстрее в следующий раз", exp.next_step, "next-step"),
-    exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : "",
-    explainBlock("Самопроверка перед запуском", exp.self_check, "self-check-step"),
-    checks ? `<div class="self-check"><h4>Проверь перед следующей попыткой</h4><ul>${checks}</ul></div>` : "",
-    exp.line ? `<div class="line">смотри строку ${exp.line}</div>` : "",
     snippet,
     testsTable(data),
     trace ? `<h3 class="trace-head">Ход программы на упавшем тесте</h3>${trace}` : "",
   ].join("");
   if (!inner.trim()) return "";
-  return `<details class="explain-more"><summary>подробнее</summary>${inner}</details>`;
+  return `<details class="explain-more"><summary>Подробнее: таблица тестов</summary>${inner}</details>`;
+}
+
+function syntaxSnippet(data) {
+  if (!data || !data.syntax || !data.syntax.snippet) return "";
+  return `<pre class="snippet">${escapeHtml(data.syntax.snippet)}</pre>`;
 }
 
 function mentorBlock(exp) {
   const note = (exp && exp.mentor) || "";
   if (!note.trim()) return "";
   const dead = exp.mentor_path === "dead_end";
-  const label = dead ? "Этот путь не довести до ответа" : "Путь можно поправить";
-  return `<div class="explain-block mentor${dead ? " dead-end" : ""}"><span>${label}</span><p>${escapeHtml(note)}</p></div>`;
+  const mechanical = note.includes("Поменяй это на") || note.includes("не довести правкой");
+  const label = mechanical
+    ? (dead ? "Этот путь не довести до ответа" : "Путь можно поправить")
+    : "Что сделать";
+  const reason = ((exp && exp.mentor_reason) || "").trim();
+  const reasonHtml = reason
+    ? `<p class="mentor-reason"><b>Почему</b> ${escapeHtml(reason)}</p>`
+    : "";
+  return `<div class="explain-block mentor${dead ? " dead-end" : ""}"><span>${label}</span><p>${escapeHtml(note)}</p>${reasonHtml}</div>`;
 }
 
 function explanationCard(data) {
@@ -1647,36 +1802,51 @@ function explanationCard(data) {
     return `<div class="banner ${data.status === "ok" ? "ok" : data.status === "syntax" ? "warn" : "bad"}">${escapeHtml(data.message || "")}</div>`;
   }
   if (data.status === "ok") {
+    const next = (exp.how || "").trim();
     return `
       <article class="explain-card ok">
-        <h3>Задача сдана</h3>
+        <h3>${escapeHtml(exp.headline || "Задача сдана")}</h3>
         ${shorterHint(exp)}
+        ${next ? `<p>${escapeHtml(next)}</p>` : ""}
       </article>
     `;
   }
-  const failed = openFailure(data);
+  const action = mentorBlock(exp) || `<div class="explain-block"><span>Что сделать</span><p>${escapeHtml(exp.how || data.message || "")}</p></div>`;
+  const snippet = data.status === "syntax" ? syntaxSnippet(data) : "";
+  const tries = data.tries > 1 ? `<p class="explain-kicker">${escapeHtml(ruPlural(data.tries, "попытка", "попытки", "попыток"))}</p>` : "";
   return `
     <article class="explain-card ${escapeAttr(exp.kind || "logic")}">
-      <h3>${escapeHtml(exp.headline)}</h3>
+      ${tries}
       ${retryLine(exp)}
-      ${mentorBlock(exp)}
-      <div class="explain-block"><span>Что сделать</span><p>${escapeHtml(exp.how || "")}</p></div>
+      <h3>${escapeHtml(exp.headline || data.message || "Нужно поправить решение")}</h3>
+      ${snippet}
+      ${counterexampleBlock(openFailure(data))}
+      ${explainBlock("Что случилось", exp.what)}
+      ${explainBlock("Возможная мысль, которая подвела", exp.thought, "thought")}
+      ${action}
+      ${exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
       ${replacedLineBlock(data)}
-      ${counterexampleBlock(failed)}
-      ${explainMore(exp, data)}
+      ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
     </article>
   `;
+}
+
+function nextStepLabel() {
+  const next = nextUnsolvedItem();
+  if (!next) return "Следующая нерешённая";
+  return `Дальше: ${next.title}`;
 }
 
 function examFooter(data) {
   const skipBit = examMode
     ? ` <button type="button" class="ghost-link" data-exam-skip="1">Пропустить</button>`
     : "";
+  const nextLabel = escapeHtml(nextStepLabel());
   if (data.status !== "ok") {
-    return `<p><button type="button" class="ghost-link" data-next="1">Следующая нерешённая</button>${skipBit}</p>`;
+    return skipBit ? `<p>${skipBit}</p>` : "";
   }
   if (!examMode) {
-    return `<p><button type="button" class="ghost-link" data-next="1">Следующая нерешённая</button></p>`;
+    return `<p><button type="button" class="ghost-link" data-next="1">${nextLabel}</button></p>`;
   }
   const { items, done } = examCounts();
   if (items.length && done >= items.length) {
@@ -1735,7 +1905,14 @@ function readingGuide(problem) {
         : `data = [int(x) for x in open('${name}')]`,
     };
   }
-  if (lines.length >= 2 && numbers && lines[1].trim().split(/\s+/).length > 1) {
+  if (looksLikeSizedTable(lines, numbers, words, tags)) {
+    return {
+      title: "Как читать таблицу",
+      text: "Сначала число строк, затем сама таблица: каждая следующая строка ввода — отдельная строка таблицы. Не читай всю таблицу одним split второй строки.",
+      code: "n = int(input())\nrows = [list(map(int, input().split())) for _ in range(n)]",
+    };
+  }
+  if (lines.length === 2 && numbers && words.length === 1 && lines[1].trim().split(/\s+/).length > 1) {
     return {
       title: "Как читать ввод",
       text: "Сначала в первой строке одно число, затем во второй — несколько чисел через пробел. Нужны два отдельных чтения.",
@@ -1791,8 +1968,31 @@ function fileAlias(problem) {
   return "";
 }
 
+function looksLikeSizedTable(lines, numbers, words, tags) {
+  const tableTag = tags.has("ege18") || tags.has("ege22") || tags.has("ege26") || tags.has("ege27");
+  if (lines.length < 3 || !numbers) return false;
+  const firstIsCount = words.length === 1 && /^-?\d+$/.test(words[0]);
+  if (!firstIsCount && !tableTag) return false;
+  const rows = lines.slice(1);
+  const wide = rows.filter((line) => line.trim().split(/\s+/).filter(Boolean).length > 1);
+  if (wide.length < 2) return false;
+  const count = Number(words[0]);
+  if (Number.isFinite(count) && count >= 2 && (rows.length === count || rows.length === count + 1)) {
+    return true;
+  }
+  return tableTag && wide.length >= 2;
+}
+
 function preview(text) {
-  return String(text || "").replaceAll("\n", " ↵ ").trim() || "—";
+  return String(text || "").replace(/\s+$/g, "") || "—";
+}
+
+function ruPlural(n, one, few, many) {
+  const value = Math.abs(Number(n) || 0);
+  const n100 = value % 100;
+  const n10 = value % 10;
+  const word = n10 === 1 && n100 !== 11 ? one : n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20) ? few : many;
+  return `${value} ${word}`;
 }
 
 function escapeHtml(value) {
@@ -1815,6 +2015,7 @@ els.topics.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-topic]");
   if (!button) return;
   topicFilter = button.dataset.topic;
+  localStorage.setItem("lesson-topic", topicFilter);
   renderChips();
   renderList();
   renderCoach(topicFilter);
@@ -1922,45 +2123,46 @@ function resetCode() {
   persistCode();
 }
 
-function openNextUnsolved() {
+function nextUnsolvedItem() {
   const solved = solvedSet();
-  const items = filteredProblems();
-  if (!items.length) return;
+  const pool = examMode ? examProblems() : problems;
+  const topic = examMode ? examTopic : topicFilter;
+  const items = pool.filter((item) => {
+    const topicOk = examMode || topic === "все" || item.topic === topic;
+    const levelOk = examMode || levelFilter === "все" || item.level === levelFilter;
+    return topicOk && levelOk;
+  });
+  if (!items.length) return null;
   const idx = items.findIndex((item) => item.id === currentId);
   const wanted = (item) => !solved.has(item.id) && (!examMode || !examSkip.has(item.id));
-  if (examMode) {
-    const later = items.slice(idx + 1);
-    const next = later.find(wanted)
-      || items.find((item) => wanted(item) && item.id !== currentId)
-      || later[0];
-    if (next) openProblem(next.id, true);
-    return;
-  }
-  const candidates = items.filter((item) => wanted(item) && item.id !== currentId);
-  if (!candidates.length) {
-    const fallback = items.slice(idx + 1)[0];
-    if (fallback) openProblem(fallback.id, true);
-    return;
-  }
-  const currentTopic = currentProblem?.topic || topicFilter;
-  const currentLevel = currentProblem?.level || levelFilter;
-  const score = (item) => {
-    const stats = problemStats[item.id] || {};
-    const fails = Number(stats.fails || 0);
-    let value = 0;
-    if (fails >= 3) value += 1000 + fails * 20;
-    if (item.topic === currentTopic) value += 300;
-    if (item.level === currentLevel) value += 100;
-    if (item.id === items[(idx + 1 + items.length) % items.length]?.id) value += 20;
-    return value;
-  };
-  const next = candidates.sort((a, b) => score(b) - score(a))[0];
+  const later = idx >= 0 ? items.slice(idx + 1) : items;
+  return later.find(wanted) || items.find((item) => wanted(item) && item.id !== currentId) || null;
+}
+
+function openNextUnsolved() {
+  const next = nextUnsolvedItem();
   if (next) openProblem(next.id, true);
 }
 
 if (els.copy) els.copy.addEventListener("click", copyCode);
 if (els.reset) els.reset.addEventListener("click", resetCode);
 if (els.next) els.next.addEventListener("click", openNextUnsolved);
+if (els.showResult) els.showResult.addEventListener("click", scrollResultIntoView);
+if (els.examples) {
+  els.examples.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-copy-sample]");
+    if (!button || !currentProblem) return;
+    const example = (currentProblem.examples || [])[Number(button.dataset.copySample)];
+    if (!example) return;
+    const text = button.dataset.part === "stdout" ? example.stdout : example.stdin;
+    try {
+      await navigator.clipboard.writeText(String(text || ""));
+      button.textContent = "скопировано";
+    } catch {
+      button.textContent = "не вышло";
+    }
+  });
+}
 if (els.exportProgress) els.exportProgress.addEventListener("click", exportMyProgress);
 if (els.repeatErrors) els.repeatErrors.addEventListener("click", () => {
   repeatErrorsMode = !repeatErrorsMode;
