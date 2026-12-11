@@ -164,7 +164,7 @@ def _turn(title, error_type, facts, tags, outcome, problem) -> tuple[str, str, s
     if "регистр" in title:
         return (
             "Похоже, заглавные и строчные буквы сейчас считаются разными.",
-            "Abba — палиндром или нет, если не трогать регистр?",
+            "Анна — палиндром или нет, если не трогать регистр?",
             "Приведи строку к одному регистру до сравнения.",
         )
     if "формат" in title or (outcome and outcome.format_only):

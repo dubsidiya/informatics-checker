@@ -864,6 +864,38 @@ body.editor-full .CodeMirror {
   border-radius: 8px;
   background: var(--info-bg);
 }
+.phone-journal { display: flex; flex-direction: column; gap: 12px; }
+.phone-student {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+}
+.phone-student h3 { margin: 0; font-size: 18px; }
+.phone-student ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.phone-name, .phone-task {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.phone-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.phone-task span { font-weight: 650; }
+.phone-task small { grid-column: 1; color: var(--muted); }
+.phone-task b { grid-row: 1 / span 2; align-self: center; }
+.phone-task.ok { background: var(--ok-bg); color: var(--ok); }
+.phone-task.bad { background: var(--bad-bg); color: var(--bad); }
+.phone-task.warn { background: var(--warn-bg); color: var(--warn); }
 .history-item-wrap { margin-bottom: 10px; }
 .history-item-wrap pre { margin: 6px 0 0; max-height: 180px; overflow: auto; }
 .exam-bar {
@@ -1140,6 +1172,7 @@ body.exam-on .coach { background: var(--info-bg); }
   .layout { grid-template-columns: minmax(240px, 1fr) minmax(340px, 1.2fr); }
   .tasks { grid-column: 1 / -1; }
   .task-list { flex-direction: row; flex-wrap: wrap; max-height: 220px; }
+  .task-list button { max-width: 100%; }
   .grid-2, .meta, .example, .filters, .stats { grid-template-columns: 1fr; }
   .top { flex-direction: column; align-items: start; }
 }
@@ -1175,6 +1208,17 @@ body.exam-on .coach { background: var(--info-bg); }
   .board-table thead th:first-child { z-index: 5; }
   .explain-card h3 { font-size: 20px; }
   .counterexample { padding: 10px; gap: 4px 8px; }
+  .task-list {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    max-height: 46vh;
+  }
+  .task-list button { width: 100%; }
+  #show-result:not(.hidden) {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
 }
 
 .task-search-label {

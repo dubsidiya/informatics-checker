@@ -8,8 +8,18 @@ from checker.models import Explanation, GradeResult, Hint, Problem, TestResult
 def attach_explanation(problem: Problem, result: GradeResult, source: str = "") -> GradeResult:
     from checker.intent import apply_intent
 
+    result.public_corpus = _public_corpus(problem)
     result.explanation = explain_result(problem, result, source)
     return apply_intent(problem, result, source)
+
+
+def _public_corpus(problem: Problem) -> str:
+    """Text the student already sees, so it is not a hidden secret."""
+    parts = [problem.statement, problem.input_format, problem.output_format, problem.title]
+    for example in problem.examples:
+        parts.append(example.stdin)
+        parts.append(example.stdout)
+    return "\n".join(part for part in parts if part)
 
 
 def explain_result(problem: Problem, result: GradeResult, source: str = "") -> Explanation:
@@ -175,7 +185,7 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
                 line=line,
                 kind="runtime",
             )
-        why = "Значение нельзя преобразовать. int() падает, если в строке не одно число — например «2 3» или пустая строка."
+        why = "Значение нельзя преобразовать. int() падает, если в строке не одно число, а несколько, или строка пустая."
         how = _value_how(source, problem)
         split_src = source.replace(" ", "")
         if "split(';')" in split_src or 'split(";")' in source or "split(',')" in split_src or 'split(",")' in source:
@@ -550,7 +560,7 @@ HOW_BY_TITLE = [
         "В ответе должно быть два числа через пробел, как просят в условии. Что печатать первым — количество или экстремум?",
     ),
     ("ровно одно", "«Ровно одно» значит, что признаки разные: один истинный, другой нет. Чем это отличается от or? В конце нужен 1 или 0, не True/False."),
-    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Abba», если сравнивать как есть?"),
+    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Анна», если сравнивать как есть?"),
     ("не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?"),
     ("длина списка, не уникальные", "Сравни, сколько чисел во вводе и сколько среди них разных. Какая структура в Python убирает повторы?"),
     ("max/min от пустого", "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."),
@@ -577,7 +587,7 @@ HOW_BY_TITLE = [
     ("граница 50 сдвинута", "50 баллов — это уже оценка 3, не 2. Какое сравнение ставит 2 только строго меньше 50?"),
     ("не прочитана первая строка", "Сверь формат: сколько строк во вводе и сколько раз вызывается input()? Первая строка часто — это N, а не сами числа."),
     ("дубликаты максимума", "Если наибольшее число встречается дважды, второй с конца элемент списка снова оно. Чем множество отличается от списка с повторами?"),
-    ("високосном годе and вместо or", "«Делится на 4 и не на 100, либо на 400». Где в этом правиле or, а где and? Проверь 2000 и 1900."),
+    ("високосном годе and вместо or", "«Делится на 4 и не на 100, либо на 400». Где в этом правиле or, а где and? Проверь 1600 и 1900."),
     ("print стоит внутри цикла", "print с тем же отступом, что for/while, выполнится один раз. С отступом внутрь — на каждом круге. Куда его поставить, чтобы ответ напечатался один раз?"),
     ("не делится", "Добавь в if все «не делится на …» из условия: `x % k != 0` для каждого такого k."),
     ("нет проверки", "Допиши в if недостающую проверку из условия. Не выкидывай те, что уже стоят."),

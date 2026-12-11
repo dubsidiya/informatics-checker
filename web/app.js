@@ -313,7 +313,7 @@ function renderProgress() {
   }
   const pool = examMode
     ? examProblems()
-    : problems.filter((item) => item.topic === topicNow);
+    : problems.filter((item) => item.topic === topicNow && (levelFilter === "все" || item.level === levelFilter));
   if (!pool.length) {
     els.progress.classList.add("hidden");
     els.progress.setAttribute("aria-hidden", "true");
@@ -777,9 +777,15 @@ async function boot() {
   renderOnboard();
   if (!examMode) {
     const savedTopic = localStorage.getItem("lesson-topic");
+    const savedLevel = localStorage.getItem("lesson-level");
     if (savedTopic === "все" || problems.some((item) => item.topic === savedTopic)) {
       topicFilter = savedTopic;
+    } else if (problems.some((item) => item.topic === "ввод-вывод")) {
+      // A new pupil should not face every task at once.
+      topicFilter = "ввод-вывод";
+      levelFilter = "старт";
     }
+    if (savedLevel && LEVELS.includes(savedLevel)) levelFilter = savedLevel;
   }
   renderChips();
   renderProgress();
@@ -787,9 +793,10 @@ async function boot() {
   if (!me || !me.ok) await syncProgress();
   const fromHash = decodeURIComponent((location.hash || "").replace(/^#/, ""));
   const savedTask = localStorage.getItem("lesson-task") || "";
+  const inFilter = filteredProblems();
   let start = problems.some((item) => item.id === fromHash)
     ? fromHash
-    : (!examMode && problems.some((item) => item.id === savedTask) ? savedTask : problems[0]?.id);
+    : (!examMode && problems.some((item) => item.id === savedTask) ? savedTask : (inFilter[0] || problems[0])?.id);
   if (examMode) {
     const solved = solvedSet();
     const items = examProblems();
@@ -2024,6 +2031,7 @@ els.topics.addEventListener("click", (event) => {
   if (!button) return;
   topicFilter = button.dataset.topic;
   localStorage.setItem("lesson-topic", topicFilter);
+  localStorage.setItem("lesson-level", levelFilter);
   renderChips();
   renderList();
   renderCoach(topicFilter);
@@ -2037,6 +2045,7 @@ els.levels.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-level]");
   if (!button) return;
   levelFilter = button.dataset.level;
+  localStorage.setItem("lesson-level", levelFilter);
   renderChips();
   renderList();
 });

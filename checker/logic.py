@@ -473,7 +473,7 @@ def _runtime_specific_hints(test: TestResult) -> list[Hint]:
             Hint(
                 kind="runtime",
                 title="int() получил не одно число",
-                detail="Частая ошибка: int(input()) на строке «2 3». Сначала split(), потом map(int, ...).",
+                detail="Частая ошибка: int(input()) на строке из нескольких чисел. Сначала split(), потом map(int, ...).",
                 line=test.error_line,
             )
         )

@@ -370,6 +370,29 @@ function controlDifficulty(rows) {
     .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
 }
 
+function renderPhoneJournal(rowsData, cols) {
+  const cards = rowsData.map((student) => {
+    const twin = student.display_name && student.display_name !== student.name
+      ? `<p class="twin-mark">отдельный ученик с тем же именем</p>`
+      : "";
+    const tasks = cols.map((problem) => {
+      const cell = student.problems[problem.id];
+      if (!cell || (colMode === "help" && cell.best_status === "ok")) return "";
+      const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
+      const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
+      const attemptId = cell.best_attempt_id || cell.attempt_id;
+      return `<li><button type="button" class="phone-task ${klass}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}"><span>${escapeHtml(problem.title)}</span><b>${label}</b><small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small></button></li>`;
+    }).join("");
+    return `<article class="phone-student">
+      <h3><button type="button" class="phone-name" data-student="${escapeHtml(student.name)}">${escapeHtml(student.name)}</button></h3>
+      ${twin}
+      <p class="muted">${topicScore(student)}</p>
+      <ul>${tasks}</ul>
+    </article>`;
+  }).join("");
+  grid.innerHTML = `<div class="phone-journal">${cards}</div>`;
+}
+
 function topicScore(student) {
   if (topicFilter === "все") return `${student.solved} сдано · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
   const ids = problems.filter((item) => item.topic === topicFilter).map((item) => item.id);
@@ -390,6 +413,11 @@ function renderGrid() {
   const cols = visibleProblems();
   if (!cols.length) {
     grid.innerHTML = `<p class="muted">Нет задач в этом фильтре. Переключи «Все задачи» или сбрось поиск.</p>`;
+    return;
+  }
+  const phone = window.matchMedia("(max-width: 820px)").matches;
+  if (phone) {
+    renderPhoneJournal(rowsData, cols);
     return;
   }
   const head = cols.map((problem) => `<th title="${escapeHtml(problem.title)}">${escapeHtml(problem.title)}</th>`).join("");
@@ -590,7 +618,7 @@ logout.addEventListener("click", async () => {
 
 grid.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
-  const name = event.target.closest("th.name-col[data-student]");
+  const name = event.target.closest("th.name-col[data-student], button.phone-name[data-student]");
   if (name) {
     event.preventDefault();
     query = name.dataset.student || "";
@@ -599,14 +627,14 @@ grid.addEventListener("keydown", (event) => {
     renderGrid();
     return;
   }
-  const cell = event.target.closest("td.cell[data-student]");
+  const cell = event.target.closest("td.cell[data-student], button.phone-task[data-student]");
   if (!cell) return;
   event.preventDefault();
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
 grid.addEventListener("click", (event) => {
-  const name = event.target.closest("th.name-col[data-student]");
+  const name = event.target.closest("th.name-col[data-student], button.phone-name[data-student]");
   if (name) {
     query = name.dataset.student || "";
     boardSearch.value = query;
@@ -614,7 +642,7 @@ grid.addEventListener("click", (event) => {
     renderGrid();
     return;
   }
-  const cell = event.target.closest("td.cell[data-student]");
+  const cell = event.target.closest("td.cell[data-student], button.phone-task[data-student]");
   if (!cell) return;
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
@@ -785,6 +813,10 @@ function bindExport(id, path, filename) {
     }
   });
 }
+
+window.matchMedia("(max-width: 820px)").addEventListener("change", () => {
+  if (grid && summary.students.length) renderGrid();
+});
 
 bindExport("export-csv", "/api/teacher/export.csv", "attempts.csv");
 bindExport("export-json", "/api/teacher/export.json", "attempts.json");

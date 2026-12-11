@@ -245,8 +245,9 @@ class ExplanationAccuracyTests(unittest.TestCase):
             get_problem("palindrome"),
             "s = input()\nprint('YES' if s == s[::-1] else 'NO')\n",
         )
-        text = json.dumps(palindrome.to_dict()["explanation"], ensure_ascii=False)
-        self.assertIn("Abba", text)
+        text = json.dumps(palindrome.to_dict(), ensure_ascii=False)
+        self.assertIn("Анна", text)
+        self.assertNotIn("Abba", text)
         self.assertNotIn("скрытый ответ", text)
 
         leap = grade_solution(
@@ -257,10 +258,56 @@ class ExplanationAccuracyTests(unittest.TestCase):
             "else:\n"
             "    print('NO')\n",
         )
-        leap_text = json.dumps(leap.to_dict()["explanation"], ensure_ascii=False)
-        self.assertIn("2000", leap_text)
+        leap_text = json.dumps(leap.to_dict(), ensure_ascii=False)
+        self.assertIn("1600", leap_text)
         self.assertIn("1900", leap_text)
+        self.assertNotIn("2000", leap_text)
         self.assertNotIn("скрытый ответ", leap_text)
+
+    def test_hidden_samples_stay_out_of_real_reviews(self):
+        import re
+
+        for problem_id, source in (
+            ("palindrome", "s = input()\nprint('YES' if s == s[::-1] else 'NO')\n"),
+            ("leap-year", "y = int(input())\nprint('NO')\n"),
+            ("sum-1-n", "print(0)\n"),
+            ("ege17-271", "print(0)\n"),
+            ("pair-sum", "print(0)\n"),
+            ("even-odd", "print(0)\n"),
+            ("count-vowels", "print(0)\n"),
+        ):
+            problem = get_problem(problem_id)
+            result = grade_solution(problem, source)
+            blob = json.dumps(result.to_dict(), ensure_ascii=False)
+            visible = "\n".join(
+                [
+                    problem.statement,
+                    problem.input_format,
+                    problem.output_format,
+                    problem.title,
+                ]
+                + [example.stdin + "\n" + example.stdout for example in problem.examples]
+                + [
+                    (case.stdin or "") + "\n" + (case.stdout or "")
+                    for case in problem.tests
+                    if not case.hidden
+                ]
+            )
+            for case in problem.tests:
+                if not case.hidden:
+                    continue
+                for secret in ((case.stdin or "").strip(), (case.stdout or "").strip()):
+                    if len(secret) < 2 or secret in visible or "\n" in secret:
+                        continue
+                    with self.subTest(problem_id=problem_id, secret=secret[:40]):
+                        if secret.lstrip("-").isdigit() and len(secret.lstrip("-")) <= 2:
+                            self.assertNotIn(f"«{secret}»", blob)
+                            self.assertNotIn(f"нужно {secret}", blob.lower())
+                        else:
+                            self.assertIsNone(
+                                re.search(rf"(?<![\w]){re.escape(secret)}(?![\w])", blob),
+                                blob,
+                            )
 
     def test_named_school_mistakes(self):
         cases = [
