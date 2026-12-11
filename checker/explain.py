@@ -61,10 +61,9 @@ def explain_result(problem: Problem, result: GradeResult, source: str = "") -> E
     if first.verdict == "TLE":
         return Explanation(
             headline="Программа думает слишком долго",
-            what=f"Тест {first.index + 1} не уложился во время. Проверяльщик остановил программу, чтобы она не зависла навсегда.",
-            why="Чаще всего виноват бесконечный while, слишком большой перебор или рекурсия без памяти.",
-            how=_how_from_hint(hint)
-            or "Найди цикл, который никогда не заканчивается, или сузь перебор. В №16 и №23 почти всегда нужен @lru_cache или массив.",
+            what=_tle_what(first),
+            why=_tle_why(problem),
+            how=_how_from_hint(hint) or _tle_how(problem),
             line=first.error_line or (hint.line if hint else None),
             kind="runtime",
         )
@@ -130,6 +129,32 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
             how = _how_from_hint(precise) or precise.detail
             return Explanation(
                 headline=precise.title,
+                what=what,
+                why=why,
+                how=how,
+                line=line,
+                kind="runtime",
+            )
+        err = (first.error or "").lower()
+        empty = next(
+            (
+                item
+                for item in hint_list
+                if item and ("пуст" in f"{item.title} {item.detail}".lower() or "max/min" in (item.title or "").lower())
+            ),
+            None,
+        )
+        if "empty" in err and ("max" in err or "min" in err or "sequence" in err):
+            why = (
+                empty.detail
+                if empty
+                else "max или min вызвали от пустого набора. На этом тесте после отбора не осталось ни одного элемента — это видно по сообщению Python, а не по догадке про int()."
+            )
+            how = _how_from_hint(empty) or (
+                "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."
+            )
+            return Explanation(
+                headline=empty.title if empty else "max/min от пустого списка",
                 what=what,
                 why=why,
                 how=how,
@@ -263,21 +288,7 @@ def _recursion_how(source: str) -> str:
 
 def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint: Hint | None) -> Explanation:
     visible = not first.hidden
-    if visible:
-        got = (first.got or "").strip() or "ничего"
-        exp = (first.expected or "").strip() or "ответ из условия"
-        stdin = (first.stdin or "").strip()
-        what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
-        if stdin and not stdin.startswith("[файл"):
-            what += f" Ввод был: `{_short(stdin)}`."
-        elif stdin.startswith("[файл"):
-            what += " Данные берутся из файла задачи."
-    else:
-        what = (
-            f"Тест {first.index + 1} скрытый — это полный набор из условия, эталон ученику не показываем. "
-            "Примеры могли пройти, а настоящий ответ задачи — нет."
-        )
-
+    what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
     how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
     headline = hint.title if hint else "Ответ не тот"
@@ -286,16 +297,71 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind=kind)
 
 
+def _wa_what(result: GradeResult, first: TestResult) -> str:
+    if not first.hidden:
+        got = (first.got or "").strip() or "ничего"
+        exp = (first.expected or "").strip() or "ответ из условия"
+        stdin = (first.stdin or "").strip()
+        what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
+        if stdin and not stdin.startswith("[файл"):
+            what += f" Ввод был: `{_short(stdin)}`."
+        elif stdin.startswith("[файл"):
+            what += " Данные берутся из файла задачи."
+        return what
+
+    visible = [item for item in result.tests if not item.hidden]
+    passed = [item for item in visible if item.verdict == "OK"]
+    failed = [item for item in visible if item.verdict != "OK"]
+    if passed and not failed:
+        return (
+            f"Открытые примеры прошли, а скрытый тест {first.index + 1} — нет. "
+            "Эталон скрытой проверки ученику не показываем."
+        )
+    if failed:
+        return (
+            f"Уже открытый тест не сошёлся; скрытый тест {first.index + 1} это подтверждает. "
+            "Точный скрытый ввод не показываем."
+        )
+    return (
+        f"Скрытый тест {first.index + 1} не пройден. "
+        "Открытого примера с тем же вводом нет, поэтому не утверждаю, что «примеры прошли»."
+    )
+
+
 def _how_from_detail(hint: Hint | None) -> str:
+    # Keep the one-line `advice` from later main (ege8 / «замени X на Y»).
+    # Do not copy the whole hint detail as a finished recipe.
     advice = getattr(hint, "advice", "") if hint else ""
     if advice:
-        return "Сделай именно это: " + advice.rstrip(".") + "."
-    if not hint or not (hint.detail or "").strip():
-        return ""
-    detail = hint.detail.strip()
-    if detail.endswith("."):
-        detail = detail[:-1]
-    return "Сделай именно это: " + detail + ". Остальное в программе не ломай."
+        return advice.rstrip(".") + "."
+    return ""
+
+
+def _tle_what(first: TestResult) -> str:
+    where = f" на строке {first.error_line}" if first.error_line else ""
+    text = f"Тест {first.index + 1} не уложился во время{where}. Проверяльщик остановил программу, чтобы она не зависла."
+    if first.hidden:
+        text += " Ввод этого теста скрытый — не называю конкретное значение, на котором зациклилось."
+    return text
+
+
+def _tle_why(problem: Problem) -> str:
+    tags = set(problem.tags)
+    if "ege16" in tags or "ege23" in tags:
+        return "На больших значениях одни и те же ветки пересчитываются снова. Часто не хватает памяти @lru_cache или массива."
+    if "ege25" in tags:
+        return "Цикл, похоже, слишком широкий. В №25 маску обычно собирают, а не проверяют каждое число до огромной границы."
+    return "Чаще всего виноват while, который не меняет переменную, или слишком большой перебор. Это типичная причина, не доказанный номер строки."
+
+
+def _tle_how(problem: Problem) -> str:
+    tags = set(problem.tags)
+    if "ege16" in tags or "ege23" in tags:
+        return "Проверь, есть ли выход из рекурсии, и запомни уже посчитанные значения: @lru_cache или массив снизу вверх."
+    return (
+        "Найди цикл, который может не закончиться. Проверь крайние значения вроде 0 и 1 на бумаге: "
+        "меняется ли переменная на каждом шаге?"
+    )
 
 
 def _ege17_how(problem: Problem) -> str:
@@ -358,11 +424,12 @@ def _hint_about(hint: Hint | None, words: tuple[str, ...]) -> Hint | None:
 def _how_from_hint(hint: Hint | None) -> str:
     if not hint:
         return ""
-    title = hint.title
-    for key, text in HOW_BY_TITLE:
-        if key.lower() in title.lower():
-            return text
-    return ""
+    title = (hint.title or "").lower()
+    matches = [(key, text) for key, text in HOW_BY_TITLE if key.lower() in title]
+    if not matches:
+        return ""
+    matches.sort(key=lambda item: len(item[0]), reverse=True)
+    return matches[0][1]
 
 
 def _syntax_how(explanation: str, line: int | None) -> str:
@@ -442,6 +509,17 @@ HOW_BY_TITLE = [
     ("нули кода", "Пиши `format(alphabet.index(ch), '02b')`. У A код 00, не 0."),
     ("стала числом", "Режь строку по два символа: `alphabet[int(bits[i:i + 2], 2)]`, где `alphabet = 'ABCD'`."),
     ("строка из файла", "Прочитай строку из файла: `s = open('24.txt').read().strip()`. Затем пройди её слева направо и обновляй длину текущей цепочки и максимум."),
+    ("ответ записан константой", "Число в print не должно быть готовым ответом. От каких данных в условии должен зависеть результат?"),
+    (
+        "два числа",
+        "В ответе должно быть два числа через пробел, как просят в условии. Что печатать первым — количество или экстремум?",
+    ),
+    ("ровно одно", "«Ровно одно» значит, что признаки разные: один истинный, другой нет. Чем это отличается от or? В конце нужен 1 или 0, не True/False."),
+    ("регистр не приведён", "Для этой задачи заглавные и строчные — одна и та же буква. Что будет с «Abba», если сравнивать как есть?"),
+    ("не сравнивается с переворотом", "Палиндром не меняется, если прочитать слово задом наперёд. Чем сравнение строки с собой отличается от сравнения с переворотом?"),
+    ("длина списка, не уникальные", "Сравни, сколько чисел во вводе и сколько среди них разных. Какая структура в Python убирает повторы?"),
+    ("max/min от пустого", "Сначала собери значения в список. Если он пустой, подумай, не слишком ли узкое условие отбора, и только потом вызывай max/min."),
+    ("не хватает условия", "Формулировки нет — школьный шаблон ошибки не выбираю. Сверь вывод с ожидаемым без догадки про range."),
     ("не делится", "Добавь в if все «не делится на …» из условия: `x % k != 0` для каждого такого k."),
     ("нет проверки", "Допиши в if недостающую проверку из условия. Не выкидывай те, что уже стоят."),
 
