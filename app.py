@@ -849,8 +849,17 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
                 return
             student = (query.get("student") or [""])[0]
+            student_id = (query.get("student_id") or [""])[0] or None
             problem_id = (query.get("problem_id") or [""])[0]
-            self._send_json(list_attempts(student=student, problem_id=problem_id), head=method == "HEAD")
+            self._send_json(
+                list_attempts(
+                    student=student,
+                    problem_id=problem_id,
+                    student_id=student_id,
+                    include_code=True,
+                ),
+                head=method == "HEAD",
+            )
             return
         if path.startswith("/api/teacher/attempts/"):
             if not self._teacher():
@@ -868,8 +877,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
                 return
             student = (query.get("student") or [""])[0]
+            student_id = (query.get("student_id") or [""])[0] or None
             problem_id = (query.get("problem_id") or [""])[0]
-            attempt = latest_attempt(student, problem_id) if student and problem_id else None
+            attempt = (
+                latest_attempt(student, problem_id, student_id=student_id)
+                if (student or student_id) and problem_id
+                else None
+            )
             self._send_attempt(attempt, "Попыток нет", method)
             return
         if path == "/api/teacher/solution-views":
@@ -1335,6 +1349,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Проверяльщик не смог запустить эту программу. Попробуй ещё раз."}, 500)
             return
         try:
+            payload_out = result.to_dict()
             record_attempt(
                 student=session["student"],
                 problem_id=problem_id,
@@ -1345,6 +1360,7 @@ class Handler(SimpleHTTPRequestHandler):
                 code=code,
                 student_id=session["student_id"],
                 student_session_id=session["session_id"],
+                explanation=payload_out.get("explanation"),
             )
         except Exception:
             traceback.print_exc()
@@ -1354,7 +1370,6 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Решение проверено, но журнал не записался. Попробуй ещё раз."}, 503)
             return
         bump("grade_ok" if result.status == "ok" else "grade_fail")
-        payload_out = result.to_dict()
         payload_out["student"] = session["student"]
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]

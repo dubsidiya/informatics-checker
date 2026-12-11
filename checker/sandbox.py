@@ -55,14 +55,25 @@ _checker_blocked = {
 }
 
 
+def _checker_from_student():
+    # Libraries such as string/re/json read sys.modules while importing.
+    # Block the sensitive attributes only when student.py is the caller.
+    try:
+        frame = _checker_sys._getframe(2)
+    except ValueError:
+        return False
+    name = frame.f_code.co_filename.replace("\\\\", "/").rsplit("/", 1)[-1]
+    return name == "student.py"
+
+
 class _CheckerSys(_checker_types.ModuleType):
     def __getattribute__(self, name):
-        if name in _checker_blocked:
+        if name in _checker_blocked and _checker_from_student():
             raise AttributeError(name)
         return getattr(_checker_sys, name)
 
     def __setattr__(self, name, value):
-        if name in _checker_blocked:
+        if name in _checker_blocked and _checker_from_student():
             raise AttributeError(name)
         setattr(_checker_sys, name, value)
 

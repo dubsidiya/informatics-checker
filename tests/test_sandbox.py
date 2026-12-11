@@ -124,6 +124,29 @@ class SandboxTests(unittest.TestCase):
         lines = [line for line in result.stdout.splitlines() if line]
         self.assertEqual(lines, ["1500", "привет"])
 
+    def test_stdlib_imports_that_read_sys_modules_still_work(self):
+        result = run_playground(
+            "import json, re, string\nprint(json.dumps({'ok': 1}))\nprint(re.sub('a', 'b', 'a'))\nprint(string.digits[:3])\n",
+            "",
+            timeout=2,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"ok"', result.stdout)
+        self.assertIn("b", result.stdout)
+        self.assertIn("012", result.stdout)
+
+    def test_student_still_cannot_read_sys_modules_or_path(self):
+        for source in (
+            "import sys\nprint(sys.modules)\n",
+            "import sys\nprint(getattr(sys, 'modules'))\n",
+            "import sys\nprint(sys.path)\n",
+            "import sys\nprint(sys.__dict__)\n",
+        ):
+            result = run_playground(source, "", timeout=2)
+            self.assertNotEqual(result.returncode, 0, source)
+            self.assertIn("AttributeError", result.stderr, source)
+            self.assertNotIn("sandbox", result.stdout.lower())
+
     def test_sys_cannot_reach_the_real_open(self):
         result = run_playground(
             "import sys\nprint(sys.modules['builtins'].open('/etc/passwd').read(20))\n",

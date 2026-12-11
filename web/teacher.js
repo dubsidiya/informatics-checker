@@ -35,6 +35,14 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
+function ruPlural(n, one, few, many) {
+  const value = Math.abs(Number(n) || 0);
+  const n100 = value % 100;
+  const n10 = value % 10;
+  const word = n10 === 1 && n100 !== 11 ? one : n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20) ? few : many;
+  return `${value} ${word}`;
+}
+
 function when(ts) {
   if (!ts) return "—";
   return new Date(ts * 1000).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
@@ -194,7 +202,7 @@ function renderStats() {
     <article class="stat"><b>${students.length}</b><span>учеников в срезе</span></article>
     <article class="stat"><b>${solved}</b><span>сдач задач</span></article>
     ${topicStat}
-    <article class="stat"><b>${summary.total_attempts}</b><span>попыток всего</span></article>
+    <article class="stat"><b>${summary.total_attempts}</b><span>${ruPlural(summary.total_attempts, "попытка", "попытки", "попыток").replace(/^\d+\s/, "")} всего</span></article>
   `;
   renderAnalytics();
   renderClassroom();
@@ -279,7 +287,7 @@ function renderClassroom() {
     ? `<ul>${live.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`).join("")}</ul>`
     : `<p class="muted">Сейчас никто не пишет зачёт.</p>`;
   const stuckHtml = stuck.length
-    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${item.attempts} попыток, не сдано</li>`).join("")}</ul>`
+    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
     : `<p class="muted">Нет учеников с тремя и больше неудачами на одной задаче.</p>`;
   const views = solutionViews.filter((item) => inPeriod(item.ts)).slice(0, 12);
   const viewsHtml = views.length
@@ -363,10 +371,10 @@ function controlDifficulty(rows) {
 }
 
 function topicScore(student) {
-  if (topicFilter === "все") return `${student.solved} сдано · ${student.attempts} попыток · ${when(student.last_ts)}`;
+  if (topicFilter === "все") return `${student.solved} сдано · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
   const ids = problems.filter((item) => item.topic === topicFilter).map((item) => item.id);
   const done = ids.filter((id) => student.problems?.[id]?.best_status === "ok").length;
-  return `${done}/${ids.length} по теме · ${student.attempts} попыток · ${when(student.last_ts)}`;
+  return `${done}/${ids.length} по теме · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
 }
 
 function renderGrid() {
@@ -401,10 +409,10 @@ function renderGrid() {
       const attemptId = cell.best_attempt_id || cell.attempt_id;
       const views = viewCounts.get(`${student.name}\u0000${problem.id}`) || 0;
       const viewMark = views ? `<small class="solution-view-mark">решение ×${views}</small>` : "";
-      return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${cell.attempts} попыток</small>${viewMark}</td>`;
+      return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
+      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
       ${cells}
     </tr>`;
   }).join("");
@@ -416,16 +424,19 @@ function renderGrid() {
   `;
 }
 
-async function openAttempt(student, problemId, attemptId) {
-  openCell = { student, problemId, attemptId };
+async function openAttempt(student, problemId, attemptId, studentId) {
+  openCell = { student, problemId, attemptId, studentId };
   attemptBox.classList.remove("hidden");
   attemptBox.innerHTML = `<p class="muted">Загружаю попытку…</p>`;
   try {
+    const identity = studentId
+      ? `student_id=${encodeURIComponent(studentId)}`
+      : `student=${encodeURIComponent(student)}`;
     const [item, history] = await Promise.all([
       attemptId
         ? api(`/api/teacher/attempts/${attemptId}`)
-        : api(`/api/teacher/latest?student=${encodeURIComponent(student)}&problem_id=${encodeURIComponent(problemId)}`),
-      api(`/api/teacher/attempts?student=${encodeURIComponent(student)}&problem_id=${encodeURIComponent(problemId)}`),
+        : api(`/api/teacher/latest?${identity}&problem_id=${encodeURIComponent(problemId)}`),
+      api(`/api/teacher/attempts?${identity}&problem_id=${encodeURIComponent(problemId)}`),
     ]);
     const problem = problems.find((entry) => entry.id === item.problem_id);
     const isControl = item.problem_id === "control";
@@ -463,13 +474,29 @@ async function openAttempt(student, problemId, attemptId) {
     const historyHtml = (history || []).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
       const active = String(entry.id) === currentId ? " active" : "";
-      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
+      const code = entry.code
+        ? `<pre class="snippet history-code">${escapeHtml(entry.code)}</pre>`
+        : "";
+      return `<div class="history-item-wrap">
+        <button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>
+        ${code}
+      </div>`;
     }).join("");
+    const exp = item.explanation;
+    const explanationHtml = exp && (exp.headline || exp.what || exp.how)
+      ? `<article class="teacher-explanation">
+          <h3>${escapeHtml(exp.headline || "Разбор, который видел ученик")}</h3>
+          ${exp.what ? `<p>${escapeHtml(exp.what)}</p>` : ""}
+          ${exp.why ? `<p>${escapeHtml(exp.why)}</p>` : ""}
+          ${exp.how ? `<p><b>Что сделать.</b> ${escapeHtml(exp.how)}</p>` : ""}
+        </article>`
+      : `<p class="muted">Разбор этой попытки не сохранился — так бывает у старых записей до обновления журнала.</p>`;
     attemptBox.innerHTML = `
       <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
         ${escapeHtml(item.student)} · ${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))} · ${escapeHtml(item.message)}
       </div>
       <p class="muted">${when(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
+      ${isControl ? "" : explanationHtml}
       <h3>История попыток</h3>
       <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>
       <div class="editor-actions spacing">
@@ -565,7 +592,7 @@ grid.addEventListener("keydown", (event) => {
   const cell = event.target.closest("td.cell[data-student]");
   if (!cell) return;
   event.preventDefault();
-  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id);
+  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
 grid.addEventListener("click", (event) => {
@@ -579,7 +606,7 @@ grid.addEventListener("click", (event) => {
   }
   const cell = event.target.closest("td.cell[data-student]");
   if (!cell) return;
-  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id);
+  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
 attemptBox.addEventListener("click", async (event) => {
@@ -606,7 +633,7 @@ attemptBox.addEventListener("click", async (event) => {
   }
   const button = event.target.closest("button.history-item[data-id]");
   if (!button) return;
-  openAttempt(button.dataset.student, button.dataset.problem, button.dataset.id);
+  openAttempt(button.dataset.student, button.dataset.problem, button.dataset.id, button.dataset.studentId);
 });
 
 boardSearch.addEventListener("input", () => {
@@ -647,7 +674,7 @@ boardRefresh.addEventListener("click", async () => {
   try {
     await loadSummary();
     if (openCell) {
-      await openAttempt(openCell.student, openCell.problemId, openCell.attemptId);
+      await openAttempt(openCell.student, openCell.problemId, openCell.attemptId, openCell.studentId);
     }
   } catch (error) {
     grid.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div>`;

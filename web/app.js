@@ -14,6 +14,7 @@ const els = {
   readHelp: document.getElementById("read-help"),
   code: document.getElementById("code"),
   run: document.getElementById("run"),
+  showResult: document.getElementById("show-result"),
   result: document.getElementById("result"),
   student: document.getElementById("student"),
   full: document.getElementById("editor-full"),
@@ -266,13 +267,19 @@ function resultMatchesCode(saved) {
   return Boolean(saved && saved.codeStamp && saved.codeStamp === codeStamp(getCode()));
 }
 
+function setResultOpen(open) {
+  if (!els.result) return;
+  els.result.classList.toggle("hidden", !open);
+  if (els.showResult) els.showResult.classList.toggle("hidden", !open);
+}
+
 function forgetStaleResult() {
   if (!currentId) return;
   const saved = loadResult(currentId);
   if (!saved || resultMatchesCode(saved)) return;
   localStorage.removeItem(resultKey(currentId));
   if (els.result && !els.result.classList.contains("hidden")) {
-    els.result.classList.add("hidden");
+    setResultOpen(false);
     els.result.innerHTML = "";
   }
 }
@@ -553,24 +560,24 @@ async function startExam() {
     if (!await ensureSession()) {
       markNameState();
       els.student.focus();
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `<div class="banner warn">Напиши имя сверху — учитель увидит, кто пишет зачёт.</div>`;
       return;
     }
   } catch (error) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
   const topic = topicFilter !== "все" ? topicFilter : (currentProblem && currentProblem.topic);
   if (!topic || topic === "все") {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Сначала выбери тему слева сверху. Экзамен — 8 задач одной темы, как зачёт.</div>`;
     return;
   }
   const exam = await pingExam("start", { topic });
   if (!exam || !applyExam(exam)) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Не удалось начать зачёт. Обнови страницу.</div>`;
     return;
   }
@@ -598,7 +605,7 @@ function stopExam() {
   examSkip = new Set();
   examCache = null;
   localStorage.removeItem(examKey());
-  els.result.classList.add("hidden");
+  setResultOpen(false);
   els.result.innerHTML = "";
   renderExamBar();
   renderChips();
@@ -721,7 +728,7 @@ function renderList() {
     const fails = problemStats[item.id]?.fails || 0;
     const mark = solved.has(item.id) ? "<i>✓</i>" : examSkip.has(item.id) ? "<i>~</i>" : "";
     const authorMark = item.author_created ? " · тренировка" : "";
-    const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${fails} попыток` : ""}`;
+    const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${ruPlural(fails, "попытка", "попытки", "попыток")}` : ""}`;
     button.innerHTML = `
       <span class="task-title">${mark}${escapeHtml(item.title)}</span>
       <small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${extra}</small>
@@ -1362,7 +1369,7 @@ async function openProblem(id, updateHash) {
   renderList();
   els.title.textContent = "Загрузка…";
   els.statement.textContent = "";
-  els.result.classList.add("hidden");
+  setResultOpen(false);
   els.result.innerHTML = "";
   try {
     const response = await fetch(`/api/problems/${encodeURIComponent(id)}`);
@@ -1450,13 +1457,13 @@ async function openProblem(id, updateHash) {
       }
     } else if ((problemStats[id]?.fails || 0) >= 10) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `
-        <div class="banner warn">По этой задаче уже ${problemStats[id].fails} неудачных попыток.${priorViews ? " Разбор уже открывали ранее." : ""}</div>
+        <div class="banner warn">По этой задаче уже ${ruPlural(problemStats[id].fails, "неудачная попытка", "неудачные попытки", "неудачных попыток")}.${priorViews ? " Разбор уже открывали ранее." : ""}</div>
         <button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>
       `;
     } else {
-      els.result.classList.add("hidden");
+      setResultOpen(false);
     }
     if (editor) {
       editor.getWrapperElement().classList.remove("syntax-mark");
@@ -1482,12 +1489,12 @@ async function check() {
     if (!await ensureSession()) {
       markNameState();
       els.student.focus();
-      els.result.classList.remove("hidden");
+      setResultOpen(true);
       els.result.innerHTML = `<div class="banner warn">Напиши своё имя сверху, чтобы учитель увидел работу.</div>`;
       return;
     }
   } catch (error) {
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
@@ -1522,10 +1529,10 @@ async function check() {
       data.tries = sameErrorTries(data);
     }
     saveResult(currentId, data);
-    renderResult(data, { scrollToCard: true, x: checkPagePosition.x, y: checkPagePosition.y });
+    renderResult(data, checkPagePosition);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
-    els.result.classList.remove("hidden");
+    setResultOpen(true);
     const message = error.name === "AbortError"
       ? "Проверка заняла слишком много времени или соединение прервалось."
       : (error.message || "Не удалось связаться с проверяющей системой.");
@@ -1543,7 +1550,7 @@ async function check() {
 }
 
 function renderResult(data, savedPosition = capturePagePosition()) {
-  els.result.classList.remove("hidden");
+  setResultOpen(true);
   const wrap = editor ? editor.getWrapperElement() : els.code;
   wrap.classList.toggle("syntax-mark", data.status === "syntax");
 
@@ -1555,14 +1562,14 @@ function renderResult(data, savedPosition = capturePagePosition()) {
 
   if (data.status === "ok") {
     els.result.innerHTML = `${explain}${examBit}`;
-    settleAfterCheck(savedPosition);
+    restorePageScroll(savedPosition);
     renderExamBar();
     return;
   }
 
   els.result.innerHTML = `${explain}${examBit}${solutionBit}`;
   placeCursor(data);
-  settleAfterCheck(savedPosition);
+  restorePageScroll(savedPosition);
 }
 
 function renderSolution(data, options = {}) {
@@ -1571,7 +1578,7 @@ function renderSolution(data, options = {}) {
   `).join("");
   const steps = (data.steps || []).map((step) => `<li><b>${escapeHtml(step.title)}</b><span>${escapeHtml(step.text)}</span></li>`).join("");
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
-  els.result.classList.remove("hidden");
+  setResultOpen(true);
   els.result.innerHTML = `
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после 10 неудачных попыток</p>
@@ -1651,19 +1658,6 @@ function placeCursor(data) {
 }
 
 function settleAfterCheck(savedPosition) {
-  if (savedPosition && savedPosition.scrollToCard) {
-    collapseStatement();
-    const jump = () => {
-      if (!els.result || els.result.classList.contains("hidden")) return;
-      const top = els.result.getBoundingClientRect().top + window.scrollY - 12;
-      window.scrollTo(0, Math.max(0, top));
-    };
-    jump();
-    requestAnimationFrame(jump);
-    setTimeout(jump, 60);
-    setTimeout(jump, 180);
-    return;
-  }
   restorePageScroll(savedPosition);
 }
 
@@ -1711,8 +1705,8 @@ function sameErrorTries(data) {
 }
 
 function retryLine(exp) {
-  const text = (exp && exp.thought) || "";
-  if (!text.includes('\u0443\u0436\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u043b')) return "";
+  const text = ((exp && exp.retry) || "").trim();
+  if (!text) return "";
   return `<p class="retry-note">${escapeHtml(text)}</p>`;
 }
 
@@ -1742,11 +1736,15 @@ function explainBlock(label, text, extraClass) {
   return `<div class="${cls}"><span>${label}</span><p>${escapeHtml(text)}</p></div>`;
 }
 
+function verdictLabel(verdict) {
+  return { OK: "верно", WA: "неверно", RE: "ошибка", TLE: "время", SE: "ошибка" }[verdict] || verdict;
+}
+
 function testsTable(data) {
   const rows = (data.tests || []).map((test) => `
     <tr>
       <td>${test.index + 1}${test.hidden ? " · скрытый" : ""}</td>
-      <td><span class="pill ${test.verdict}">${test.verdict}</span></td>
+      <td><span class="pill ${test.verdict}">${escapeHtml(verdictLabel(test.verdict))}</span></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.stdin))}</code></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.expected))}</code></td>
       <td><code>${test.hidden ? (test.verdict === "OK" ? "совпало" : escapeHtml(test.error || "не совпало")) : escapeHtml(test.verdict === "OK" ? (test.got || "").trim() : (test.got || test.error || "—"))}</code></td>
@@ -1760,9 +1758,6 @@ function testsTable(data) {
 }
 
 function explainMore(exp, data, options = {}) {
-  const checks = (data.hints || []).slice(0, 3).map((hint) => `
-    <li><b>${escapeHtml(hint.title)}</b><span>${escapeHtml(hint.detail)}</span></li>
-  `).join("");
   const trace = (data.trace || []).map((step) => {
     const locals = Object.entries(step.locals || {})
       .map(([key, value]) => `${key} = ${value}`)
@@ -1772,24 +1767,13 @@ function explainMore(exp, data, options = {}) {
   const snippet = !options.omitSnippet && data.syntax && data.syntax.snippet
     ? `<pre class="snippet">${escapeHtml(data.syntax.snippet)}</pre>`
     : "";
-  const tries = data.tries > 1 ? `<p class="explain-kicker">попытка ${data.tries}</p>` : "";
   const inner = [
-    tries,
-    explainBlock("Как я прочитал твой замысел", exp.intent, "intent"),
-    explainBlock("Возможная мысль, которая подвела", exp.thought, "thought"),
-    explainBlock("Что случилось", exp.what),
-    explainBlock("Почему так", exp.why),
-    explainBlock("Как можно решить быстрее в следующий раз", exp.next_step, "next-step"),
-    exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : "",
-    explainBlock("Самопроверка перед запуском", exp.self_check, "self-check-step"),
-    checks ? `<div class="self-check"><h4>Проверь перед следующей попыткой</h4><ul>${checks}</ul></div>` : "",
-    exp.line ? `<div class="line">смотри строку ${exp.line}</div>` : "",
     snippet,
     testsTable(data),
     trace ? `<h3 class="trace-head">Ход программы на упавшем тесте</h3>${trace}` : "",
   ].join("");
   if (!inner.trim()) return "";
-  return `<details class="explain-more"><summary>Подробнее: тесты и почему так</summary>${inner}</details>`;
+  return `<details class="explain-more"><summary>Подробнее: таблица тестов</summary>${inner}</details>`;
 }
 
 function syntaxSnippet(data) {
@@ -1829,13 +1813,18 @@ function explanationCard(data) {
   }
   const action = mentorBlock(exp) || `<div class="explain-block"><span>Что сделать</span><p>${escapeHtml(exp.how || data.message || "")}</p></div>`;
   const snippet = data.status === "syntax" ? syntaxSnippet(data) : "";
+  const tries = data.tries > 1 ? `<p class="explain-kicker">${escapeHtml(ruPlural(data.tries, "попытка", "попытки", "попыток"))}</p>` : "";
   return `
     <article class="explain-card ${escapeAttr(exp.kind || "logic")}">
+      ${tries}
       ${retryLine(exp)}
       <h3>${escapeHtml(exp.headline || data.message || "Нужно поправить решение")}</h3>
       ${snippet}
       ${counterexampleBlock(openFailure(data))}
+      ${explainBlock("Что случилось", exp.what)}
+      ${explainBlock("Возможная мысль, которая подвела", exp.thought, "thought")}
       ${action}
+      ${exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
       ${replacedLineBlock(data)}
       ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
     </article>
@@ -1854,7 +1843,7 @@ function examFooter(data) {
     : "";
   const nextLabel = escapeHtml(nextStepLabel());
   if (data.status !== "ok") {
-    return `<p><button type="button" class="ghost-link" data-next="1">${nextLabel}</button>${skipBit}</p>`;
+    return skipBit ? `<p>${skipBit}</p>` : "";
   }
   if (!examMode) {
     return `<p><button type="button" class="ghost-link" data-next="1">${nextLabel}</button></p>`;
@@ -1916,7 +1905,14 @@ function readingGuide(problem) {
         : `data = [int(x) for x in open('${name}')]`,
     };
   }
-  if (lines.length >= 2 && numbers && lines[1].trim().split(/\s+/).length > 1) {
+  if (looksLikeSizedTable(lines, numbers, words, tags)) {
+    return {
+      title: "Как читать таблицу",
+      text: "Сначала число строк, затем сама таблица: каждая следующая строка ввода — отдельная строка таблицы. Не читай всю таблицу одним split второй строки.",
+      code: "n = int(input())\nrows = [list(map(int, input().split())) for _ in range(n)]",
+    };
+  }
+  if (lines.length === 2 && numbers && words.length === 1 && lines[1].trim().split(/\s+/).length > 1) {
     return {
       title: "Как читать ввод",
       text: "Сначала в первой строке одно число, затем во второй — несколько чисел через пробел. Нужны два отдельных чтения.",
@@ -1972,8 +1968,31 @@ function fileAlias(problem) {
   return "";
 }
 
+function looksLikeSizedTable(lines, numbers, words, tags) {
+  const tableTag = tags.has("ege18") || tags.has("ege22") || tags.has("ege26") || tags.has("ege27");
+  if (lines.length < 3 || !numbers) return false;
+  const firstIsCount = words.length === 1 && /^-?\d+$/.test(words[0]);
+  if (!firstIsCount && !tableTag) return false;
+  const rows = lines.slice(1);
+  const wide = rows.filter((line) => line.trim().split(/\s+/).filter(Boolean).length > 1);
+  if (wide.length < 2) return false;
+  const count = Number(words[0]);
+  if (Number.isFinite(count) && count >= 2 && (rows.length === count || rows.length === count + 1)) {
+    return true;
+  }
+  return tableTag && wide.length >= 2;
+}
+
 function preview(text) {
-  return String(text || "").replaceAll("\n", " ↵ ").trim() || "—";
+  return String(text || "").replace(/\s+$/g, "") || "—";
+}
+
+function ruPlural(n, one, few, many) {
+  const value = Math.abs(Number(n) || 0);
+  const n100 = value % 100;
+  const n10 = value % 10;
+  const word = n10 === 1 && n100 !== 11 ? one : n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20) ? few : many;
+  return `${value} ${word}`;
 }
 
 function escapeHtml(value) {
@@ -2128,6 +2147,7 @@ function openNextUnsolved() {
 if (els.copy) els.copy.addEventListener("click", copyCode);
 if (els.reset) els.reset.addEventListener("click", resetCode);
 if (els.next) els.next.addEventListener("click", openNextUnsolved);
+if (els.showResult) els.showResult.addEventListener("click", scrollResultIntoView);
 if (els.examples) {
   els.examples.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-copy-sample]");

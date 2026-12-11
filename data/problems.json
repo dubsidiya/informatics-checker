@@ -27772,29 +27772,43 @@
       "single_int_out",
       "boolean_condition"
     ],
-    "statement": "Дано X. Выведи 1, если X равен 9 или 9, иначе 0.",
+    "statement": "Дано X. Выведи 1, если X равен 9 или 11, иначе 0.",
     "input_format": "Одно целое число X.",
     "output_format": "1 или 0.",
     "examples": [
       {
-        "stdin": "-21",
-        "stdout": "0"
+        "stdin": "9",
+        "stdout": "1"
       },
       {
         "stdin": "-10",
         "stdout": "0"
+      },
+      {
+        "stdin": "11",
+        "stdout": "1"
       }
     ],
     "tests": [
       {
-        "stdin": "-21",
-        "stdout": "0",
+        "stdin": "9",
+        "stdout": "1",
         "hidden": false
       },
       {
         "stdin": "-10",
         "stdout": "0",
         "hidden": false
+      },
+      {
+        "stdin": "11",
+        "stdout": "1",
+        "hidden": false
+      },
+      {
+        "stdin": "-21",
+        "stdout": "0",
+        "hidden": true
       },
       {
         "stdin": "-1",

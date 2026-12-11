@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -15,10 +16,15 @@ os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 from checker.explain import deepen_explanation
 from checker.grade import grade_solution
 from checker.problems import get_problem
+from checker.migrations import CURRENT_SCHEMA_VERSION, _MIGRATIONS, migrate, schema_version
 from checker.store import (
+    create_student_session,
+    get_attempt,
+    get_student_session,
     import_journal,
     record_attempt,
     reset_ready,
+    revoke_student_session,
     start_exam,
     student_progress,
     summarize,
@@ -68,15 +74,19 @@ class RetryExplainTests(unittest.TestCase):
         self.assertEqual(result.tries, 3)
         self.assertEqual(result.explanation.how, first)
         self.assertNotIn("уже проверял", result.explanation.how)
+        self.assertNotIn("уже проверялась", result.explanation.how)
         self.assertNotIn("Разбор ещё проще", result.explanation.how)
-        self.assertIn("Разбор ещё проще", result.explanation.thought)
+        self.assertIn("Разбор ещё проще", result.explanation.retry)
+        self.assertNotIn("Разбор ещё проще", result.explanation.thought)
 
     def test_syntax_retry_skips_the_run_recipe(self):
         problem = get_problem("sum-two")
         result = grade_solution(problem, "print(\n")
         self.assertEqual(result.status, "syntax")
         deepen_explanation(problem, result, 3)
-        self.assertIn("уже проверял", result.explanation.thought)
+        self.assertIn("уже проверялась", result.explanation.retry)
+        self.assertNotIn("Ты уже проверял", result.explanation.retry)
+        self.assertNotIn("Разбор ещё проще", result.explanation.retry)
         self.assertNotIn("Разбор ещё проще", result.explanation.thought)
 
     def test_retry_how_empty_on_first(self):
@@ -114,6 +124,94 @@ class StoreClassroomTests(unittest.TestCase):
             record_attempt("Petya", "sum-two", "fail", 0, 2, "no", "print(1)")
         board = summarize()
         self.assertTrue(any(item["student"] == "Petya" for item in board["stuck"]))
+
+    def test_same_name_sessions_do_not_share_progress(self):
+        first = create_student_session("Саша")
+        second = create_student_session("Саша")
+        self.assertNotEqual(first["student_id"], second["student_id"])
+        self.assertIsNotNone(get_student_session(first["token"]))
+        self.assertIsNotNone(get_student_session(second["token"]))
+        record_attempt(
+            "Саша",
+            "sum-two",
+            "ok",
+            2,
+            2,
+            "ok",
+            "print(1)",
+            student_id=first["student_id"],
+            student_session_id=first["session_id"],
+        )
+        self.assertIn("sum-two", student_progress("Саша", student_id=first["student_id"])["solved"])
+        self.assertNotIn("sum-two", student_progress("Саша", student_id=second["student_id"])["solved"])
+        record_attempt(
+            "Саша",
+            "sum-1-n",
+            "fail",
+            0,
+            2,
+            "no",
+            "print(0)",
+            student_id=second["student_id"],
+            student_session_id=second["session_id"],
+        )
+        board = summarize()
+        names = [item["name"] for item in board["students"]]
+        self.assertIn("Саша · 1", names)
+        self.assertIn("Саша · 2", names)
+
+    def test_returning_pupil_reuses_expired_identity(self):
+        first = create_student_session("Саша")
+        record_attempt(
+            "Саша",
+            "sum-two",
+            "ok",
+            2,
+            2,
+            "ok",
+            "print(1)",
+            student_id=first["student_id"],
+        )
+        revoke_student_session(first["token"])
+        again = create_student_session("Саша")
+        self.assertEqual(again["student_id"], first["student_id"])
+        self.assertIn("sum-two", student_progress("Саша", student_id=again["student_id"])["solved"])
+
+    def test_explanation_is_stored_for_the_teacher(self):
+        attempt_id = record_attempt(
+            "Masha",
+            "sum-two",
+            "fail",
+            0,
+            2,
+            "no",
+            "print(1)",
+            explanation={"headline": "Складываются строки", "what": "23", "why": "str", "how": "int"},
+        )
+        saved = get_attempt(attempt_id)
+        self.assertEqual(saved["explanation"]["headline"], "Складываются строки")
+        self.assertEqual(saved["code"], "print(1)")
+
+    def test_schema_v7_gains_explanation_column(self):
+        reset_ready()
+        Path(self.tmp.name).unlink(missing_ok=True)
+        conn = sqlite3.connect(self.tmp.name)
+        try:
+            conn.execute("BEGIN")
+            for target in range(1, 8):
+                _MIGRATIONS[target](conn)
+                conn.execute(f"PRAGMA user_version = {target}")
+            conn.commit()
+            self.assertEqual(schema_version(conn), 7)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(attempts)")}
+            self.assertNotIn("explanation_json", columns)
+            migrate(conn)
+            self.assertEqual(schema_version(conn), CURRENT_SCHEMA_VERSION)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(attempts)")}
+            self.assertIn("explanation_json", columns)
+            self.assertIn("client_key", {row[1] for row in conn.execute("PRAGMA table_info(control_sittings)")})
+        finally:
+            conn.close()
 
     def test_exam_live_and_finish(self):
         exam = start_exam("Anya", "\u0415\u0413\u042d 17")
@@ -245,9 +343,11 @@ class ClassroomApiTests(unittest.TestCase):
         # The retry nudge sits beside the one step, not inside it: the card
         # shows it above the instruction, and `how` keeps a single next step.
         self.assertIn(
-            "\u0443\u0436\u0435 \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u043b",
-            fail2["explanation"]["thought"],
+            "уже проверялась",
+            fail2["explanation"]["retry"],
         )
+        self.assertNotIn("Ты уже проверял", fail2["explanation"]["retry"])
+        self.assertNotEqual(fail2["explanation"]["retry"], fail2["explanation"]["thought"])
         self.assertEqual(fail2["explanation"]["how"], fail["explanation"]["how"])
 
     def test_teacher_import_json(self):
