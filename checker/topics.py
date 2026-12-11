@@ -421,13 +421,14 @@ def list_topic_cards() -> list[dict]:
     return cards
 
 
-def retry_how(problem: Problem, tries: int) -> str:
+def retry_how(problem: Problem, tries: int, status: str = "") -> str:
     if tries < 2:
         return ""
     parts = [
         "Ты уже проверял эту задачу. Не переписывай всё подряд: исправь один шаг из «Что сделать» и нажми «Проверить» снова."
     ]
-    if tries >= 3:
+    # A program that does not even start cannot use a "print this and look" recipe.
+    if tries >= 3 and status != "syntax":
         recipe = RECIPES.get(problem.topic)
         if recipe:
             parts.append("Разбор ещё проще: " + recipe)

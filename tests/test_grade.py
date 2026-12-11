@@ -696,6 +696,52 @@ class HiddenPayloadTests(unittest.TestCase):
         self.assertNotIn("получилось 7", blob)
         self.assertIn("скрытый ответ", blob)
 
+    def test_public_sample_is_not_renamed_hidden(self):
+        shared = "27 24"
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=2,
+            tests=[
+                TestResult(index=0, hidden=False, verdict="WA", stdin="2\n3 4\n5 7", expected=shared, got="1"),
+                TestResult(index=1, hidden=True, verdict="WA", stdin="2\n3 4\n5 7", expected=shared, got="1"),
+            ],
+            explanation=Explanation(
+                headline="нет",
+                what=f"напечатала `1`, а нужно `{shared}`. Ввод был: `2 3 4 5 7`.",
+                why="",
+                how="",
+            ),
+            first_fail_index=0,
+        )
+        text = result.to_dict()["explanation"]["what"]
+        self.assertIn(shared, text)
+        self.assertIn("2 3 4 5 7", text)
+        self.assertNotIn("скрытый ответ", text)
+
+    def test_constant_print_does_not_blame_plus_or_minus(self):
+        from checker.logic import _compare_numbers, _count_wrong_value_ok
+
+        sample = TestResult(index=0, hidden=False, verdict="WA", stdin="2 3", expected="5", got="1")
+        plain = _compare_numbers(1, 5, sample, "print(1)\n")
+        self.assertNotIn("или `-", plain)
+        signed = _compare_numbers(1, 5, sample, "a = 2\nprint(a - 3)\n")
+        self.assertIn("или `-", signed)
+        unary = _compare_numbers(1, 5, sample, "print(-1)\n")
+        self.assertNotIn("или `-", unary)
+        quoted = _compare_numbers(1, 5, sample, 'print("a+b")\n')
+        self.assertNotIn("или `-", quoted)
+        without = _count_wrong_value_ok("1", "3", set(), "print(1, 10)\n")
+        self.assertNotIn("and", without)
+        self.assertNotIn("or", without)
+        with_op = _count_wrong_value_ok("1", "3", set(), "if a and b:\n    pass\n")
+        self.assertIn("and", with_op)
+        graded = grade_solution(get_problem("sum-two"), "print(1)\n")
+        shown = (graded.explanation.how or "") + (graded.explanation.mentor or "")
+        self.assertNotIn("или `-", shown)
+        self.assertIn("другое", shown)
+
     def test_hidden_answer_is_scrubbed_from_coach_fields(self):
         result = GradeResult(
             status="fail",

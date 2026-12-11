@@ -6,7 +6,6 @@ from checker.models import SyntaxIssue
 
 BANNED_MODULES = {
     "os",
-    "sys",
     "subprocess",
     "socket",
     "shutil",
@@ -52,6 +51,16 @@ BANNED_FUNCS = {
     "quit",
 }
 
+# sys itself is allowed: pupils need stdin and setrecursionlimit.
+# These attributes are how that import reaches os, open, and the disk.
+SYS_LOCKED = {
+    "modules",
+    "meta_path",
+    "path_hooks",
+    "path_importer_cache",
+    "builtin_module_names",
+}
+
 BANNED_ATTRS = {
     "__subclasses__",
     "__globals__",
@@ -63,6 +72,11 @@ BANNED_ATTRS = {
     "__getattribute__",
     "__class__",
 }
+
+# Modules whose open()/_io.open() call sites bypass the launcher shim. The
+# shim itself also rebinds io.open now, but reject the call site as well so a
+# later sandbox tweak cannot silently reopen the hole.
+OPEN_ALIAS_MODULES = {"io", "builtins"}
 
 
 def find_forbidden(source: str, allow_open: bool = False) -> SyntaxIssue | None:
@@ -77,6 +91,8 @@ def find_forbidden(source: str, allow_open: bool = False) -> SyntaxIssue | None:
                 root_name = alias.name.split(".", 1)[0]
                 if root_name in BANNED_MODULES:
                     return _issue(node, f"Нельзя импортировать {alias.name}. В школьной задаче этот модуль не нужен.")
+                if allow_open and alias.name in OPEN_ALIAS_MODULES and alias.asname:
+                    return _issue(node, "Импорт под псевдонимом тут не нужен — используй open().")
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 return _issue(node, "Относительные импорты здесь запрещены.")
@@ -89,11 +105,20 @@ def find_forbidden(source: str, allow_open: bool = False) -> SyntaxIssue | None:
                 return _issue(node, f"Функция {node.func.id}() на проверяльщике запрещена.")
             if node.func.id == "getattr" and len(node.args) >= 2:
                 key = node.args[1]
-                if isinstance(key, ast.Constant) and key.value in BANNED_ATTRS | {"__import__", "open", "eval", "exec", "compile"}:
+                if isinstance(key, ast.Constant) and key.value in BANNED_ATTRS | SYS_LOCKED | {"__import__", "open", "eval", "exec", "compile", "path"}:
                     return _issue(node, "Доступ к внутренностям Python на проверяльщике запрещён.")
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            if node.func.attr == "open" and not allow_open:
-                return _issue(node, "Функция open() на проверяльщике запрещена.")
+            if node.func.attr == "open":
+                owner = node.func.value
+                if isinstance(owner, ast.Name) and owner.id in OPEN_ALIAS_MODULES:
+                    return _issue(
+                        node,
+                        "Открывай файл обычным open('имя файла') — так проверяльщик подставит файл задачи.",
+                    )
+                if not allow_open:
+                    return _issue(node, "Функция open() на проверяльщике запрещена.")
+        elif isinstance(node, ast.Attribute) and node.attr in SYS_LOCKED:
+            return _issue(node, "Через sys так к системе не подобраться. Можно sys.stdin, sys.stdout и sys.setrecursionlimit.")
         elif isinstance(node, ast.Attribute) and node.attr in BANNED_ATTRS:
             return _issue(node, "Такой приём Python здесь нельзя использовать.")
         elif isinstance(node, ast.Subscript):

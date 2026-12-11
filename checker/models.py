@@ -195,10 +195,15 @@ class GradeResult:
     def _hidden_secrets(self) -> list[str]:
         found: list[str] = []
         public_tokens: set[str] = set()
+        public_blobs: set[str] = set()
         for item in self.tests:
             if not item.hidden:
                 for field in (item.expected, item.got, item.stdin, item.error):
                     public_tokens.update(self._public_tokens(field))
+                    raw = (field or "").strip()
+                    if raw:
+                        public_blobs.add(raw)
+                        public_blobs.add(" ".join(raw.split()))
                 continue
             for field in (item.expected, item.got, item.stdin, item.error):
                 found.extend(self._secret_pieces(field))
@@ -211,6 +216,11 @@ class GradeResult:
         safe: list[str] = []
         for secret in uniq:
             bare = secret[1:-1] if secret.startswith("`") and secret.endswith("`") else secret
+            collapsed = " ".join(bare.split())
+            # The same sample can also sit in a hidden test. Its text is not a
+            # secret: the student already sees it on the open test.
+            if bare in public_blobs or collapsed in public_blobs:
+                continue
             # A short value such as 0, 3, YES or ODD is not useful as a secret
             # when the same token is already present in a visible test.  Do
             # not let it corrupt the public counterexample or its explanation.

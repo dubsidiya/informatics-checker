@@ -587,19 +587,63 @@ def summarize() -> dict[str, Any]:
     }
 
 
-def control_report() -> dict[str, Any]:
-    """Latest control result for each student name, plus papers still in progress."""
+def _control_items(code: str) -> list[dict[str, Any]]:
+    """Per-task marks for the class table. Answers and code stay out of the summary."""
+    try:
+        review = json.loads(code or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(review, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for row in review:
+        if not isinstance(row, dict):
+            continue
+        items.append({
+            "topic": str(row.get("topic") or "")[:80],
+            "title": str(row.get("title") or "")[:160],
+            "ok": bool(row.get("ok")),
+        })
+    return items
+
+
+def latest_control_records() -> list[dict[str, Any]]:
+    """Newest finished paper for each student name, including the stored review."""
     init_store()
     with _LOCK:
         conn = _connect()
         rows = conn.execute(
             """
-            SELECT id, ts, student, status, passed, total, message
+            SELECT id, ts, student, status, passed, total, message, code
             FROM attempts
             WHERE problem_id = 'control'
             ORDER BY ts DESC
             """
         ).fetchall()
+    latest: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {}
+    order: list[str] = []
+    for row in rows:
+        name = str(row["student"])
+        counts[name] = counts.get(name, 0) + 1
+        if name in latest:
+            continue
+        latest[name] = dict(row)
+        order.append(name)
+    records = []
+    for name in order:
+        item = latest[name]
+        item["attempts"] = counts[name]
+        records.append(item)
+    return records
+
+
+def control_report() -> dict[str, Any]:
+    """Latest control result for each student name, plus papers still in progress."""
+    records = latest_control_records()
+    init_store()
+    with _LOCK:
+        conn = _connect()
         live_rows = conn.execute(
             """
             SELECT students.display_name AS student, control_sittings.started, control_sittings.deadline
@@ -609,28 +653,24 @@ def control_report() -> dict[str, Any]:
             ORDER BY control_sittings.started DESC
             """
         ).fetchall()
-    latest: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for row in rows:
-        name = str(row["student"])
+    latest = []
+    for row in records:
         passed = int(row["passed"] or 0)
         total = int(row["total"] or 0)
-        if name not in latest:
-            latest[name] = {
-                "student": name,
-                "id": int(row["id"]),
-                "ts": row["ts"],
-                "status": row["status"],
-                "passed": passed,
-                "total": total,
-                "percent": (passed * 100 // total) if total else 0,
-                "message": row["message"],
-                "attempts": 0,
-            }
-            order.append(name)
-        latest[name]["attempts"] += 1
+        latest.append({
+            "student": row["student"],
+            "id": int(row["id"]),
+            "ts": row["ts"],
+            "status": row["status"],
+            "passed": passed,
+            "total": total,
+            "percent": (passed * 100 // total) if total else 0,
+            "message": row["message"],
+            "attempts": int(row["attempts"]),
+            "items": _control_items(str(row.get("code") or "")),
+        })
     return {
-        "latest": [latest[name] for name in order],
+        "latest": latest,
         "live": [
             {"student": row["student"], "started": row["started"], "deadline": row["deadline"]}
             for row in live_rows
@@ -1297,7 +1337,7 @@ def get_control_sitting(student_id: str) -> dict[str, Any] | None:
         conn = _connect()
         row = conn.execute(
             """
-            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
             FROM control_sittings WHERE student_id = ?
             """,
             (student_id,),
@@ -1307,28 +1347,80 @@ def get_control_sitting(student_id: str) -> dict[str, Any] | None:
     return dict(row)
 
 
-def save_control_sitting(student_id: str, token: str, started: float, deadline: float) -> None:
+def student_display_name(student_id: str) -> str:
+    if not student_id:
+        return ""
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT display_name FROM students WHERE id = ?", (student_id,)).fetchone()
+    return str(row["display_name"]) if row else ""
+
+
+def get_control_sitting_by_client(client_key: str) -> dict[str, Any] | None:
+    if not client_key:
+        return None
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            """
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            FROM control_sittings
+            WHERE client_key = ?
+            ORDER BY (finished_at IS NULL) DESC, started DESC
+            LIMIT 1
+            """,
+            (client_key,),
+        ).fetchone()
+    if not row:
+        return None
+    return dict(row)
+
+
+def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:
+    """Unfinished papers whose deadline and grace period have both passed."""
+    init_store()
+    cutoff = time.time() - float(grace_seconds)
+    with _LOCK:
+        conn = _connect()
+        rows = conn.execute(
+            """
+            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            FROM control_sittings
+            WHERE finished_at IS NULL AND deadline < ?
+            """,
+            (cutoff,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def save_control_sitting(student_id: str, token: str, started: float, deadline: float, client_key: str = "") -> None:
     init_store()
     with _LOCK:
         conn = _connect()
         conn.execute(
             """
-            INSERT INTO control_sittings (student_id, token, started, deadline, finished_at, result_json)
-            VALUES (?, ?, ?, ?, NULL, NULL)
+            INSERT INTO control_sittings (
+                student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
+            )
+            VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?)
             ON CONFLICT(student_id) DO UPDATE SET
                 token = excluded.token,
                 started = excluded.started,
                 deadline = excluded.deadline,
                 finished_at = NULL,
-                result_json = NULL
+                result_json = NULL,
+                progress_json = NULL,
+                client_key = excluded.client_key
             """,
-            (student_id, token, float(started), float(deadline)),
+            (student_id, token, float(started), float(deadline), client_key),
         )
         conn.commit()
 
 
-def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> bool:
-    """Store answers and drafts for an unfinished paper. Returns False if it is already finished."""
+def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> str:
+    """Save a draft only before the deadline. Returns saved, expired, finished, or missing."""
     init_store()
     with _LOCK:
         conn = _connect()
@@ -1336,34 +1428,47 @@ def save_control_progress(student_id: str, token: str, progress: dict[str, Any])
             """
             UPDATE control_sittings
             SET progress_json = ?
-            WHERE student_id = ? AND token = ? AND finished_at IS NULL
+            WHERE student_id = ? AND token = ? AND finished_at IS NULL AND deadline >= ?
             """,
-            (json.dumps(progress, ensure_ascii=False), student_id, token),
+            (json.dumps(progress, ensure_ascii=False), student_id, token, time.time()),
         )
+        if cursor.rowcount:
+            conn.commit()
+            return "saved"
+        row = conn.execute(
+            "SELECT finished_at, deadline FROM control_sittings WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
         conn.commit()
-        return cursor.rowcount > 0
+    if not row:
+        return "missing"
+    if row["finished_at"]:
+        return "finished"
+    return "expired"
 
 
 def finish_control_sitting(student_id: str, token: str, result: dict[str, Any]) -> dict[str, Any] | None:
-    """Save the first finish. If this paper was already finished, return that result."""
+    """Save the first finish. A second finish returns the result already stored."""
     init_store()
+    payload = json.dumps(result, ensure_ascii=False)
     with _LOCK:
         conn = _connect()
-        row = conn.execute(
-            "SELECT token, finished_at, result_json FROM control_sittings WHERE student_id = ?",
-            (student_id,),
-        ).fetchone()
-        if row and row["finished_at"] and row["result_json"] and row["token"] == token:
-            return json.loads(row["result_json"])
-        if row and row["token"] != token:
-            return None
-        conn.execute(
+        cursor = conn.execute(
             """
             UPDATE control_sittings
             SET finished_at = ?, result_json = ?
-            WHERE student_id = ? AND token = ?
+            WHERE student_id = ? AND token = ? AND finished_at IS NULL
             """,
-            (time.time(), json.dumps(result, ensure_ascii=False), student_id, token),
+            (time.time(), payload, student_id, token),
         )
+        if cursor.rowcount:
+            conn.commit()
+            return None
+        row = conn.execute(
+            "SELECT token, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
         conn.commit()
+    if row and row["result_json"]:
+        return json.loads(row["result_json"])
     return None

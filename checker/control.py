@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import random
+import re
 import time
 from pathlib import Path
 
@@ -22,6 +23,19 @@ FILES = ROOT / "data" / "control"
 PASS_PERCENT = 80
 VARIANT_SIZE = 10
 CONTROL_LIMIT_SECONDS = 4 * 60 * 60
+CONTROL_GRACE_SECONDS = 20
+
+
+def past_grace(deadline: float, now: float | None = None) -> bool:
+    moment = time.time() if now is None else now
+    return moment > float(deadline) + CONTROL_GRACE_SECONDS
+
+
+def answers_on_time(deadline: float, submitted: object, saved: object, now: float | None = None) -> dict:
+    """After a short grace period, late answers are ignored and the saved draft is graded."""
+    if not past_grace(deadline, now):
+        return submitted if isinstance(submitted, dict) else {}
+    return saved if isinstance(saved, dict) else {}
 
 
 def limit_seconds() -> int:
@@ -919,21 +933,195 @@ def clean_progress(payload: dict) -> dict:
         saved_at = int(payload.get("savedAt") or 0)
     except (TypeError, ValueError):
         saved_at = 0
+    # A clock set into the future must not make this draft look newer than later honest saves.
+    saved_at = max(0, min(saved_at, int(time.time() * 1000)))
     return {
         "answers": answers,
         "drafts": drafts,
         "current": max(0, min(VARIANT_SIZE - 1, current)),
-        "savedAt": max(0, saved_at),
+        "savedAt": saved_at,
     }
+
+
+_SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+_SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def clarify_statement(text: str) -> str:
+    """Show bases and powers the way a school textbook does, and say so in words."""
+    original = text
+    text = text.replace(
+        "G(n + 8) // 2 - 109",
+        "(целая часть от деления G(n + 8) на 2) - 109",
+    )
+    bases = re.findall(r"([0-9A-Za-z]+)_(\d{1,2})\b", text)
+
+    def base_repl(match: re.Match[str]) -> str:
+        return f"({match.group(1)}){match.group(2).translate(_SUB)}"
+
+    text = re.sub(r"([0-9A-Za-z]+)_(\d{1,2})\b", base_repl, text)
+    had_power = bool(re.search(r"\d+\^\d+|2\^n", text))
+    text = re.sub(
+        r"(\d+)\^(\d+)",
+        lambda m: m.group(1) + m.group(2).translate(_SUP),
+        text,
+    )
+    text = text.replace("2^n", "2ⁿ")
+    text = text.replace(" * ", " · ")
+    text = text.replace("<=", "≤").replace(">=", "≥")
+    lines = text.splitlines()
+    out: list[str] = []
+    told_base = False
+    told_power = False
+    for line in lines:
+        out.append(line)
+        if bases and not told_base and any(ch in line for ch in "₀₁₂₃₄₅₆₇₈₉"):
+            sample = f"({bases[0][0]}){bases[0][1].translate(_SUB)}"
+            note = (
+                f"Нижний индекс — основание системы счисления. {sample} значит: "
+                f"число {bases[0][0]} записано в системе с основанием {bases[0][1]}."
+            )
+            if len({base for _, base in bases}) > 1:
+                other = f"({bases[1][0]}){bases[1][1].translate(_SUB)}"
+                note += f" Рядом основание уже {bases[1][1]}: {other}."
+            out.append(note)
+            told_base = True
+        if had_power and not told_power and any(ch in line for ch in "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ"):
+            shown = re.search(r"(\d+)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)", line)
+            if shown:
+                exp = shown.group(2).translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
+                out.append(
+                    f"Верхний индекс — степень. {shown.group(1)}{shown.group(2)} значит {shown.group(1)} в степени {exp}."
+                )
+            else:
+                out.append("Верхний индекс — степень. 2ⁿ значит 2 в степени n.")
+            told_power = True
+    if bases and not told_base:
+        out.append("Нижний индекс — основание системы счисления.")
+    if had_power and not told_power:
+        out.append("Верхний индекс — степень.")
+    if text == original and not bases and not had_power:
+        text = text.replace("<=", "≤").replace(">=", "≥")
+        return text
+    return "\n".join(out)
+
+
+def _task_for_review(row: dict) -> dict | None:
+    """Match a stored paper row to the bank. Old papers have a title, new ones an id."""
+    task = BY_ID.get(str(row.get("id") or ""))
+    if task:
+        return task
+    title = str(row.get("title") or "")
+    if not title:
+        return None
+    for item in _TASKS:
+        base = str(item.get("title") or "")
+        if title == base or title.startswith(base + " · "):
+            return item
+    return None
+
+
+def expected_answer(row: dict) -> str:
+    """The right answer for one review row. Empty when the row is not from this bank."""
+    task = _task_for_review(row)
+    if not task:
+        return ""
+    answer = task["answer"]
+    if isinstance(answer, list):
+        parts = task.get("parts") or []
+        key = str(row.get("part") or "")
+        if key:
+            for part, value in zip(parts, answer):
+                if part["key"] == key:
+                    return str(value)
+        title = str(row.get("title") or "")
+        if " · " in title:
+            tail = title.rsplit(" · ", 1)[-1]
+            for part, value in zip(parts, answer):
+                if part["label"] == tail:
+                    return str(value)
+        return "    ".join(str(value) for value in answer)
+    return str(answer)
+
+
+def review_rows(raw: str) -> list[dict]:
+    try:
+        parsed = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict)]
+
+
+def annotate_review(raw: str) -> str:
+    """Add the right answer for the teacher. The stored journal itself stays unchanged."""
+    rows = review_rows(raw)
+    if not rows:
+        return raw if raw else "[]"
+    annotated = []
+    for row in rows:
+        copy = dict(row)
+        right = expected_answer(copy)
+        if right:
+            copy["expected"] = right
+        annotated.append(copy)
+    return json.dumps(annotated, ensure_ascii=False)
+
+
+def papers_text(records: list[dict]) -> str:
+    """One text file of the latest paper per student, with codes and right answers."""
+    chunks: list[str] = []
+    for record in records:
+        passed = int(record.get("passed") or 0)
+        total = int(record.get("total") or 0)
+        percent = (passed * 100 // total) if total else 0
+        status = "Сдал" if record.get("status") == "ok" else "Не сдал"
+        moment = time.localtime(float(record.get("ts") or 0))
+        lines = [
+            "Контрольная",
+            f"Ученик: {record.get('student') or 'ученик'}",
+            "Сдано: " + time.strftime("%d.%m.%Y %H:%M", moment),
+            f"Результат: {status}",
+            f"Балл: {passed} из {total} ({percent}%)",
+            "",
+        ]
+        for index, row in enumerate(review_rows(str(record.get("code") or "")), start=1):
+            lines.append(f"{index}. {row.get('topic', '')} · {row.get('title', '')}")
+            lines.append("Ответ ученика: " + (str(row.get("answer") or "").strip() or "—"))
+            right = expected_answer(row)
+            if right:
+                lines.append("Верный ответ: " + right)
+            if row.get("needs_code"):
+                lines.append("Не засчитано, нет кода")
+            else:
+                lines.append("Верно" if row.get("ok") else "Неверно")
+            if "code" in row:
+                code = str(row.get("code") or "").strip()
+                lines.append("Код:")
+                lines.append(code or "(кода нет)")
+            lines.append("")
+        chunks.append("\n".join(lines).rstrip())
+    if not chunks:
+        return "Контрольных пока нет.\n"
+    return ("\n\n" + ("-" * 40) + "\n\n").join(chunks) + "\n"
 
 
 def public_task(task_id: str) -> dict:
     item = BY_ID[task_id]
+    statement = clarify_statement(item["statement"])
+    if item.get("file"):
+        name = item["file"]
+        statement += (
+            f"\n\nФайл к этой задаче называется {name}. "
+            f"Его можно скачать по ссылке под условием. "
+            f"В программе он открывается командой open(\"{name}\")."
+        )
     payload = {
         "id": item["id"],
         "topic": item["topic"],
         "title": item["title"],
-        "statement": item["statement"],
+        "statement": statement,
         "hint": item["hint"],
         "file": item["file"],
     }
@@ -982,6 +1170,49 @@ def resume_variant(student_id: str, token: str) -> dict:
         "started": started,
         **_clock(started),
     }
+
+
+def solution_code_present(code: object) -> bool:
+    """A comment-only draft does not count as a solution."""
+    if not isinstance(code, str):
+        return False
+    for line in code.splitlines():
+        if line.split("#", 1)[0].strip():
+            return True
+    return False
+
+
+def _answer_was_entered(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(normalize_answer(item) for item in value.values())
+    if isinstance(value, list):
+        return any(normalize_answer(item) for item in value)
+    return bool(normalize_answer(value))
+
+
+def reject_bare_answers(result: dict, given: object, drafts: object) -> dict:
+    """The number is checked as before, but a bare answer does not count."""
+    answers = given if isinstance(given, dict) else {}
+    bag = drafts if isinstance(drafts, dict) else {}
+    correct = 0
+    for item in result["results"]:
+        draft = bag.get(item["id"])
+        code = draft.get("code") if isinstance(draft, dict) else ""
+        if solution_code_present(code):
+            if item["ok"]:
+                correct += 1
+            continue
+        item["ok"] = False
+        if isinstance(item.get("parts"), list):
+            item["parts"] = [False] * len(item["parts"])
+        if _answer_was_entered(answers.get(item["id"], "")):
+            item["needs_code"] = True
+    total = int(result["total"])
+    percent = (correct * 100) // total if total else 0
+    result["score"] = correct
+    result["percent"] = percent
+    result["passed"] = percent >= PASS_PERCENT
+    return result
 
 
 def grade_variant(student_id: str, token: str, answers: object) -> dict:

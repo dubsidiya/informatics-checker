@@ -71,7 +71,7 @@ def _divisors_from_two(source: str, tree: ast.AST | None) -> tuple[str, str, str
 def _keep_evens(source: str, tree: ast.AST | None) -> tuple[str, str, str] | None:
     compact = source.replace(" ", "")
     even = "%2==0" in compact or "not(x%2)" in compact
-    if "filter(" in source and even:
+    if even:
         return None
     return (
         "На лекции чётные отбирает filter",

@@ -171,7 +171,7 @@ def load_config() -> Config:
         llm_url=_env("LLM_URL").rstrip("/"),
         llm_model=_env("LLM_MODEL", "mimo-v2.6"),
         llm_token=_env("LLM_TOKEN"),
-        llm_timeout=_env_float("LLM_TIMEOUT_SECONDS", 25.0),
+        llm_timeout=_env_float("LLM_TIMEOUT_SECONDS", 40.0),
     )
 
 

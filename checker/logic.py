@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 
 from checker.diagnose import diagnose
@@ -286,7 +287,7 @@ def _wrong_answer_hints(test: TestResult, problem: Problem, source: str = "") ->
         )
         return hints
 
-    pair_hints = _two_number_hints(got, expected, problem)
+    pair_hints = _two_number_hints(got, expected, problem, source)
     if pair_hints:
         return pair_hints
 
@@ -342,7 +343,7 @@ def _wrong_answer_hints(test: TestResult, problem: Problem, source: str = "") ->
                 Hint(
                     kind="logic",
                     title="На этом тесте получается другое число",
-                    detail=_compare_numbers(got_n, exp_n, test),
+                    detail=_compare_numbers(got_n, exp_n, test, source),
                 )
             )
         return hints
@@ -489,7 +490,7 @@ def _tokens(text: str) -> list[str]:
     return compact(text.replace(",", " ").replace(";", " ")).split()
 
 
-def _two_number_hints(got: str, expected: str, problem: Problem) -> list[Hint]:
+def _two_number_hints(got: str, expected: str, problem: Problem, source: str = "") -> list[Hint]:
     exp = _tokens(expected)
     got_t = _tokens(got)
     if len(exp) != 2:
@@ -537,7 +538,7 @@ def _two_number_hints(got: str, expected: str, problem: Problem) -> list[Hint]:
             Hint(
                 kind="logic",
                 title="Второе число совпало, счётчик нет",
-                detail=_count_wrong_value_ok(got_t[0], exp[0], tags),
+                detail=_count_wrong_value_ok(got_t[0], exp[0], tags, source),
             )
         ]
     if "ege17" in tags or "pairs" in tags or "closed_range" in tags:
@@ -574,7 +575,7 @@ def _count_ok_value_wrong(tags: set[str]) -> str:
     return "Первое число ответа верное, второе нет. Перечитай, что именно просят вывести вторым."
 
 
-def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str]) -> str:
+def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str], source: str = "") -> str:
     extra = _int_or_none(got_count)
     need = _int_or_none(exp_count)
     more = extra is not None and need is not None and extra > need
@@ -603,7 +604,9 @@ def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str]) -> str
             return f"Второе число верное, а {who} больше. Условие отбора шире.{how}"
         return f"Второе число верное, а {who} меньше. Условие отбора уже.{how}"
 
-    return "Второе число совпало, а первое нет. Замени оператор в фильтре на тот, что в условии: and или or."
+    if re.search(r"\b(and|or)\b", source):
+        return "Второе число совпало, а первое нет. Замени оператор в фильтре на тот, что в условии: and или or."
+    return "Второе число совпало, а первое нет. Первое число — сколько значений подошло. Проверь условие отбора."
 
 
 def _both_wrong(tags: set[str]) -> str:
@@ -634,9 +637,20 @@ def _looks_like_missing_last(got: float, expected: float, stdin: str) -> bool:
     return got in {missing_n, missing_last_range}
 
 
-def _compare_numbers(got: float, expected: float, test: TestResult) -> str:
+def _has_binary_add_or_sub(source: str) -> bool:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return any(isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)) for node in ast.walk(tree))
+
+
+def _compare_numbers(got: float, expected: float, test: TestResult, source: str = "") -> str:
     _ = (got, expected, test)
-    return "Число на этом тесте другое. Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
+    base = "Число на этом тесте другое."
+    if _has_binary_add_or_sub(source):
+        return base + " Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
+    return base
 
 
 def _as_int(value: float) -> str:

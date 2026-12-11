@@ -39,10 +39,12 @@ _SYSTEM = """Ты учитель информатики. Это единстве
 - Не собирай новую формулу из max, min и имён, которых нет в этой строке. Можно добавить только недостающий вызов f(x+N) или f(x*N) из условия.
 - Для dead_end instead оставь пустой строкой.
 - Не пиши число, которое программа должна напечатать.
-Сначала два коротких предложения ученику: какой кусок кода расходится с условием и почему из-за этого программа не получает верный ответ. Назови слово или число из условия и то, что стоит в коде. Не пиши «связка условий», «из одной точки» и «не те числа»: ученик должен понять, почему менять надо именно на кусок из условия. Не называй число, которое надо напечатать. Не пиши новую программу.
+Сначала два или три коротких предложения ученику. Он видит только их: поле instead ему не показывают.
+Назови слово или число из условия и то, что стоит в коде, и почему из-за этого программа не получает верный ответ. Потом одна идея: что сверить или с чего начать. Без готовой строки, без новой программы и без слов «поменяй на».
+Не пиши «связка условий», «из одной точки» и «не те числа». Не называй число, которое надо напечатать.
 Потом с новой строки один JSON. В поле why повтори те же предложения.
-В условии прибавляют 1, а в коде 23. Шаг уходит не к тому числу, поэтому путей получается не столько, сколько просят.
-{"path":"fixable","line":2,"look":"23","instead":"1","why":"В условии прибавляют 1, а в коде 23. Шаг уходит не к тому числу, поэтому путей получается не столько, сколько просят."}"""
+В условии прибавляют 1, а в коде 23. Шаг уходит не к тому числу, поэтому путей получается не столько, сколько просят. Сверь число после плюса со словом «прибавь» в условии.
+{"path":"fixable","line":2,"look":"23","instead":"1","why":"В условии прибавляют 1, а в коде 23. Шаг уходит не к тому числу, поэтому путей получается не столько, сколько просят. Сверь число после плюса со словом «прибавь» в условии."}"""
 
 
 def _use_fix(
@@ -117,13 +119,26 @@ def add_mentor(
         if line is None:
             bump("mentor_fail")
             return result
-        note = _hint(path, line, look, instead)
         secrets = result._hidden_secrets()
+        spoken = GradeResult._scrub(mentor_reason(text or ""), secrets)
+        if _usable_coaching(spoken):
+            note = GradeResult._scrub(_coach_note(path, line, look, spoken), secrets)
+            if len(note.strip()) < 20:
+                bump("mentor_fail")
+                return result
+            result.explanation.mentor = note
+            result.explanation.mentor_reason = ""
+            result.explanation.mentor_path = path
+            if line is not None:
+                result.explanation.line = line
+            bump("mentor_ok")
+            return result
+        note = _hint(path, line, look, instead)
         note = GradeResult._scrub(note, secrets)
         if len(note.strip()) < 20:
             bump("mentor_fail")
             return result
-        reason = _goal_reason(problem, source, line, look, instead) or mentor_reason(text or "")
+        reason = _goal_reason(problem, source, line, look, instead) or spoken
         if look.strip() == "==" and instead.strip() == "<=" and _canned_reason(reason):
             bump("mentor_fail")
             return result
@@ -1024,6 +1039,20 @@ def _hint(path: str, line: int | None, look: str, instead: str) -> str:
         return f"{where}Смотри на `{look}`. Этот путь не довести правкой, готовый код я не пишу."
     change = f" Поменяй это на `{instead}`." if instead else ""
     return f"{where}Смотри на `{look}`.{change}"
+
+
+def _usable_coaching(text: str) -> bool:
+    spoken = " ".join((text or "").split())
+    return len(spoken) >= 20 and not _canned_reason(spoken)
+
+
+def _coach_note(path: str, line: int | None, look: str, spoken: str) -> str:
+    """The sentences the model wrote for the pupil. The replacement stays in JSON."""
+    text = " ".join((spoken or "").split())
+    where = f"Строка {line}. " if line else ""
+    if path != "dead_end" and look and look not in text:
+        text = f"{text} Смотри на `{look}`."
+    return where + text
 
 
 def _clip(text: str, limit: int) -> str:

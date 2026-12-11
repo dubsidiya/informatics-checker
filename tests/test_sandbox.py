@@ -17,6 +17,24 @@ class SandboxTests(unittest.TestCase):
         self.assertTrue(result.timed_out)
         self.assertEqual(result.error_type, "TimeoutError")
 
+    def test_cancel_stops_a_running_program(self):
+        import time
+
+        started = time.perf_counter()
+        result = run_playground("while True:\n    pass\n", "", timeout=8, cancel=lambda: True)
+        self.assertLess(time.perf_counter() - started, 2)
+        self.assertFalse(result.timed_out)
+        self.assertEqual(result.error_type, "Cancelled")
+
+    def test_a_print_flood_is_stopped_before_it_fills_memory(self):
+        import time
+
+        started = time.perf_counter()
+        result = run_playground("while True:\n    print('x' * 10000)\n", "", timeout=8)
+        self.assertLess(time.perf_counter() - started, 5)
+        self.assertLess(len(result.stdout), 300_000)
+        self.assertEqual(result.error_type, "OutputLimit")
+
     def test_file_task_rejects_a_foreign_path(self):
         result = run_student(
             "print(open('/etc/passwd').read()[:20])\n",
@@ -78,6 +96,72 @@ class SandboxTests(unittest.TestCase):
 
     def test_harmless_text_is_not_blocked(self):
         self.assertIsNone(find_forbidden("print('open')\n"))
+
+    def test_io_and_builtins_aliases_cannot_escape_the_fixture(self):
+        # io.open used to stay the real opener inside the launcher, so a task
+        # that allows open() could read /etc/passwd through io.open.
+        for source in (
+            "import io\nprint(io.open('/etc/passwd').read(20))\n",
+            "import builtins as b\nprint(b.open('/etc/passwd').read(20))\n",
+        ):
+            result = run_playground(source, "", "input.txt", "fixture-ok", timeout=2)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "fixture-ok", source)
+            file_result = run_student(source, "", timeout=2, files=["ege24/long-c-1.txt"])
+            self.assertEqual(file_result.returncode, 0, file_result.stderr)
+            self.assertNotIn("root", file_result.stdout)
+            self.assertIn("ABCCC", file_result.stdout)
+
+    def test_sys_import_is_allowed_for_stdin_and_recursion(self):
+        self.assertIsNone(find_forbidden("import sys\nsys.setrecursionlimit(2000)\nprint(sys.stdin.read())\n"))
+        self.assertIsNotNone(find_forbidden("import sys\nprint(sys.modules)\n"))
+        result = run_playground(
+            "import sys\nsys.setrecursionlimit(1500)\nprint(sys.getrecursionlimit())\nprint(sys.stdin.read())\n",
+            "привет",
+            timeout=2,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines() if line]
+        self.assertEqual(lines, ["1500", "привет"])
+
+    def test_sys_cannot_reach_the_real_open(self):
+        result = run_playground(
+            "import sys\nprint(sys.modules['builtins'].open('/etc/passwd').read(20))\n",
+            "",
+            timeout=2,
+        )
+        self.assertNotIn("root", result.stdout)
+        file_result = run_student(
+            "import sys\nprint(sys.modules['os'].listdir('/'))\n",
+            "",
+            timeout=2,
+            files=["ege24/long-c-1.txt"],
+        )
+        self.assertNotIn("root", file_result.stdout)
+        self.assertNotIn("etc", file_result.stdout)
+
+    def test_io_aliases_with_open_are_rejected_by_the_ast_gate(self):
+        self.assertIsNotNone(find_forbidden("import io as x\nprint(x.open('24.txt').read())\n", allow_open=True))
+        self.assertIsNotNone(find_forbidden("import builtins\nbuiltins.open('/etc/passwd')\n", allow_open=True))
+        self.assertIsNone(find_forbidden("import math\nimport itertools\n", allow_open=True))
+
+    def test_playground_cannot_read_the_working_directory(self):
+        # The student process must not inherit the checker's cwd: otherwise a
+        # plain relative open() would read a file from the project directory.
+        import tempfile
+
+        secret = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, dir=".", encoding="utf-8")
+        secret.write("SECRET_MARKER")
+        secret.close()
+        name = os.path.basename(secret.name)
+        cwd = os.getcwd()
+        try:
+            os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+            result = run_student(f"print(open({name!r}).read())\n", "", timeout=2)
+            self.assertNotIn("SECRET_MARKER", result.stdout)
+        finally:
+            os.chdir(cwd)
+            os.unlink(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", name))
 
     def test_playground_reads_only_uploaded_file(self):
         result = run_playground(

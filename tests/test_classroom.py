@@ -69,6 +69,15 @@ class RetryExplainTests(unittest.TestCase):
         self.assertEqual(result.explanation.how, first)
         self.assertNotIn("уже проверял", result.explanation.how)
         self.assertNotIn("Разбор ещё проще", result.explanation.how)
+        self.assertIn("Разбор ещё проще", result.explanation.thought)
+
+    def test_syntax_retry_skips_the_run_recipe(self):
+        problem = get_problem("sum-two")
+        result = grade_solution(problem, "print(\n")
+        self.assertEqual(result.status, "syntax")
+        deepen_explanation(problem, result, 3)
+        self.assertIn("уже проверял", result.explanation.thought)
+        self.assertNotIn("Разбор ещё проще", result.explanation.thought)
 
     def test_retry_how_empty_on_first(self):
         problem = get_problem("sum-two")

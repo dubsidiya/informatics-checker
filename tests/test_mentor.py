@@ -142,7 +142,9 @@ class MentorPromptTests(unittest.TestCase):
             )
 
         add_mentor(problem, result, source, complete=complete)
-        self.assertIn("построчно", result.explanation.mentor_reason)
+        shown = (result.explanation.mentor or "") + (result.explanation.mentor_reason or "")
+        self.assertIn("построчно", shown)
+        self.assertNotIn("Поменяй это на", result.explanation.mentor)
         payload = json.dumps(result.to_dict(), ensure_ascii=False)
         self.assertNotIn(hidden, payload)
 
@@ -154,6 +156,8 @@ class MentorPromptTests(unittest.TestCase):
         self.assertNotIn("не противоречь", blob)
         self.assertIn("старого чата нет", blob)
         self.assertIn("почему из-за этого", blob)
+        self.assertIn("ему не показывают", blob)
+        self.assertIn("одна идея", blob)
 
     def test_ege23_prompt_mentions_every_command(self):
         problem = get_problem("ege23-3")

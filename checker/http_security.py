@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ipaddress
+import select
+import socket
 import time
 from collections import OrderedDict, deque
 from threading import Lock
@@ -36,6 +38,27 @@ class RateLimiter:
         bucket.append(stamp)
         return True
 
+    def allow_many(self, checks: list[tuple[str, int]], now: float | None = None) -> bool:
+        """Allow the request only when every bucket still has room.
+
+        A rejected check does not consume a hit, so one noisy student cannot
+        spend the shared budget for the rest of the class.
+        """
+        with self._lock:
+            stamp = time.monotonic() if now is None else now
+            for key, limit in checks:
+                if self._live(key, stamp) >= limit:
+                    return False
+            for key, limit in checks:
+                self._allow(key, limit, stamp)
+            return True
+
+    def _live(self, key: str, stamp: float) -> int:
+        bucket = self._hits.get(key)
+        if not bucket:
+            return 0
+        return sum(1 for hit in bucket if stamp - hit <= self.window)
+
     def _evict(self, now: float) -> None:
         # Remove buckets whose newest surviving hit is older than the window,
         # or which are empty. Inspect every key (this runs only when the map
@@ -52,6 +75,23 @@ class RateLimiter:
         # If still over capacity after trimming, drop the oldest keys outright.
         while len(self._hits) >= self.max_keys:
             self._hits.popitem(last=False)
+
+
+def peer_closed(conn) -> bool:
+    """True when the browser has dropped the request and will not read the answer."""
+    try:
+        readable, _, _ = select.select([conn], [], [], 0)
+    except (OSError, ValueError):
+        return True
+    if not readable:
+        return False
+    try:
+        chunk = conn.recv(1, socket.MSG_PEEK)
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+    return chunk == b""
 
 
 def parse_content_length(value: str | None) -> int | None:

@@ -19,7 +19,7 @@ from checker.auth import hash_pin, verify_pin
 from checker.backup import restore_sqlite, sqlite_backup
 from checker.catalog import validate_catalog
 from checker.config import reset_config
-from checker.http_security import client_ip, parse_content_length
+from checker.http_security import client_ip, parse_content_length, peer_closed
 from checker.judge0 import Judge0Runner
 from checker.problems import all_problems
 from checker.runner import ExecutionRequest, RunnerError, set_runner
@@ -330,6 +330,19 @@ class PerimeterApiTests(unittest.TestCase):
         status, again = self._json("POST", "/api/exam", {"action": "start", "topic": "ЕГЭ 17"}, cookie=cookie, csrf=data["csrf"])
         self.assertEqual(status, 200)
         self.assertEqual(again["problem_ids"], first_ids)
+
+
+class PeerClosedTests(unittest.TestCase):
+    def test_open_socket_is_live_and_a_closed_peer_is_gone(self):
+        import socket
+
+        left, right = socket.socketpair()
+        try:
+            self.assertFalse(peer_closed(left))
+            right.close()
+            self.assertTrue(peer_closed(left))
+        finally:
+            left.close()
 
 
 if __name__ == "__main__":

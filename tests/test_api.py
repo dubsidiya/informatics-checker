@@ -252,6 +252,54 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Export User", body)
 
+    def test_closed_practice_leaves_only_the_control(self):
+        from checker.access import practice_flag_path, set_practice_open
+
+        set_practice_open(False)
+        try:
+            status, headers, data = self._request("GET", "/")
+            self.assertEqual(status, 302)
+            location = ""
+            for key, value in headers:
+                if key.lower() == "location":
+                    location = value
+            self.assertEqual(location, "/control")
+            status, _, _ = self._request("GET", "/playground")
+            self.assertEqual(status, 302)
+            status, _, page = self._request("GET", "/control")
+            self.assertEqual(status, 200)
+            self.assertIn("Контрольная", page)
+            status, _, data = self._request("GET", "/api/site")
+            self.assertEqual(status, 200)
+            self.assertFalse(data["practice"])
+            status, _, data = self._request("GET", "/api/problems")
+            self.assertEqual(status, 403)
+            cookie, csrf = self._student("Closed Practice")
+            status, _, data = self._request(
+                "POST", "/api/check", {"problem_id": "sum-two", "code": "print(1)"}, cookie=cookie, csrf=csrf
+            )
+            self.assertEqual(status, 403)
+            status, _, data = self._request(
+                "POST", "/api/solution/view", {"problem_id": "sum-two"}, cookie=cookie, csrf=csrf
+            )
+            self.assertEqual(status, 403)
+            status, headers, login = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+            self.assertEqual(status, 200)
+            teacher = self._cookie(headers, "teacher")
+            status, _, data = self._request("GET", "/api/problems", cookie=teacher)
+            self.assertEqual(status, 200)
+            self.assertGreaterEqual(len(data), 1)
+            status, _, data = self._request(
+                "POST", "/api/teacher/practice", {"open": True}, cookie=teacher, csrf=login["csrf"]
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(data["practice"])
+            self.assertFalse(practice_flag_path().exists())
+            status, _, data = self._request("GET", "/api/problems")
+            self.assertEqual(status, 200)
+        finally:
+            set_practice_open(True)
+
 
 if __name__ == "__main__":
     unittest.main()

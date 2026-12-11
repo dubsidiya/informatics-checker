@@ -12,6 +12,8 @@ SCRYPT_DKLEN = 32
 
 
 def hash_pin(pin: str) -> str:
+    if not pin:
+        raise ValueError("пустой пин хешировать нельзя")
     salt = os.urandom(16)
     digest = hashlib.scrypt(
         pin.encode("utf-8"),
@@ -48,7 +50,9 @@ def verify_pin(pin: str, encoded: str) -> bool:
 
 
 def pin_fingerprint(encoded: str) -> str:
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    # Teacher sessions store this value, so hashing the original pin and
+    # hashing its scrypt string must produce different fingerprints.
+    return hashlib.sha256(("fingerprint:" + encoded).encode("utf-8")).hexdigest()
 
 
 def new_token() -> str:

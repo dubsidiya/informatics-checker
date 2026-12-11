@@ -13,6 +13,8 @@ const boardCols = document.getElementById("board-cols");
 const boardPeriod = document.getElementById("board-period");
 const boardAuto = document.getElementById("board-auto");
 const boardRefresh = document.getElementById("board-refresh");
+const practiceText = document.getElementById("practice-lock-text");
+const practiceToggle = document.getElementById("practice-lock-toggle");
 
 let teacherCsrf = "";
 let problems = [];
@@ -36,6 +38,14 @@ function escapeHtml(value) {
 function when(ts) {
   if (!ts) return "—";
   return new Date(ts * 1000).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+}
+
+function periodStart() {
+  if (period === "all") return 0;
+  if (period === "lesson") return Date.now() / 1000 - 45 * 60;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return start.getTime() / 1000;
 }
 
 function inPeriod(ts) {
@@ -102,15 +112,6 @@ async function api(url, options) {
 async function boot() {
   teacherCsrf = readCookie("teacher_csrf");
   try {
-    problems = await api("/api/problems");
-  } catch {
-    loginError.textContent = "Не удалось загрузить список задач.";
-    loginError.classList.remove("hidden");
-    showLogin();
-    return;
-  }
-  fillTopicFilter();
-  try {
     const me = await api("/api/teacher/me");
     if (me.ok) {
       await showBoard();
@@ -121,6 +122,15 @@ async function boot() {
     return;
   }
   showLogin();
+}
+
+function renderPractice(open) {
+  if (!practiceText || !practiceToggle) return;
+  practiceText.textContent = open
+    ? "Задачи, песочница и разборы открыты."
+    : "Сейчас у учеников открыта только контрольная. Задачи, песочница и готовые решения выключены.";
+  practiceToggle.textContent = open ? "Оставить только контрольную" : "Включить задачи обратно";
+  practiceToggle.dataset.open = open ? "1" : "0";
 }
 
 function fillTopicFilter() {
@@ -140,6 +150,10 @@ async function showBoard() {
   loginPanel.classList.add("hidden");
   board.classList.remove("hidden");
   logout.classList.remove("hidden");
+  problems = await api("/api/problems");
+  fillTopicFilter();
+  const me = await api("/api/teacher/me");
+  renderPractice(me.practice !== false);
   await loadSummary();
   boardSearch.focus();
 }
@@ -280,10 +294,15 @@ function renderClassroom() {
   const controlLiveHtml = controlLive.length
     ? `<p class="muted">Сейчас пишут: ${controlLive.map((item) => escapeHtml(item.student)).join(", ")}</p>`
     : "";
-  const controlTable = controlRows.length
+  const handed = controlRows.filter((item) => item.status === "ok").length;
+  const controlSummary = controlRows.length
+    ? `<p class="muted">Сдали ${handed} из ${controlRows.length}. В работе рядом с ответом ученика стоит верный.</p>`
+    : "";
+  const controlShown = [...controlRows].sort((a, b) => a.percent - b.percent || a.passed - b.passed);
+  const controlTable = controlShown.length
     ? `<table class="board-table control-board">
-        <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Верных</th><th>Когда</th></tr></thead>
-        <tbody>${controlRows.map((item) => {
+        <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Процент</th><th>Когда</th></tr></thead>
+        <tbody>${controlShown.map((item) => {
           const passed = item.status === "ok";
           return `<tr>
             <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
@@ -295,11 +314,20 @@ function renderClassroom() {
         }).join("")}</tbody>
       </table>`
     : `<p class="muted">Пока никто не сдавал контрольную.</p>`;
+  const misses = controlDifficulty(controlRows);
+  const missList = misses.length
+    ? `<ul class="control-misses">${misses.slice(0, 12).map((item) => `<li><b>${item.ok} из ${item.total}</b> верно · ${escapeHtml(item.label)}</li>`).join("")}</ul>${misses.length > 12 ? `<p class="muted">Ещё ${misses.length - 12} задач, где были ошибки.</p>` : ""}`
+    : (controlRows.length ? `<p class="muted">В этих работах нет задач с ошибкой.</p>` : "");
   box.innerHTML = `
     <article class="classroom-card controls-card">
-      <h3>Контрольные</h3>
+      <div class="control-tools">
+        <h3>Контрольные</h3>
+        <button type="button" class="ghost-link" data-export-controls="1">Скачать работы</button>
+      </div>
+      ${controlSummary}
       ${controlLiveHtml}
       ${controlTable}
+      ${missList ? `<h3>Где ошиблись</h3>${missList}` : ""}
     </article>
     <article class="classroom-card">
       <h3>Сейчас пишут зачёт</h3>
@@ -315,6 +343,23 @@ function renderClassroom() {
       ${viewsHtml}
     </article>
   `;
+}
+
+function controlDifficulty(rows) {
+  const map = new Map();
+  for (const paper of rows) {
+    for (const item of paper.items || []) {
+      const label = `${item.topic || ""} · ${item.title || ""}`.replace(/^ · | · $/g, "");
+      if (!label) continue;
+      const stat = map.get(label) || { label, ok: 0, total: 0 };
+      stat.total += 1;
+      if (item.ok) stat.ok += 1;
+      map.set(label, stat);
+    }
+  }
+  return [...map.values()]
+    .filter((item) => item.ok < item.total)
+    .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
 }
 
 function topicScore(student) {
@@ -393,11 +438,27 @@ async function openAttempt(student, problemId, attemptId) {
         review = [];
       }
     }
-    const answersHtml = review.map((entry) => `
+    const wrongCount = review.filter((entry) => !entry.ok).length;
+    const onlyWrong = isControl && wrongCount > 0 && wrongCount < review.length
+      ? `<button type="button" class="ghost-btn" data-only-wrong="1">Только ошибки · ${wrongCount}</button>`
+      : "";
+    const answersHtml = review.map((entry) => {
+      const code = Object.prototype.hasOwnProperty.call(entry, "code")
+        ? (String(entry.code || "").trim()
+          ? `<pre class="snippet control-code" data-title="${escapeHtml(entry.title || "")}">${escapeHtml(entry.code)}</pre>`
+          : `<p class="muted">В редакторе кода не было.</p>`)
+        : "";
+      const mark = entry.ok ? "верно" : (entry.needs_code ? "не засчитано, нет кода" : "неверно");
+      const right = entry.expected
+        ? ` · <span class="control-right">верный: ${escapeHtml(entry.expected)}</span>`
+        : "";
+      return `
       <li class="${entry.ok ? "ok" : "bad"}">
         <b>${escapeHtml(entry.topic || "")} · ${escapeHtml(entry.title || "")}</b>
-        ${escapeHtml(entry.answer || "пусто")} · ${entry.ok ? "верно" : "неверно"}
-      </li>`).join("");
+        <p>ученик: ${escapeHtml(entry.answer || "пусто")}${right} · ${mark}</p>
+        ${code}
+      </li>`;
+    }).join("");
     const currentId = String(item.id);
     const historyHtml = (history || []).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
@@ -414,7 +475,7 @@ async function openAttempt(student, problemId, attemptId) {
       <div class="editor-actions spacing">
         <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
       </div>
-      ${isControl ? `<h3>Ответы</h3>${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
+      ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
       <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
     `;
     attemptBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -461,6 +522,23 @@ function startAuto() {
 
 loginForm.addEventListener("submit", doLogin);
 
+if (practiceToggle) {
+  practiceToggle.addEventListener("click", async () => {
+    practiceToggle.disabled = true;
+    try {
+      const data = await api("/api/teacher/practice", {
+        method: "POST",
+        body: JSON.stringify({ open: practiceToggle.dataset.open !== "1" }),
+      });
+      renderPractice(data.practice !== false);
+    } catch (error) {
+      practiceText.textContent = error.message || "Не удалось переключить.";
+    } finally {
+      practiceToggle.disabled = false;
+    }
+  });
+}
+
 logout.addEventListener("click", async () => {
   stopAuto();
   if (boardAuto) boardAuto.checked = false;
@@ -505,10 +583,21 @@ grid.addEventListener("click", (event) => {
 });
 
 attemptBox.addEventListener("click", async (event) => {
+  const onlyWrong = event.target.closest("[data-only-wrong]");
+  if (onlyWrong) {
+    if (!onlyWrong.dataset.label) onlyWrong.dataset.label = onlyWrong.textContent;
+    const on = attemptBox.classList.toggle("only-wrong");
+    onlyWrong.textContent = on ? "Показать все ответы" : onlyWrong.dataset.label;
+    return;
+  }
   if (event.target.closest("[data-copy-code]")) {
     const code = document.getElementById("attempt-code");
+    const blocks = [...attemptBox.querySelectorAll(".control-code")];
+    const text = code
+      ? code.textContent
+      : blocks.map((block) => `# ${block.dataset.title || "Задача"}\n${block.textContent}`).join("\n\n");
     try {
-      await navigator.clipboard.writeText(code ? code.textContent : "");
+      await navigator.clipboard.writeText(text || "");
       event.target.textContent = "Скопировано";
     } catch {
       event.target.textContent = "Не вышло";
@@ -570,6 +659,16 @@ boardRefresh.addEventListener("click", async () => {
 const classroom = document.getElementById("classroom");
 if (classroom) {
   classroom.addEventListener("click", (event) => {
+    if (event.target.closest("[data-export-controls]")) {
+      const since = Math.floor(periodStart());
+      downloadExport(`/api/teacher/controls.txt?since=${since}`, "controls.txt").catch((error) => {
+        if (importNote) {
+          importNote.classList.remove("hidden");
+          importNote.textContent = error.message || "Не удалось скачать работы.";
+        }
+      });
+      return;
+    }
     const control = event.target.closest("[data-control]");
     if (control) {
       openAttempt(control.dataset.student, "control", control.dataset.control);

@@ -521,7 +521,7 @@ def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> Gra
 
     result.tries = max(1, int(tries or 1))
     if result.explanation is not None:
-        retry = retry_how(problem, result.tries)
+        retry = retry_how(problem, result.tries, result.status)
         if retry:
             result.explanation.thought = retry
     return result
