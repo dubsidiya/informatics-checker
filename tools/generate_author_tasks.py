@@ -319,18 +319,18 @@ def gen_conditions(generated: list, ids: set[str], count: int) -> None:
 def gen_numbers(generated: list, ids: set[str], count: int) -> None:
     topic = "числа"
     families = [
-        ("Сумма цифр", "n=int(input())\nprint(sum(map(int,str(abs(n)))))", lambda n: sum(map(int, str(abs(n)))), "digits"),
-        ("Количество цифр", "n=int(input())\nprint(len(str(abs(n))))", lambda n: len(str(abs(n))), "digits"),
-        ("Последняя цифра", "n=int(input())\nprint(abs(n)%10)", lambda n: abs(n) % 10, "digits"),
-        ("Наоборот", "n=int(input())\nprint(int(str(abs(n))[::-1]))", lambda n: int(str(abs(n))[::-1]), "digits"),
-        ("Максимальная цифра", "n=int(input())\nprint(max(map(int,str(abs(n)))))", lambda n: max(map(int, str(abs(n)))), "digits"),
-        ("Минимальная цифра", "n=int(input())\nprint(min(map(int,str(abs(n)))))", lambda n: min(map(int, str(abs(n)))), "digits"),
-        ("Палиндром", "n=int(input())\ns=str(abs(n))\nprint(int(s==s[::-1]))", lambda n: int(str(abs(n)) == str(abs(n))[::-1]), "digits"),
-        ("Простое число", "n=int(input())\nprint(int(n>1 and all(n%d for d in range(2,int(n**0.5)+1))))", lambda n: int(n > 1 and all(n % d for d in range(2, int(n**0.5)+1))), "prime"),
-        ("Число делителей", "n=int(input())\nprint(sum(n%d==0 for d in [0] for d in range(1,n+1)))", lambda n: sum(n % d == 0 for d in range(1, n+1)), "divisors"),
-        ("НОД с 12", "import math\nn=int(input())\nprint(math.gcd(n,12))", lambda n: math.gcd(n, 12), "gcd"),
-        ("Остаток по 7", "n=int(input())\nprint(n%7)", lambda n: n % 7, "divisibility"),
-        ("Длина двоичной записи", "n=int(input())\nprint(len(bin(n))-2)", lambda n: len(bin(n)) - 2, "binary"),
+        ("Выведи сумму цифр модуля N.", "n=int(input())\nprint(sum(map(int,str(abs(n)))))", lambda n: sum(map(int, str(abs(n)))), "digits"),
+        ("Выведи количество цифр модуля N. У нуля одна цифра.", "n=int(input())\nprint(len(str(abs(n))))", lambda n: len(str(abs(n))), "digits"),
+        ("Выведи последнюю цифру модуля N.", "n=int(input())\nprint(abs(n)%10)", lambda n: abs(n) % 10, "digits"),
+        ("Выведи число из цифр модуля N в обратном порядке, без ведущих нулей.", "n=int(input())\nprint(int(str(abs(n))[::-1]))", lambda n: int(str(abs(n))[::-1]), "digits"),
+        ("Выведи самую большую цифру модуля N.", "n=int(input())\nprint(max(map(int,str(abs(n)))))", lambda n: max(map(int, str(abs(n)))), "digits"),
+        ("Выведи самую маленькую цифру модуля N.", "n=int(input())\nprint(min(map(int,str(abs(n)))))", lambda n: min(map(int, str(abs(n)))), "digits"),
+        ("Выведи 1, если цифры модуля N образуют палиндром, иначе 0.", "n=int(input())\ns=str(abs(n))\nprint(int(s==s[::-1]))", lambda n: int(str(abs(n)) == str(abs(n))[::-1]), "digits"),
+        ("Выведи 1, если N простое, иначе 0.", "n=int(input())\nprint(int(n>1 and all(n%d for d in range(2,int(n**0.5)+1))))", lambda n: int(n > 1 and all(n % d for d in range(2, int(n**0.5)+1))), "prime"),
+        ("Выведи число положительных делителей положительного N.", "n=int(input())\nprint(sum(n%d==0 for d in range(1,n+1)))", lambda n: sum(n % d == 0 for d in range(1, n+1)), "divisors"),
+        ("Выведи НОД числа N и числа 12.", "import math\nn=int(input())\nprint(math.gcd(n,12))", lambda n: math.gcd(n, 12), "gcd"),
+        ("Выведи остаток от деления неотрицательного N на 7.", "n=int(input())\nprint(n%7)", lambda n: n % 7, "divisibility"),
+        ("Выведи длину двоичной записи неотрицательного N. У нуля длина 1.", "n=int(input())\nprint(len(bin(n))-2)", lambda n: len(bin(n)) - 2, "binary"),
     ]
     values = [0, 7, 10, 105, 2468]
     for i in range(count):
@@ -351,18 +351,18 @@ def gen_numbers(generated: list, ids: set[str], count: int) -> None:
 def gen_strings(generated: list, ids: set[str], count: int) -> None:
     topic = "строки"
     families = [
-        ("Длина", "s=input()\nprint(len(s))", lambda s: len(s), "single_int_out"),
-        ("Первый символ", "s=input()\nprint(s[0])", lambda s: s[0], "single_token_out"),
-        ("Последний символ", "s=input()\nprint(s[-1])", lambda s: s[-1], "single_token_out"),
-        ("Число A", "s=input()\nprint(s.count('A'))", lambda s: s.count("A"), "single_int_out"),
-        ("Число цифр", "s=input()\nprint(sum(c.isdigit() for c in s))", lambda s: sum(c.isdigit() for c in s), "single_int_out"),
-        ("Разворот", "s=input()\nprint(s[::-1])", lambda s: s[::-1], "single_token_out"),
-        ("Нижний регистр", "s=input()\nprint(s.lower())", lambda s: s.lower(), "single_token_out"),
-        ("Верхний регистр", "s=input()\nprint(s.upper())", lambda s: s.upper(), "single_token_out"),
-        ("Число слов", "s=input()\nprint(len(s.split()))", lambda s: len(s.split()), "single_int_out"),
-        ("Есть AB", "s=input()\nprint(int('ab' in s.lower()))", lambda s: int("ab" in s.lower()), "single_int_out"),
-        ("Различные символы", "s=input()\nprint(len(set(s)))", lambda s: len(set(s)), "single_int_out"),
-        ("Палиндром", "s=input().lower()\nprint(int(s==s[::-1]))", lambda s: int(s.lower() == s.lower()[::-1]), "single_int_out"),
+        ("Выведи, сколько в ней символов.", "s=input()\nprint(len(s))", lambda s: len(s), "single_int_out"),
+        ("Выведи её первый символ. Строка не пустая.", "s=input()\nprint(s[0])", lambda s: s[0], "single_token_out"),
+        ("Выведи её последний символ. Строка не пустая.", "s=input()\nprint(s[-1])", lambda s: s[-1], "single_token_out"),
+        ("Выведи, сколько раз встречается заглавная буква A.", "s=input()\nprint(s.count('A'))", lambda s: s.count("A"), "single_int_out"),
+        ("Выведи, сколько в ней цифр.", "s=input()\nprint(sum(c.isdigit() for c in s))", lambda s: sum(c.isdigit() for c in s), "single_int_out"),
+        ("Выведи её символы в обратном порядке.", "s=input()\nprint(s[::-1])", lambda s: s[::-1], "single_token_out"),
+        ("Выведи ту же строку строчными буквами.", "s=input()\nprint(s.lower())", lambda s: s.lower(), "single_token_out"),
+        ("Выведи ту же строку заглавными буквами.", "s=input()\nprint(s.upper())", lambda s: s.upper(), "single_token_out"),
+        ("Выведи число слов, разделённых пробелами.", "s=input()\nprint(len(s.split()))", lambda s: len(s.split()), "single_int_out"),
+        ("Выведи 1, если в ней подряд есть буквы a и b без учёта регистра, иначе 0.", "s=input()\nprint(int('ab' in s.lower()))", lambda s: int("ab" in s.lower()), "single_int_out"),
+        ("Выведи, сколько в ней различных символов. Регистр важен.", "s=input()\nprint(len(set(s)))", lambda s: len(set(s)), "single_int_out"),
+        ("Выведи 1, если она палиндром без учёта регистра, иначе 0.", "s=input().lower()\nprint(int(s==s[::-1]))", lambda s: int(s.lower() == s.lower()[::-1]), "single_int_out"),
     ]
     values = ["Hello", "ABBA", "a b c", "A1B20", "abracadabra", "XYZ"]
     for i in range(count):
@@ -389,16 +389,16 @@ def list_cases(fn: Callable[[list[int]], Any]) -> list[tuple[str, Any]]:
 def gen_lists(generated: list, ids: set[str], count: int) -> None:
     topic = "списки"
     families = [
-        ("Сумма", "a=list(map(int,input().split()))\nprint(sum(a))", sum, "single_int_out"),
-        ("Максимум", "a=list(map(int,input().split()))\nprint(max(a))", max, "single_int_out"),
-        ("Минимум", "a=list(map(int,input().split()))\nprint(min(a))", min, "single_int_out"),
-        ("Положительные", "a=list(map(int,input().split()))\nprint(sum(x>0 for x in a))", lambda a: sum(x > 0 for x in a), "single_int_out"),
-        ("Нули", "a=list(map(int,input().split()))\nprint(sum(x==0 for x in a))", lambda a: sum(x == 0 for x in a), "single_int_out"),
-        ("Сумма чётных", "a=list(map(int,input().split()))\nprint(sum(x for x in a if x%2==0))", lambda a: sum(x for x in a if x % 2 == 0), "single_int_out"),
-        ("Различные", "a=list(map(int,input().split()))\nprint(len(set(a)))", lambda a: len(set(a)), "single_int_out"),
-        ("Разворот", "a=list(map(int,input().split()))\nprint(*a[::-1])", lambda a: " ".join(map(str, a[::-1])), "multi_int_out"),
-        ("Соседний максимум", "a=list(map(int,input().split()))\nprint(max(a[i]+a[i+1] for i in range(len(a)-1)))", lambda a: max(a[i] + a[i+1] for i in range(len(a)-1)), "single_int_out"),
-        ("Второй различный", "a=sorted(set(map(int,input().split())))\nprint(a[-2])", lambda a: sorted(set(a))[-2], "single_int_out"),
+        ("Выведи сумму чисел.", "a=list(map(int,input().split()))\nprint(sum(a))", sum, "single_int_out"),
+        ("Выведи самое большое число.", "a=list(map(int,input().split()))\nprint(max(a))", max, "single_int_out"),
+        ("Выведи самое маленькое число.", "a=list(map(int,input().split()))\nprint(min(a))", min, "single_int_out"),
+        ("Выведи, сколько чисел строго больше нуля.", "a=list(map(int,input().split()))\nprint(sum(x>0 for x in a))", lambda a: sum(x > 0 for x in a), "single_int_out"),
+        ("Выведи, сколько среди чисел нулей.", "a=list(map(int,input().split()))\nprint(sum(x==0 for x in a))", lambda a: sum(x == 0 for x in a), "single_int_out"),
+        ("Выведи сумму чётных чисел.", "a=list(map(int,input().split()))\nprint(sum(x for x in a if x%2==0))", lambda a: sum(x for x in a if x % 2 == 0), "single_int_out"),
+        ("Выведи, сколько различных значений.", "a=list(map(int,input().split()))\nprint(len(set(a)))", lambda a: len(set(a)), "single_int_out"),
+        ("Выведи числа в обратном порядке через пробел.", "a=list(map(int,input().split()))\nprint(*a[::-1])", lambda a: " ".join(map(str, a[::-1])), "multi_int_out"),
+        ("Выведи наибольшую сумму двух соседних чисел.", "a=list(map(int,input().split()))\nprint(max(a[i]+a[i+1] for i in range(len(a)-1)))", lambda a: max(a[i] + a[i+1] for i in range(len(a)-1)), "single_int_out"),
+        ("Выведи второе по величине различное значение.", "a=sorted(set(map(int,input().split())))\nprint(a[-2])", lambda a: sorted(set(a))[-2], "single_int_out"),
     ]
     for i in range(count):
         name, source, fn, tag = families[i % len(families)]
@@ -429,7 +429,7 @@ def gen_search(generated: list, ids: set[str], count: int) -> None:
             fn = lambda a, x: a.count(x)
         elif mode == 2:
             source = "a=list(map(int,input().split()))\nx=int(input())\nprint(int(any(a[j]+a[k]==x for j in range(len(a)) for k in range(j+1,len(a)))))"
-            statement = "Даны список и S. Выведи 1, если два разных элемента дают сумму S."
+            statement = "Даны список и S. Выведи 1, если два элемента на разных позициях дают сумму S. Одинаковые значения на разных местах подходят. Иначе 0."
             fn = lambda a, x: int(any(a[j] + a[k] == x for j in range(len(a)) for k in range(j + 1, len(a))))
         elif mode == 3:
             source = "a=list(map(int,input().split()))\nprint(next((i+1 for i,x in enumerate(a) if x>0),-1))"
@@ -688,7 +688,7 @@ def gen_ege17(generated: list, ids: set[str], count: int) -> None:
 
 def gen_ege18(generated: list, ids: set[str], count: int) -> None:
     topic="ЕГЭ 18"
-    source="n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])"
+    source="n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1],lo[-1][-1])"
     def solve(grid):
         n=len(grid); lo=[[10**9]*n for _ in range(n)]; hi=[[-10**9]*n for _ in range(n)]; lo[0][0]=hi[0][0]=2*grid[0][0]
         for i in range(n):
@@ -699,13 +699,13 @@ def gen_ege18(generated: list, ids: set[str], count: int) -> None:
                 if j: vals.append((lo[i][j-1],hi[i][j-1],grid[i][j]))
                 if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*grid[i][j]))
                 lo[i][j]=min(a+b for a,b,c in vals for b in [c] if False) if False else min(x[0]+x[2] for x in vals); hi[i][j]=max(x[1]+x[2] for x in vals)
-        return f"{hi[-1][-1]+grid[-1][-1]} {lo[-1][-1]+grid[-1][-1]}"
+        return f"{hi[-1][-1]} {lo[-1][-1]}"
     for i in range(count):
         cases=[]
         for n in [2,3,4,2,3]:
             grid=[[((r+1)*(c+2)+i)%9+1 for c in range(n)] for r in range(n)]
             cases.append((str(n)+"\n"+"\n".join(" ".join(map(str,row)) for row in grid),solve(grid)))
-        append(generated,ids,task(problem_id=f"author-ege18-{i+1:02d}",title=f"ЕГЭ 18 · таблица и диагональ {i+1}",topic=topic,index=i,tags=["author_ege18","dynamic_programming","two_int_out"],statement="Робот идёт из левой верхней клетки в правую нижнюю вправо, вниз или по диагонали. Стартовая клетка удваивается; диагональный вход удваивает значение клетки. Найди максимум и минимум суммы.",input_format="N, затем квадратная таблица N×N.",output_format="Максимум и минимум через пробел.",cases=cases,source=source,fast_path="Динамика по клеткам хранит min и max и использует только три предшественника; это O(N²) вместо перебора всех маршрутов.",mistake_map=mistakes(("Старт/финиш начислены неверно","Отдельно проверь удвоение старта, диагонали и последней клетки.","boundary"),("Пропущен диагональный переход","У клетки может быть три предшественника, не два.","algorithm"),("Ищется только максимум","Веди две независимые таблицы min и max.","always"))))
+        append(generated,ids,task(problem_id=f"author-ege18-{i+1:02d}",title=f"ЕГЭ 18 · таблица и диагональ {i+1}",topic=topic,index=i,tags=["author_ege18","dynamic_programming","two_int_out"],statement="Робот идёт из левой верхней клетки в правую нижнюю: вправо, вниз или по диагонали вправо-вниз. Стартовая клетка входит в сумму удвоенной. Ход вправо или вниз прибавляет клетку один раз, диагональный ход — дважды. Конечная клетка отдельно не прибавляется. Найди максимальную и минимальную суммы.",input_format="N, затем квадратная таблица N×N.",output_format="Максимум и минимум через пробел.",cases=cases,source=source,fast_path="Динамика по клеткам хранит min и max и использует только три предшественника; это O(N²) вместо перебора всех маршрутов.",mistake_map=mistakes(("Старт/финиш начислены неверно","Отдельно проверь удвоение старта, диагонали и последней клетки.","boundary"),("Пропущен диагональный переход","У клетки может быть три предшественника, не два.","algorithm"),("Ищется только максимум","Веди две независимые таблицы min и max.","always"))))
 
 
 def gen_games(generated: list, ids: set[str], count: int) -> None:
@@ -746,10 +746,10 @@ def gen_ege24(generated: list, ids: set[str], count: int) -> None:
     for i in range(count):
         mode=i%4
         if mode==0:
-            source="s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)"; statement="Дана строка. Найди максимальную длину непрерывной цепочки A."; fn=lambda s:max(map(len,s.split("B"))) if s else 0
-            vals=["AAABBA","BBBB","A","BAAAAB","ABABA"]
+            source="s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)"; statement="Дана строка. Выведи длину самой длинной непрерывной цепочки из букв A. Любая другая буква цепочку прерывает. Если буквы A нет, выведи 0."; fn=lambda s: max([len(run) for run in __import__("re").findall("A+", s)] or [0])
+            vals=["AAABBA","BBBB","A","BAAAAB","AACAA"]
         elif mode==1:
-            source="s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)"; statement="Дана строка. Найди максимальную длину цепочки A тем же проходом."; fn=lambda s:max(map(len,s.split("B"))) if s else 0; vals=["A","AB","AAAA","BABA","AAAAB"]
+            source="s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)"; statement="Дана строка. Выведи длину самой длинной непрерывной цепочки из букв B. Любая другая буква цепочку прерывает. Если буквы B нет, выведи 0."; fn=lambda s: max([len(run) for run in __import__("re").findall("B+", s)] or [0]); vals=["B","AB","BBBB","ABAB","AAAAB"]
         elif mode==2:
             source="s=input().strip()\nif not s:\n    print(0)\nelse:\n    cur=best=1\n    for i in range(1,len(s)):\n        cur=cur+1 if s[i]!=s[i-1] else 1\n        best=max(best,cur)\n    print(best)"; statement="Дана строка. Найди длину самой длинной подстроки без одинаковых соседей."; fn=lambda s: no_double(s); vals=["ABABA","AABBA","AAAA","ABBA","B"]
         else:
@@ -799,7 +799,7 @@ def gen_ege26(generated: list, ids: set[str], count: int) -> None:
         cases=[]
         for data in datasets:
             cases.append((str(len(data))+"\n"+"\n".join(f"{r} {p}" for r,p in data),solve(data)))
-        append(generated,ids,task(problem_id=f"author-ege26-{i+1:02d}",title=f"ЕГЭ 26 · позиции {i+1}",topic=topic,index=i,tags=["author_ege26","sets","two_int_out"],statement="В журнале указаны номер строки и позиция попадания. Посчитай различные нечётные позиции в каждой строке и выведи максимум и номер первой строки с максимумом.",input_format="N, затем N пар row position.",output_format="Два числа: максимум и номер строки.",cases=cases,source=source,fast_path="Словарь строк с set позиций даёт один проход и автоматически убирает повторы; при равенстве выбирай меньший номер.",mistake_map=mistakes(("Повторы посчитаны дважды","Одинаковая позиция добавляется в set только один раз.","set"),("Чётные позиции включены","Фильтруй именно position % 2 == 1, а не номер строки.","condition"),("Взята последняя строка при равенстве","Сравнивай пару (количество, -номер) или обновляй только при строгом улучшении.","boundary"))))
+        append(generated,ids,task(problem_id=f"author-ege26-{i+1:02d}",title=f"ЕГЭ 26 · позиции {i+1}",topic=topic,index=i,tags=["author_ege26","sets","two_int_out"],statement="В журнале указаны номер строки и позиция попадания. Посчитай различные нечётные позиции в каждой строке. Выведи максимум и меньший номер строки, где он достигается. Повтор одной позиции считается один раз.",input_format="N, затем N пар row position.",output_format="Два числа: максимум и номер строки.",cases=cases,source=source,fast_path="Словарь строк с set позиций даёт один проход и автоматически убирает повторы; при равенстве выбирай меньший номер.",mistake_map=mistakes(("Повторы посчитаны дважды","Одинаковая позиция добавляется в set только один раз.","set"),("Чётные позиции включены","Фильтруй именно position % 2 == 1, а не номер строки.","condition"),("Взята последняя строка при равенстве","Сравнивай пару (количество, -номер) или обновляй только при строгом улучшении.","boundary"))))
 
 
 def gen_ege27(generated: list, ids: set[str], count: int) -> None:
