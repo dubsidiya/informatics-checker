@@ -1796,6 +1796,14 @@ function mentorBlock(exp) {
   return `<div class="explain-block mentor${dead ? " dead-end" : ""}"><span>${label}</span><p>${escapeHtml(note)}</p>${reasonHtml}</div>`;
 }
 
+function happenedBlock(exp, data) {
+  const what = ((exp && exp.what) || "").trim();
+  if (!what) return "";
+  // The counterexample already shows input, expected and actual output.
+  if (openFailure(data) && /^На тесте \d+/.test(what)) return "";
+  return explainBlock("Что случилось", what);
+}
+
 function explanationCard(data) {
   const exp = data.explanation;
   if (!exp) {
@@ -1811,7 +1819,7 @@ function explanationCard(data) {
       </article>
     `;
   }
-  const action = mentorBlock(exp) || `<div class="explain-block"><span>Что сделать</span><p>${escapeHtml(exp.how || data.message || "")}</p></div>`;
+  const action = mentorBlock(exp) || explainBlock("Что сделать", exp.how || data.message || "", "next-step");
   const snippet = data.status === "syntax" ? syntaxSnippet(data) : "";
   const tries = data.tries > 1 ? `<p class="explain-kicker">${escapeHtml(ruPlural(data.tries, "попытка", "попытки", "попыток"))}</p>` : "";
   return `
@@ -1821,10 +1829,10 @@ function explanationCard(data) {
       <h3>${escapeHtml(exp.headline || data.message || "Нужно поправить решение")}</h3>
       ${snippet}
       ${counterexampleBlock(openFailure(data))}
-      ${explainBlock("Что случилось", exp.what)}
-      ${explainBlock("Возможная мысль, которая подвела", exp.thought, "thought")}
+      ${happenedBlock(exp, data)}
       ${action}
-      ${exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
+      ${explainBlock("Откуда ошибка", exp.thought, "thought")}
+      ${exp.question ? `<div class="coach-question"><span>Подумай</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
       ${replacedLineBlock(data)}
       ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
     </article>

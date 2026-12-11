@@ -850,6 +850,20 @@ body.editor-full .CodeMirror {
   border: 1px solid var(--line);
 }
 .teacher-explanation h3 { margin: 0 0 8px; font-size: 16px; }
+.teacher-explanation .teacher-action {
+  margin: 10px 0;
+  padding: 9px 11px;
+  border-left: 3px solid var(--ok);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ok-bg) 74%, var(--surface));
+}
+.twin-mark { color: var(--info); font-weight: 650; }
+.twin-note {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--info-bg);
+}
 .history-item-wrap { margin-bottom: 10px; }
 .history-item-wrap pre { margin: 6px 0 0; max-height: 180px; overflow: auto; }
 .exam-bar {
@@ -948,6 +962,7 @@ body.exam-on .coach { background: var(--info-bg); }
 }
 
 .explain-card {
+  overflow-wrap: anywhere;
   border-radius: 14px;
   padding: 16px 18px;
   margin-bottom: 16px;
@@ -1142,6 +1157,24 @@ body.exam-on .coach { background: var(--info-bg); }
     box-shadow: 0 8px 24px rgba(29, 36, 48, 0.18);
   }
   body.exam-on .coach { font-size: 14px; }
+  .classroom-strip { grid-template-columns: 1fr; }
+  .board-tools { width: 100%; }
+  .board-tools input, .board-tools select { flex: 1 1 140px; min-width: 0; }
+  .board-table {
+    min-width: 560px;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .name-col {
+    min-width: 128px;
+    width: 136px;
+    max-width: 150px;
+    z-index: 4;
+    box-shadow: 8px 0 10px rgba(29, 36, 48, 0.08);
+  }
+  .board-table thead th:first-child { z-index: 5; }
+  .explain-card h3 { font-size: 20px; }
+  .counterexample { padding: 10px; gap: 4px 8px; }
 }
 
 .task-search-label {

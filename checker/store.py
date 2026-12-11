@@ -353,6 +353,40 @@ def get_attempt(attempt_id: int) -> dict[str, Any] | None:
     return _attempt_payload(row) if row else None
 
 
+def _with_teacher_name(item: dict[str, Any], labels: dict[str, str]) -> dict[str, Any]:
+    out = dict(item)
+    sid = str(out.get("student_id") or "")
+    raw = str(out.get("student") or "")
+    label = labels.get(sid) or raw
+    out["display_name"] = raw
+    out["student"] = label
+    out["same_name"] = bool(sid) and label != raw
+    if out.get("problem_id") != "control" and isinstance(out.get("explanation"), dict):
+        from checker.explain import reconcile_saved_explanation
+
+        out["explanation"] = reconcile_saved_explanation(str(out.get("code") or ""), out["explanation"])
+    return out
+
+
+def present_attempt(item: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Teacher view of one attempt: distinct name and a review that matches the code."""
+    if not item:
+        return item
+    init_store()
+    with _LOCK:
+        labels = _student_display_labels(_connect())
+    return _with_teacher_name(item, labels)
+
+
+def present_attempts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not items:
+        return []
+    init_store()
+    with _LOCK:
+        labels = _student_display_labels(_connect())
+    return [_with_teacher_name(item, labels) for item in items]
+
+
 def latest_attempt(
     student: str,
     problem_id: str,
@@ -518,7 +552,16 @@ def list_solution_views(limit: int = 200) -> list[dict[str, Any]]:
             "SELECT id, ts, student, problem_id, student_id FROM solution_views ORDER BY ts DESC LIMIT ?",
             (max(1, min(int(limit), 1000)),),
         ).fetchall()
-    return [dict(row) for row in rows]
+        labels = _student_display_labels(conn)
+    found = []
+    for row in rows:
+        item = dict(row)
+        sid = str(item.get("student_id") or "")
+        raw = str(item.get("student") or "")
+        item["student"] = labels.get(sid) or raw
+        item["same_name"] = bool(sid) and item["student"] != raw
+        found.append(item)
+    return found
 
 
 def export_attempts(limit: int | None = None, include_code: bool = False) -> list[dict[str, Any]]:
@@ -759,32 +802,42 @@ def _control_items(code: str) -> list[dict[str, Any]]:
 
 
 def latest_control_records() -> list[dict[str, Any]]:
-    """Newest finished paper for each student name, including the stored review."""
+    """Newest finished paper for each pupil, including the stored review.
+
+    Two pupils with the same display name stay two rows.  The teacher sees
+    «Саша · 1» and «Саша · 2», not one Саша covering the other.
+    """
     init_store()
     with _LOCK:
         conn = _connect()
         rows = conn.execute(
             """
-            SELECT id, ts, student, status, passed, total, message, code
+            SELECT id, ts, student, student_id, status, passed, total, message, code
             FROM attempts
             WHERE problem_id = 'control'
             ORDER BY ts DESC
             """
         ).fetchall()
+        labels = _student_display_labels(conn)
     latest: dict[str, dict[str, Any]] = {}
     counts: dict[str, int] = {}
     order: list[str] = []
     for row in rows:
-        name = str(row["student"])
-        counts[name] = counts.get(name, 0) + 1
-        if name in latest:
+        sid = str(row["student_id"] or "")
+        key = sid or str(row["student"])
+        counts[key] = counts.get(key, 0) + 1
+        if key in latest:
             continue
-        latest[name] = dict(row)
-        order.append(name)
+        item = dict(row)
+        raw = str(item.get("student") or "")
+        item["student"] = labels.get(sid) or raw
+        item["same_name"] = bool(sid) and item["student"] != raw
+        latest[key] = item
+        order.append(key)
     records = []
-    for name in order:
-        item = latest[name]
-        item["attempts"] = counts[name]
+    for key in order:
+        item = latest[key]
+        item["attempts"] = counts[key]
         records.append(item)
     return records
 
@@ -797,19 +850,23 @@ def control_report() -> dict[str, Any]:
         conn = _connect()
         live_rows = conn.execute(
             """
-            SELECT students.display_name AS student, control_sittings.started, control_sittings.deadline
+            SELECT students.id AS student_id, students.display_name AS student,
+                   control_sittings.started, control_sittings.deadline
             FROM control_sittings
             JOIN students ON students.id = control_sittings.student_id
             WHERE control_sittings.finished_at IS NULL
             ORDER BY control_sittings.started DESC
             """
         ).fetchall()
+        labels = _student_display_labels(conn)
     latest = []
     for row in records:
         passed = int(row["passed"] or 0)
         total = int(row["total"] or 0)
         latest.append({
             "student": row["student"],
+            "student_id": str(row.get("student_id") or ""),
+            "same_name": bool(row.get("same_name")),
             "id": int(row["id"]),
             "ts": row["ts"],
             "status": row["status"],
@@ -823,7 +880,13 @@ def control_report() -> dict[str, Any]:
     return {
         "latest": latest,
         "live": [
-            {"student": row["student"], "started": row["started"], "deadline": row["deadline"]}
+            {
+                "student": labels.get(str(row["student_id"] or "")) or row["student"],
+                "student_id": str(row["student_id"] or ""),
+                "same_name": (labels.get(str(row["student_id"] or "")) or row["student"]) != row["student"],
+                "started": row["started"],
+                "deadline": row["deadline"],
+            }
             for row in live_rows
         ],
     }
@@ -865,7 +928,7 @@ def exam_board() -> dict[str, Any]:
         conn = _connect()
         live_rows = conn.execute(
             """
-            SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
+            SELECT id, ts, student, student_id, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
             FROM exams
             WHERE status = 'live' AND updated >= ?
             ORDER BY updated DESC
@@ -875,16 +938,27 @@ def exam_board() -> dict[str, Any]:
         ).fetchall()
         recent_rows = conn.execute(
             """
-            SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
+            SELECT id, ts, student, student_id, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
             FROM exams
             WHERE status IN ('done', 'left')
             ORDER BY updated DESC
             LIMIT 40
             """
         ).fetchall()
+        labels = _student_display_labels(conn)
+
+    def named(row: sqlite3.Row) -> dict[str, Any]:
+        item = _exam_row(row)
+        sid = str(row["student_id"] or "")
+        raw = str(item.get("student") or "")
+        item["student_id"] = sid
+        item["student"] = labels.get(sid) or raw
+        item["same_name"] = bool(sid) and item["student"] != raw
+        return item
+
     return {
-        "live": [_exam_row(row) for row in live_rows],
-        "recent": [_exam_row(row) for row in recent_rows],
+        "live": [named(row) for row in live_rows],
+        "recent": [named(row) for row in recent_rows],
     }
 
 

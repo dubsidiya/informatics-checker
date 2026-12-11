@@ -848,6 +848,41 @@ class HiddenPayloadTests(unittest.TestCase):
         self.assertNotIn(secret_in, blob)
         self.assertIn("скрытый ответ", blob)
 
+    def test_short_hidden_input_does_not_eat_a_teaching_phrase(self):
+        result = GradeResult(
+            status="fail",
+            message="нет",
+            passed=0,
+            total=2,
+            tests=[
+                TestResult(index=0, hidden=False, verdict="OK", stdin="1900", expected="NO", got="NO"),
+                TestResult(
+                    index=1,
+                    hidden=True,
+                    verdict="RE",
+                    stdin="2 3",
+                    expected="YES",
+                    got="",
+                    error="invalid literal for int() with base 10: '2 3'",
+                ),
+            ],
+            explanation=Explanation(
+                headline="int() получил не одно число",
+                what="Например «2 3».",
+                why="Abba — палиндром, проверь 2000 и 1900.",
+                how="полный набор, ты работаешь с range(n).",
+            ),
+            first_fail_index=1,
+        )
+        text = json.dumps(result.to_dict()["explanation"], ensure_ascii=False)
+        self.assertIn("2 3", text)
+        self.assertIn("Abba", text)
+        self.assertIn("2000", text)
+        self.assertIn("1900", text)
+        self.assertIn("набор", text)
+        self.assertIn("range(n)", text)
+        self.assertNotIn("скрытый ответ", text)
+
 
 if __name__ == "__main__":
     unittest.main()
