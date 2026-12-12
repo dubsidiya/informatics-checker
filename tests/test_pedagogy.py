@@ -72,15 +72,13 @@ class PedagogyPortTests(unittest.TestCase):
         self.assertNotIn("с собой всегда", blob)
         self.assertIn("регистр", result.explanation.headline.lower())
 
-    def test_ege5_zero_one_is_not_range(self):
-        result = grade_solution(
-            get_problem("ege5-exclusive-or"),
-            "a, b = map(int, input().split())\nprint(int(a % 2 == 0 or b % 3 == 0))\n",
-        )
+    def test_ege5_wrong_number_is_not_a_boolean_drill(self):
+        result = grade_solution(get_problem("ege5-282"), "print(1)\n")
         self.assertEqual(result.status, "fail")
         blob = _blob(result).lower()
         self.assertNotIn("range не включает", blob)
-        self.assertTrue("ровно одно" in blob or "хотя бы" in blob)
+        self.assertNotIn("ровно одно", blob)
+        self.assertTrue("перебор" in blob or "запис" in blob)
 
     def test_second_max_forgot_n_is_not_empty_output(self):
         result = grade_solution(

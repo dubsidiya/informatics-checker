@@ -1388,46 +1388,6 @@
     "source": "from math import hypot\nn=int(input())\ne=float(input())\np=[tuple(map(float,input().split())) for _ in range(n)]\nleft=set(range(n));cs=[]\nwhile left:\n    seed=left.pop();q=[seed];c=[seed]\n    for i in q:\n        for j in list(left):\n            if hypot(p[i][0]-p[j][0],p[i][1]-p[j][1])<e:\n                left.remove(j);q.append(j);c.append(j)\n    if len(c)>=3: cs.append(c)\ncenters=[]\nfor c in cs:\n    centers.append(min(c,key=lambda i:sum(hypot(p[i][0]-p[j][0],p[i][1]-p[j][1]) for j in c)))\nprint(int(sum(p[i][0] for i in centers)/len(centers)*10000),int(sum(p[i][1] for i in centers)/len(centers)*10000))\n"
   },
   {
-    "id": "author-ege5-01",
-    "source": "x=int(input())\nprint(int(x>0 and x%3==0))\n"
-  },
-  {
-    "id": "author-ege5-02",
-    "source": "x=int(input())\nprint(int(10<=x<=30 and x!=20))\n"
-  },
-  {
-    "id": "author-ege5-03",
-    "source": "x=int(input())\nprint(int((x%2==0)!=(x%3==0)))\n"
-  },
-  {
-    "id": "author-ege5-04",
-    "source": "a,b=map(int,input().split())\nprint(int(a>0 or b>0))\n"
-  },
-  {
-    "id": "author-ege5-05",
-    "source": "x=int(input())\nprint(int(abs(x)%10 in (2,7)))\n"
-  },
-  {
-    "id": "author-ege5-06",
-    "source": "x=int(input())\nprint(int(x>0 and x%8==0))\n"
-  },
-  {
-    "id": "author-ege5-07",
-    "source": "x=int(input())\nprint(int(10<=x<=30 and x!=20))\n"
-  },
-  {
-    "id": "author-ege5-08",
-    "source": "x=int(input())\nprint(int((x%2==0)!=(x%3==0)))\n"
-  },
-  {
-    "id": "author-ege5-09",
-    "source": "a,b=map(int,input().split())\nprint(int(a>0 or b>0))\n"
-  },
-  {
-    "id": "author-ege5-10",
-    "source": "x=int(input())\nprint(int(abs(x)%10 in (2,7)))\n"
-  },
-  {
     "id": "author-ege8-01",
     "source": "from itertools import product\nprint(sum('A' in ''.join(p) for p in product('ABC', repeat=4)))\n"
   },
