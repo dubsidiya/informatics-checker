@@ -597,82 +597,34 @@ def _ege27(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[i
     return _ensure(found, "Центры кластеров найдены неверно", "Отбрось малые компоненты, затем для каждой большой выбери точку с минимальной суммой расстояний. В конце применяй int, а не round.")
 
 def _ege5(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
-    """Hints shared by the small Boolean-expression exercises in EGE task 5."""
-    src = facts.source.replace(" ", "")
+    """Hints for formal execution of the ЕГЭ 5 algorithm."""
     statement = problem.statement.lower()
+    compact = facts.source.replace(" ", "")
+    ternary = "троич" in statement
     found: list[tuple[int, Hint]] = []
-    got, expected = outcome.got.strip(), outcome.expected.strip()
-    if (
-        " и " in statement
-        and "ровно одно" not in statement
-        and " or " in facts.source
-        and " and " not in facts.source
-    ):
+    if facts.constant_prints or not facts.has_loop:
         found.append(hint(
-            "В формуле or вместо and",
-            "Замени `or` на `and`.",
-            weight=97,
-        ))
-
-    if got.lower() in {"true", "false"} and expected in {"0", "1"}:
-        found.append(hint(
-            "Нужны 1 или 0, не True/False",
-            "Логическое выражение в Python печатается как True или False. Оберни его в int(...), чтобы получить 1 или 0, как требует условие.",
-            kind="format",
+            "Нет перебора N",
+            "Одно число из примера не является ответом. Построй запись N и перебери подходящие значения циклом.",
             weight=96,
         ))
-    if "ровно одно" in statement and "!=" not in src and "^" not in src and "sum(" not in src:
+    if ternary and ",3)" not in compact and "%3" not in compact:
         found.append(hint(
-            "«Ровно одно» — не обычное or",
-            "or истинно и когда подходят оба признака. Для ровно одного используй `(условие1) != (условие2)` или посчитай число истинных условий.",
-            weight=92,
-        ))
-    if "ровно два" in statement and "==2" not in src.replace(" ", "") and "sum(" not in src:
-        found.append(hint(
-            "Нужно ровно два признака",
-            "Сложи логические значения: `sum((условие1, условие2, условие3)) == 2`. Обычный and требует все признаки, а or — хотя бы один.",
-            weight=92,
-        ))
-    if "или отрезку" in statement and " or " not in facts.source:
-        found.append(hint(
-            "Отрезки объединяются через or",
-            "Число должно попасть хотя бы в один из двух отрезков. Между проверками границ нужен `or`, а внутри каждого отрезка — `and`.",
-            weight=92,
-        ))
-    if "в любом порядке" in statement and not (facts.uses_min and facts.uses_max):
-        found.append(hint(
-            "Границы могут быть переставлены",
-            "A может быть больше B. Сначала возьми `min(A, B)` и `max(A, B)`, затем проверь, что X строго между ними.",
-            weight=92,
-        ))
-    if ("модуль" in statement or "|x|" in statement or "без знака" in statement or "от −" in statement or "от -" in statement) and not facts.uses_abs and "lstrip" not in facts.source:
-        found.append(hint(
-            "Нужно учесть модуль числа",
-            "В условии знак не важен. Для числа используй `abs(x)`, а для записи строки убери минус: `s.lstrip('-')`.",
-            weight=90,
-        ))
-    if "неверно, что" in statement and "not" not in facts.source:
-        found.append(hint(
-            "Нужно отрицание всего условия",
-            "«Неверно, что A и B и C» — это `not (A and B and C)`. Не меняй только один признак: отрицание относится ко всей скобке.",
+            "Нет троичной записи",
+            "Цифры бери остатком % 3, затем переведи запись обратно: int(s, 3).",
             weight=94,
         ))
-    if "остаток равен" in statement and "in" not in facts.source and "==" not in facts.source:
+    if not ternary and "bin(" not in facts.source and ",2)" not in compact:
         found.append(hint(
-            "Проверь остаток от деления",
-            "Нужен остаток `% 7`, а затем сравнение с допустимыми значениями: `x % 7 in (2, 4)`.",
-            weight=90,
-        ))
-    if "цифр" in statement and not (facts.last_digit_mod or facts.has_split or "str(" in facts.source):
-        found.append(hint(
-            "Цифры числа не разобраны",
-            "Для последней цифры используй `abs(x) % 10`. Для нескольких цифр можно работать со строкой или выделять цифры через % 10 и // 10.",
-            weight=88,
+            "Нет двоичной записи N",
+            "Запись без ведущих нулей: bin(n)[2:]. Префикс 0b в число не входит.",
+            weight=94,
         ))
     return _ensure(
         found,
-        "Логическое условие сработало иначе",
-        "Разбей условие на простые признаки в скобках. «И» — and, «или» — or, «ровно одно» — !=. В конце напечатай `int(условие)`, чтобы получить 1 или 0.",
+        "Преобразование записи дало не то R",
+        "Сверь ветку условия: чётность, сумма цифр или остаток при делении на 3. В ответ идёт N или R, и проверь, входит ли граница.",
+        weight=88,
     )
 
 

@@ -4,18 +4,8 @@ GUIDE_LINES = [
 ]
 GUIDE = "\n".join(GUIDE_LINES)
 
-_RULES = [
-  {
-    "pid": "ege5-logic-table",
-    "needle": "5 ==",
-    "phrase": "Если в коде написано 5 ==, look — 5 ==, instead — 5 !=. Не трогай другие строки."
-  },
-  {
-    "pid": "ege5-boolean-condition",
-    "needle": "-1",
-    "phrase": "Если в коде написано -1, look — -1, instead — 0. Не трогай другие строки."
-  }
-]
+# Логические задачи этого номера удалены. Правки берутся из условия, не из старых id.
+_RULES: list[dict] = []
 
 def notes(problem, source: str) -> str:
     pid = getattr(problem, "id", "")
