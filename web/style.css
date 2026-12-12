@@ -298,6 +298,13 @@ textarea:focus-visible,
   border-color: var(--ink);
 }
 
+.chips button.inactive,
+.chips button:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .tasks-head {
   display: flex;
   justify-content: space-between;

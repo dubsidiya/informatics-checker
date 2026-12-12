@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import os
 import secrets
@@ -33,6 +35,7 @@ from checker.control import (
 )
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
+from checker.review_hooks import REVIEW_BUDGET_SECONDS, apply_ans_review
 from checker.grade import grade_solution
 from checker.mailer import ingest_report, report_text, schedule_control_mail
 from checker.sandbox import run_playground
@@ -1330,7 +1333,22 @@ class Handler(SimpleHTTPRequestHandler):
             finally:
                 _gate().release()
             deepen_explanation(problem, result, tries)
-            add_mentor(problem, result, code)
+            # Mentor and the server-only ans review are optional. The budget
+            # keeps a slow ans from hiding the automatic explanation. ans_review
+            # itself stays in checker/ans_review.py on the server; this call
+            # does not replace that file.
+            deadline = time.monotonic() + REVIEW_BUDGET_SECONDS
+            add_mentor(problem, result, code, deadline=deadline)
+            frozen = copy.deepcopy(result.explanation)
+            ans_done = apply_ans_review(
+                problem,
+                result,
+                code,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            if not ans_done:
+                # A review that is still running must not change the text we send.
+                result = dataclasses.replace(result, explanation=frozen)
         except KeyError:
             self._send_json({"detail": "Задача не найдена"}, 404)
             return

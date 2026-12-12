@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -71,11 +72,18 @@ def add_mentor(
     source: str,
     *,
     complete: Callable[[list[dict[str, str]]], str | None] | None = None,
+    deadline: float | None = None,
 ) -> GradeResult:
-    """Attach a model hint. A missing model leaves the rule-based explanation as it is."""
+    """Attach a model hint. A missing model leaves the rule-based explanation as it is.
+
+    ``deadline`` is a monotonic timestamp. When it passes, the automatic
+    explanation already on ``result`` stays and the student is not kept waiting.
+    """
     from checker.config import get_config
 
     if result.status == "ok" or result.explanation is None or not source.strip():
+        return result
+    if deadline is not None and time.monotonic() >= deadline:
         return result
     missing = _missing_return(source)
     if missing is not None:
@@ -95,16 +103,31 @@ def add_mentor(
         return _use_fix(result, *numbered)
     if complete is None and not get_config().llm_url:
         return result
-    if not _SLOT.acquire(timeout=25):
+    wait = 25.0
+    if deadline is not None:
+        wait = min(25.0, deadline - time.monotonic())
+        if wait <= 0:
+            return result
+    if not _SLOT.acquire(timeout=wait):
         bump("mentor_busy")
         return result
     try:
-        ask = complete or llm_complete
+        def ask(messages: list[dict[str, str]]) -> str | None:
+            if deadline is not None and time.monotonic() >= deadline - 0.05:
+                return None
+            if complete is not None:
+                return complete(messages)
+            left = None if deadline is None else max(0.1, deadline - time.monotonic())
+            return llm_complete(messages, timeout=left)
+
         messages = build_messages(problem, result, source)
         text = ask(messages)
         raw = parse_mentor(text or "")
         parsed = _accepted(raw, source)
         if parsed is None:
+            if deadline is not None and time.monotonic() >= deadline - 0.05:
+                bump("mentor_fail")
+                return result
             messages[-1] = {
                 "role": "user",
                 "content": messages[-1]["content"] + "\n\n" + _retry_note(raw, source, text or ""),
