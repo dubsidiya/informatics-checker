@@ -43,6 +43,7 @@ from checker.observability import bump, log_event, new_request_id, snapshot
 from checker.problems import get_problem, list_summaries
 from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
+import checker.store as attempt_store
 from checker.store import (
     create_student_session,
     create_teacher_session,
@@ -162,6 +163,27 @@ def _fingerprint() -> str:
 # automatic explanation. The ans review is queued after this and is not part
 # of the wait: the page polls it and shows it when it arrives.
 MENTOR_WAIT_SECONDS = 30.0
+
+
+def _present_attempt(item):
+    """Teacher view of one attempt, when the loaded store provides it.
+
+    ``present_attempt`` lives in the server copy of ``checker/store.py`` and
+    is not in git. Deploying this file must still call it. Without that
+    function the raw attempt is returned, so this repository still runs.
+    """
+    fn = getattr(attempt_store, "present_attempt", None)
+    if not callable(fn):
+        return item
+    return fn(item)
+
+
+def _present_attempts(items):
+    """Same as ``_present_attempt`` for the attempt list."""
+    fn = getattr(attempt_store, "present_attempts", None)
+    if not callable(fn):
+        return items
+    return fn(items)
 
 
 def _load_ans_review():
@@ -889,11 +911,13 @@ class Handler(SimpleHTTPRequestHandler):
             student_id = (query.get("student_id") or [""])[0] or None
             problem_id = (query.get("problem_id") or [""])[0]
             self._send_json(
-                list_attempts(
-                    student=student,
-                    problem_id=problem_id,
-                    student_id=student_id,
-                    include_code=True,
+                _present_attempts(
+                    list_attempts(
+                        student=student,
+                        problem_id=problem_id,
+                        student_id=student_id,
+                        include_code=True,
+                    )
                 ),
                 head=method == "HEAD",
             )
@@ -907,7 +931,7 @@ class Handler(SimpleHTTPRequestHandler):
                 attempt = get_attempt(int(raw_id))
             except ValueError:
                 attempt = None
-            self._send_attempt(attempt, "Попытка не найдена", method)
+            self._send_attempt(_present_attempt(attempt), "Попытка не найдена", method)
             return
         if path == "/api/teacher/latest":
             if not self._teacher():
@@ -921,7 +945,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if (student or student_id) and problem_id
                 else None
             )
-            self._send_attempt(attempt, "Попыток нет", method)
+            self._send_attempt(_present_attempt(attempt), "Попыток нет", method)
             return
         if path == "/api/teacher/solution-views":
             if not self._teacher():
