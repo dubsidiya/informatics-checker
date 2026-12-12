@@ -413,7 +413,7 @@ class MentorPromptTests(unittest.TestCase):
             ("ege17-1", "9639", "9638"),
             ("author-games-41", "return 0", "return 1"),
             ("ege23-1", "return 1", "return 0"),
-            ("ege24-long-c", "==", "<="),
+            ("ege24-1", "==", "<="),
         )
         for pid, old, new in cases:
             problem = get_problem(pid)

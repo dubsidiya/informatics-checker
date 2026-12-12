@@ -11,7 +11,52 @@ import unittest
 
 from checker.ege8_model import analyze, compare, parse_spec
 from checker.grade import grade_solution
+from checker.models import Example, Problem, TestCase
 from checker.problems import get_problem
+
+
+def _four_letter_word_problem() -> Problem:
+    """The digit/letter hint is about the statement, not about a catalog drill."""
+    return Problem(
+        id="ege8-four-letters",
+        title="ЕГЭ 8 — четырёхбуквенные слова",
+        level="средне",
+        topic="ЕГЭ 8",
+        statement=(
+            "Все четырёхбуквенные слова, составленные из букв А, Б, В, Г, "
+            "нумеруются по алфавиту начиная с 1 (буквы можно повторять). "
+            "Определи слово, которое стоит под номером N."
+        ),
+        input_format="Одно целое число N.",
+        output_format="Слово из четырёх букв.",
+        tags=["ege8"],
+        examples=[Example(stdin="1", stdout="АААА")],
+        tests=[
+            TestCase(stdin="1", stdout="АААА", hidden=False),
+            TestCase(stdin="2", stdout="АААБ", hidden=False),
+            TestCase(stdin="256", stdout="ГГГГ", hidden=True),
+            TestCase(stdin="4", stdout="АААГ", hidden=True),
+            TestCase(stdin="5", stdout="ААБА", hidden=True),
+        ],
+        mistake_hints=[
+            {
+                "title": "Считался не тот набор объектов",
+                "detail": "Сначала выпиши, что является одной строкой/словом/числом, и только потом фильтруй.",
+                "signal": "always",
+            },
+            {
+                "title": "Граница или формат потеряны",
+                "detail": "Проверь включение правого конца, нумерацию с 1 и точный формат вывода.",
+                "signal": "boundary",
+            },
+            {
+                "title": "Перебор сделан шире, чем нужно",
+                "detail": "Остановись на первом различающемся условии и не пересчитывай уже найденные данные.",
+                "signal": "complexity",
+            },
+        ],
+        fast_path="Проверь, можно ли заменить вложенный перебор одним проходом, словарём или динамикой.",
+    )
 
 GENERIC = "Считался не тот набор объектов"
 
@@ -92,7 +137,7 @@ def _fault(problem_id, source, tag):
 
 class Ege8HintTests(unittest.TestCase):
     def test_digits_instead_of_letters_is_named(self):
-        result = grade_solution(get_problem("ege8-word-abc"), DIGITS_INSTEAD_OF_LETTERS)
+        result = grade_solution(_four_letter_word_problem(), DIGITS_INSTEAD_OF_LETTERS)
         self.assertEqual(result.status, "fail")
         self.assertEqual(_headline(result), "Перебираются цифры, а нужны буквы")
         self.assertIn("product('АБВГ'", result.explanation.how)
@@ -122,7 +167,7 @@ class Ege8HintTests(unittest.TestCase):
         self.assertIn("repeat", iterator[0].how)
 
     def test_missing_dot_before_join_is_named(self):
-        result = grade_solution(get_problem("ege8-word-abc"), TYPO_JOIN)
+        result = grade_solution(get_problem("ege8-10"), TYPO_JOIN)
         self.assertEqual(result.status, "syntax")
         self.assertIn("join", result.explanation.why)
         self.assertIn("''.join(x)", result.explanation.how)

@@ -84,7 +84,7 @@ class ExplainTests(unittest.TestCase):
         self.assertNotIn("ровно одно", how)
 
     def test_ege24_how_explains_string_scan(self):
-        result = grade_solution(get_problem("ege24-long-c"), "print(4)\n")
+        result = grade_solution(get_problem("ege24-265"), "print(4)\n")
         how = (result.explanation.how or "").lower()
         self.assertIn("файл", how)
         self.assertIn("24.txt", result.explanation.how)

@@ -222,7 +222,12 @@ function starterFor(problem) {
     return `# ${problem.title}\n# Напиши решение с нуля, как на экзамене.\n\n`;
   }
   const tags = problem.tags || [];
-  const name = problem.files && problem.files[0] ? problem.files[0].name : "";
+  const files = problem.files || [];
+  const name = files[0] ? files[0].name : "";
+  if (files.length > 1) {
+    const lines = files.map((file) => `open('${file.name}')`).join("\n");
+    return `# ${problem.title}\n# у задачи несколько файлов, у каждого своё имя\n${lines}\n\n`;
+  }
   if (tags.includes("ege3") && name) {
     return `# ${problem.title}\nfor line in open('${name}'):\n    fields = line.strip().split(';')\n\n`;
   }
@@ -1400,15 +1405,19 @@ async function openProblem(id, updateHash) {
         `;
       }
     }
-    if (problem.files && problem.files[0]) {
-      const name = problem.files[0].name;
+    if (problem.files && problem.files.length) {
       els.fileBox.classList.remove("hidden");
       const alias = fileAlias(problem);
-      const same = !alias || alias === name;
-      const how = same
-        ? `<code>open('${escapeHtml(name)}')</code>`
-        : `<code>open('${escapeHtml(name)}')</code> или <code>open('${escapeHtml(alias)}')</code>`;
-      els.fileBox.innerHTML = `К задаче приложен <a href="/api/problems/${encodeURIComponent(problem.id)}/file">${escapeHtml(name)}</a>. ${how} его откроет.`;
+      const links = problem.files.map((file) => {
+        const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
+        return `<a href="${href}">${escapeHtml(file.name)}</a>`;
+      }).join(", ");
+      const opens = problem.files.map((file) => `<code>open('${escapeHtml(file.name)}')</code>`).join(problem.files.length > 1 ? " и " : "");
+      const aliasNote = alias
+        ? ` Для одного файла также подходит <code>open('${escapeHtml(alias)}')</code>.`
+        : "";
+      const word = problem.files.length > 1 ? "приложены файлы" : "приложен файл";
+      els.fileBox.innerHTML = `К задаче ${word} ${links}. Открой ${opens}.${aliasNote}`;
     } else if (els.fileBox) {
       els.fileBox.classList.add("hidden");
       els.fileBox.innerHTML = "";
@@ -1957,6 +1966,8 @@ function readingGuide(problem) {
 }
 
 function fileAlias(problem) {
+  const files = (problem && problem.files) || [];
+  if (files.length !== 1) return "";
   const tags = (problem && problem.tags) || [];
   if (tags.includes("ege3")) return "3.txt";
   if (tags.includes("ege9")) return "9.txt";
@@ -1965,6 +1976,8 @@ function fileAlias(problem) {
   if (tags.includes("ege18")) return "18.txt";
   if (tags.includes("ege22")) return "22.txt";
   if (tags.includes("ege24")) return "24.txt";
+  if (tags.includes("ege26")) return "26.txt";
+  if (tags.includes("ege27")) return "27.txt";
   return "";
 }
 

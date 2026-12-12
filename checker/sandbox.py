@@ -88,15 +88,21 @@ import os
 import runpy
 
 ALLOWED = __ALLOWED__
+STRICT = __STRICT__
 
 
 def _resolve(file):
-    # Every read path is the task file. Students often paste a desktop path
-    # or a short alias; both should see the fixture, never the real disk.
+    # A single fixture still accepts a desktop path or a short alias: the
+    # student should see that file, never the real disk. Several fixtures keep
+    # their own names; an unknown path must not silently become the first file.
     name = file if isinstance(file, (str, bytes)) else getattr(file, "name", None)
     if isinstance(name, bytes):
         name = name.decode("utf-8", "replace")
-    return name if isinstance(name, str) and name in ALLOWED else ALLOWED[0]
+    if isinstance(name, str) and name in ALLOWED:
+        return name
+    if STRICT:
+        raise FileNotFoundError(name if isinstance(name, str) else "file")
+    return ALLOWED[0]
 
 
 def _real(file, *args, **kwargs):
@@ -212,11 +218,12 @@ def _write_source(source: str, directory: Path | None = None) -> str:
     return handle.name
 
 
-def _fixture_aliases(src: Path) -> list[str]:
+def _fixture_aliases(src: Path, *, topic_alias: bool = True) -> list[str]:
     """Names a student may pass to open() for one fixture file.
 
-    The real filename always works. Topic shortcuts are added beside it:
-    17.txt for ЕГЭ 17, 9.txt for ЕГЭ 9, 24.txt for ЕГЭ 24.
+    The real filename always works. A single file also gets the topic shortcut
+    (17.txt for ЕГЭ 17, 27.txt for ЕГЭ 27). Two files keep only their own names
+    so the shortcut cannot overwrite one of them.
     """
     names = [src.name]
     if src.suffix == ".txt" and src.stem != "24":
@@ -227,7 +234,7 @@ def _fixture_aliases(src: Path) -> list[str]:
         "ege17": "17.txt", "ege18": "18.txt", "ege22": "22.txt",
         "ege24": "24.txt", "ege26": "26.txt", "ege27": "27.txt",
     }.get(parent)
-    if alias:
+    if topic_alias and alias:
         names.append(alias)
     unique: list[str] = []
     for name in names:
@@ -236,8 +243,8 @@ def _fixture_aliases(src: Path) -> list[str]:
     return unique
 
 
-def _prepare_files(work: Path, files: list[str]) -> list[str]:
-    allowed: list[str] = []
+def _prepare_files(work: Path, files: list[str]) -> tuple[list[str], bool]:
+    sources: list[Path] = []
     seen: set[Path] = set()
     for rel in files:
         src = (DATA_ROOT / rel).resolve()
@@ -246,11 +253,20 @@ def _prepare_files(work: Path, files: list[str]) -> list[str]:
         if not src.is_file() or src in seen:
             continue
         seen.add(src)
-        for name in _fixture_aliases(src):
+        sources.append(src)
+    multi = len(sources) > 1
+    allowed: list[str] = []
+    owners: dict[str, Path] = {}
+    for src in sources:
+        for name in _fixture_aliases(src, topic_alias=not multi):
+            previous = owners.get(name)
+            if previous is not None and previous != src:
+                continue
             shutil.copyfile(src, work / name)
+            owners[name] = src
             if name not in allowed:
                 allowed.append(name)
-    return allowed
+    return allowed, multi
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -416,7 +432,7 @@ def run_playground(
             (work / name).write_text(upload_text, encoding="utf-8", errors="replace")
             allowed.append(name)
         (work / "_launcher.py").write_text(
-            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])).replace("__STRICT__", "False"),
             encoding="utf-8",
         )
         command = [sys.executable, str(wrapper), str(cpu_limit(timeout)), "128", str(work / "_launcher.py")]
@@ -454,9 +470,11 @@ def run_student(
         student.write_text(source if source.endswith("\n") else source + "\n", encoding="utf-8")
         wrapper = work / "_limits.py"
         wrapper.write_text(LIMIT_WRAPPER, encoding="utf-8")
-        allowed = _prepare_files(work, files or [])
+        allowed, strict = _prepare_files(work, files or [])
         (work / "_launcher.py").write_text(
-            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])).replace(
+                "__STRICT__", "True" if strict else "False"
+            ),
             encoding="utf-8",
         )
         command = [sys.executable, "-I", "-B", str(wrapper), str(cpu_limit(timeout)), "256", str(work / "_launcher.py")]

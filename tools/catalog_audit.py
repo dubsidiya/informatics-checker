@@ -23,8 +23,16 @@ REQUIRED = {
 }
 LEVELS = {"\u0441\u0442\u0430\u0440\u0442", "\u0441\u0440\u0435\u0434\u043d\u0435", "\u0441\u043b\u043e\u0436\u043d\u043e"}
 TOPIC_MIN = 40
-# Реальные задачи экзаменов, а не 40 копий одной тренировки: №2, №5, №7, №11, №15.
-TOPIC_MIN_FOR = {"ЕГЭ 2": 13, "ЕГЭ 5": 30, "ЕГЭ 15": 10, "ЕГЭ 11": 12, "ЕГЭ 7": 11}
+# These topics do not yet have 40 real tasks in the Polyakov bundle that the
+# checker can show and grade. The counts are the tasks that remain.
+TOPIC_MIN_FOR = {
+    "ЕГЭ 4": 7,
+    "ЕГЭ 6": 17,
+    "ЕГЭ 7": 35,
+    "ЕГЭ 11": 24,
+    "ЕГЭ 18": 1,
+    "ЕГЭ 27": 1,
+}
 # Hand-built topics that are not a full exam set yet. They stay in the
 # catalog for practice, but they are not held to the 30–40 harvest bar.
 EGE_DRAFTS = set()

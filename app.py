@@ -794,8 +794,11 @@ class Handler(SimpleHTTPRequestHandler):
             progress = student_progress(session["student"], student_id=session["student_id"])
             self._send_json({"ok": True, "student": session["student"], "exam": exam, "progress": progress}, head=method == "HEAD")
             return
-        if path.startswith("/api/problems/") and path.endswith("/file"):
-            problem_id = path.removeprefix("/api/problems/").removesuffix("/file").strip("/")
+        if path.startswith("/api/problems/") and "/file" in path:
+            rest = path.removeprefix("/api/problems/")
+            problem_id, _, tail = rest.partition("/file")
+            problem_id = problem_id.strip("/")
+            wanted = tail.strip("/") or (query.get("name") or [""])[0]
             try:
                 problem = get_problem(problem_id)
             except KeyError:
@@ -804,7 +807,18 @@ class Handler(SimpleHTTPRequestHandler):
             if not problem.files:
                 self._send_json({"detail": "К задаче нет файла"}, 404, head=method == "HEAD")
                 return
-            file_path = (ROOT / "data" / problem.files[0]).resolve()
+            chosen = ""
+            if not wanted:
+                chosen = problem.files[0]
+            else:
+                for item in problem.files:
+                    if Path(item).name == Path(wanted).name and Path(wanted).name == wanted:
+                        chosen = item
+                        break
+            if not chosen:
+                self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
+                return
+            file_path = (ROOT / "data" / chosen).resolve()
             data_root = (ROOT / "data").resolve()
             if data_root not in file_path.parents or not file_path.is_file():
                 self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
@@ -813,7 +827,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self._headers_sent = True
             self._security_headers()
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            kind = "text/csv" if file_path.suffix.lower() == ".csv" else "text/plain; charset=utf-8"
+            self.send_header("Content-Type", kind)
             self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
