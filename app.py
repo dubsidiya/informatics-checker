@@ -43,6 +43,7 @@ from checker.observability import bump, log_event, new_request_id, snapshot
 from checker.problems import get_problem, list_summaries
 from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
+import checker.store as attempt_store
 from checker.store import (
     create_student_session,
     create_teacher_session,
@@ -158,7 +159,50 @@ def _fingerprint() -> str:
     return pin_fingerprint(secret)
 
 
+# The local mentor may call a model. Cap that wait so the check returns the
+# automatic explanation. The ans review is queued after this and is not part
+# of the wait: the page polls it and shows it when it arrives.
+MENTOR_WAIT_SECONDS = 30.0
+
+
+def _present_attempt(item):
+    """Teacher view of one attempt, when the loaded store provides it.
+
+    ``present_attempt`` lives in the server copy of ``checker/store.py`` and
+    is not in git. Deploying this file must still call it. Without that
+    function the raw attempt is returned, so this repository still runs.
+    """
+    fn = getattr(attempt_store, "present_attempt", None)
+    if not callable(fn):
+        return item
+    return fn(item)
+
+
+def _present_attempts(items):
+    """Same as ``_present_attempt`` for the attempt list."""
+    fn = getattr(attempt_store, "present_attempts", None)
+    if not callable(fn):
+        return items
+    return fn(items)
+
+
+def _load_ans_review():
+    """The mentor-review module is installed only on the server.
+
+    ``checker/ans_review.py`` is not in git. Keep these call sites:
+    ``queue_attempt`` after a check, and GET/POST ``/api/ans/review``.
+    Copying this file onto the server must still reach that module.
+    """
+    try:
+        from checker import ans_review
+    except ImportError:
+        return None
+    return ans_review
+
+
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    # A full class submits together. The default backlog of 5 drops the rest.
+    request_queue_size = 128
     daemon_threads = True
 
     def __init__(self, addr, handler, thread_limit: int = 32):
@@ -709,6 +753,21 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/site":
             self._send_json({"practice": practice_open()}, head=method == "HEAD")
             return
+        if path == "/api/ans/review":
+            session = self._student()
+            if not session:
+                self._send_json({"state": "none"}, 401)
+                return
+            review = _load_ans_review()
+            if review is None:
+                self._send_json({"state": "none"})
+                return
+            try:
+                attempt_id = int((query.get("attempt_id") or ["0"])[0])
+            except ValueError:
+                attempt_id = 0
+            self._send_json(review.read_review(attempt_id, session["student_id"]))
+            return
         if path in {"/", "/playground"} and not practice_open():
             self._redirect("/control")
             return
@@ -852,11 +911,13 @@ class Handler(SimpleHTTPRequestHandler):
             student_id = (query.get("student_id") or [""])[0] or None
             problem_id = (query.get("problem_id") or [""])[0]
             self._send_json(
-                list_attempts(
-                    student=student,
-                    problem_id=problem_id,
-                    student_id=student_id,
-                    include_code=True,
+                _present_attempts(
+                    list_attempts(
+                        student=student,
+                        problem_id=problem_id,
+                        student_id=student_id,
+                        include_code=True,
+                    )
                 ),
                 head=method == "HEAD",
             )
@@ -870,7 +931,7 @@ class Handler(SimpleHTTPRequestHandler):
                 attempt = get_attempt(int(raw_id))
             except ValueError:
                 attempt = None
-            self._send_attempt(attempt, "Попытка не найдена", method)
+            self._send_attempt(_present_attempt(attempt), "Попытка не найдена", method)
             return
         if path == "/api/teacher/latest":
             if not self._teacher():
@@ -884,7 +945,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if (student or student_id) and problem_id
                 else None
             )
-            self._send_attempt(attempt, "Попыток нет", method)
+            self._send_attempt(_present_attempt(attempt), "Попыток нет", method)
             return
         if path == "/api/teacher/solution-views":
             if not self._teacher():
@@ -947,6 +1008,27 @@ class Handler(SimpleHTTPRequestHandler):
         status, body = ingest_report(self.headers.get("X-Report-Token") or "", payload)
         self._send_json(body, status)
 
+    def _ans_review_post(self) -> None:
+        review = _load_ans_review()
+        if review is None:
+            self._send_json({"detail": "Разбор наставника не подключён"}, 404, close=True)
+            return
+        if not review.review_token_ok(self.headers.get("Authorization") or ""):
+            self._send_json({"detail": "Некорректный запрос"}, 403)
+            return
+        length = parse_content_length(self.headers.get("Content-Length"))
+        if length is None or length > 40_000:
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        status, body = review.save_review(payload)
+        self._send_json(body, status)
+
     def _route_post(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
@@ -954,6 +1036,9 @@ class Handler(SimpleHTTPRequestHandler):
         # Origin. The write-only report token is what authorises this route.
         if path == "/api/control/report":
             self._control_report()
+            return
+        if path == "/api/ans/review":
+            self._ans_review_post()
             return
         if not self._origin_ok("POST"):
             self._send_json({"detail": "Некорректный запрос"}, 403)
@@ -1330,7 +1415,7 @@ class Handler(SimpleHTTPRequestHandler):
             finally:
                 _gate().release()
             deepen_explanation(problem, result, tries)
-            add_mentor(problem, result, code)
+            add_mentor(problem, result, code, deadline=time.monotonic() + MENTOR_WAIT_SECONDS)
         except KeyError:
             self._send_json({"detail": "Задача не найдена"}, 404)
             return
@@ -1348,9 +1433,10 @@ class Handler(SimpleHTTPRequestHandler):
             log_event("grade_crash", request_id=self.request_id, problem_id=problem_id)
             self._send_json({"detail": "Проверяльщик не смог запустить эту программу. Попробуй ещё раз."}, 500)
             return
+        attempt_id = None
         try:
             payload_out = result.to_dict()
-            record_attempt(
+            attempt_id = record_attempt(
                 student=session["student"],
                 problem_id=problem_id,
                 status=result.status,
@@ -1371,6 +1457,18 @@ class Handler(SimpleHTTPRequestHandler):
             return
         bump("grade_ok" if result.status == "ok" else "grade_fail")
         payload_out["student"] = session["student"]
+        if attempt_id is not None:
+            payload_out["attempt_id"] = attempt_id
+            review = _load_ans_review()
+            if review is not None:
+                try:
+                    local = review.queue_attempt(
+                        attempt_id, session["student_id"], problem, code, payload_out, tries
+                    )
+                    if local and local.get("state") == "done" and local.get("review"):
+                        payload_out["ans_review"] = local
+                except Exception:
+                    traceback.print_exc()
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]
         )

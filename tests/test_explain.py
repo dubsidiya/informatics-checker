@@ -144,5 +144,79 @@ class ExplainTests(unittest.TestCase):
         self.assertIn("xyz", result.explanation.intent or "")
 
 
+def _fields(result) -> str:
+    exp = result.explanation
+    return " ".join([exp.headline, exp.what, exp.why, exp.how, exp.intent, exp.thought])
+
+
+class ConcreteDifferenceTests(unittest.TestCase):
+    def test_visible_mismatch_names_printed_value_and_gap(self):
+        result = grade_solution(get_problem("sum-two"), "print(1)\n")
+        self.assertEqual(result.status, "fail")
+        blob = _fields(result)
+        self.assertNotIn("Число на этом тесте другое", blob)
+        self.assertIn("1", result.explanation.why)
+        self.assertIn("5", result.explanation.why)
+        self.assertIn("меньше", result.explanation.why)
+        self.assertIn("Напечатано", result.explanation.headline)
+        payload = json.dumps(result.to_dict(), ensure_ascii=False)
+        self.assertNotIn("100 250", payload)
+        self.assertNotIn("350", payload)
+        self.assertNotIn("-15", payload)
+
+    def test_hidden_mismatch_does_not_quote_answer_or_input(self):
+        from checker.logic import _compare_numbers
+        from checker.models import TestResult
+
+        hidden = TestResult(
+            index=0,
+            hidden=True,
+            verdict="WA",
+            stdin="100 250",
+            expected="350",
+            got="1",
+        )
+        text = _compare_numbers(1, 350, hidden, "print(1)\n")
+        self.assertNotIn("350", text)
+        self.assertNotIn("100 250", text)
+        self.assertNotIn("Число на этом тесте другое", text)
+        self.assertIn("меньше", text)
+        self.assertIn("скрыт", text)
+
+    def test_eof_two_inputs_explains_one_line_format(self):
+        result = grade_solution(
+            get_problem("sum-two"),
+            "a = input()\nb = input()\nprint(a + b)\n",
+        )
+        self.assertEqual(result.status, "fail")
+        first = next(item for item in result.tests if item.verdict != "OK")
+        self.assertEqual(first.error_type, "EOFError")
+        blob = _fields(result)
+        self.assertIn("одной строке", blob.lower())
+        self.assertIn("EOFError", blob)
+        self.assertIn("2 3", blob)
+        self.assertNotIn("input() вернул строку", blob)
+        self.assertNotIn("«2» + «3»", blob)
+        self.assertNotIn("склеи", blob.lower())
+        payload = json.dumps(result.to_dict(), ensure_ascii=False)
+        self.assertNotIn("input() вернул строку", payload)
+        self.assertNotIn("100 250", payload)
+        self.assertNotIn("350", payload)
+
+    def test_eof_after_separate_int_calls_is_still_the_format(self):
+        result = grade_solution(
+            get_problem("sum-two"),
+            "a = input()\nb = input()\nprint(int(a) + int(b))\n",
+        )
+        first = next(item for item in result.tests if item.verdict != "OK")
+        self.assertEqual(first.error_type, "EOFError")
+        blob = _fields(result)
+        self.assertEqual(result.explanation.headline, "Числа стоят в одной строке")
+        self.assertIn("одной строке", blob.lower())
+        self.assertNotIn("input() вернул строку", result.explanation.headline)
+        self.assertNotIn("input() вернул строку", result.explanation.why)
+        self.assertNotIn("input() вернул строку", result.explanation.how)
+
+
 if __name__ == "__main__":
     unittest.main()
