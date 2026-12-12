@@ -1481,6 +1481,13 @@ async function openProblem(id, updateHash) {
           previous.solution_available = true;
         }
         renderResult(previous);
+        if (previous.status !== "ok" && previous.attempt_id) {
+          if (previous.ans_review && previous.ans_review.state === "done" && previous.ans_review.review) {
+            showAnsReview(previous.attempt_id, previous.ans_review.review);
+          } else {
+            watchAnsReview(previous.attempt_id, id);
+          }
+        }
       }
     } else if ((problemStats[id]?.fails || 0) >= SOLUTION_UNLOCK_FAILURES) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
@@ -1557,6 +1564,13 @@ async function check() {
     }
     saveResult(currentId, data);
     renderResult(data, checkPagePosition);
+    if (data.status !== "ok" && data.attempt_id) {
+      if (data.ans_review && data.ans_review.state === "done" && data.ans_review.review) {
+        showAnsReview(data.attempt_id, data.ans_review.review);
+      } else {
+        watchAnsReview(data.attempt_id, currentId);
+      }
+    }
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     setResultOpen(true);
@@ -2266,3 +2280,50 @@ if (els.onboardOk) {
 }
 
 boot();
+
+// The automatic explanation is already on the page. The mentor review arrives
+// later: show a finished one immediately, otherwise poll /api/ans/review.
+let ansReviewTimer = null;
+function showAnsReview(attemptId, review) {
+  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  const box = document.createElement("div");
+  box.className = "explain-block ans-review";
+  box.dataset.attempt = String(attemptId);
+  box.innerHTML = "<span>Разбор наставника</span><p>" + escapeHtml(review).split("\n").join("<br>") + "</p>";
+  const old = els.result.querySelector(".ans-review");
+  if (old) old.remove();
+  els.result.appendChild(box);
+}
+function watchAnsReview(attemptId, problemId) {
+  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  const started = Date.now();
+  const box = document.createElement("div");
+  box.className = "explain-block ans-review";
+  box.dataset.attempt = String(attemptId);
+  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь примерно через полминуты.</p>";
+  const old = els.result.querySelector(".ans-review");
+  if (old) old.remove();
+  els.result.appendChild(box);
+  const tick = async () => {
+    if (problemId !== currentId) return;
+    const current = els.result.querySelector(`.ans-review[data-attempt="${attemptId}"]`);
+    if (!current) return;
+    try {
+      const response = await fetch(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, { cache: "no-store" });
+      if (response.ok) {
+        const info = await response.json();
+        if (info.state === "done" && info.review) {
+          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>`;
+          return;
+        }
+        if (info.state === "none") { current.remove(); return; }
+      }
+    } catch (err) { /* try again on the next tick */ }
+    if (Date.now() - started > 8 * 60 * 1000) {
+      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+      return;
+    }
+    ansReviewTimer = setTimeout(tick, 2000);
+  };
+  ansReviewTimer = setTimeout(tick, 1500);
+}

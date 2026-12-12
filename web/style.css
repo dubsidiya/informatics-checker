@@ -1063,6 +1063,14 @@ body.exam-on .coach { background: var(--info-bg); }
   padding: 9px 11px;
 }
 .explain-block.mentor span { color: var(--info); }
+.explain-block.ans-review {
+  background: var(--info-bg);
+  border-left: 3px solid var(--info);
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-top: 12px;
+}
+.explain-block.ans-review span { color: var(--info); }
 .explain-block.mentor .mentor-reason {
   margin: 8px 0 0;
   color: var(--ink);
