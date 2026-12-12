@@ -75,6 +75,16 @@ class Ege5ExamTests(unittest.TestCase):
             self.assertEqual(case.stdout, answer)
             self.assertIn("Полякова", problem.provenance)
             self.assertTrue(problem.statement.startswith("("))
+            lines = [line for line in problem.statement.splitlines() if line.strip()]
+            self.assertGreater(len(lines), 1, problem_id)
+            self.assertTrue(
+                any(line[:2] in {"1.", "1)"} or line.startswith("1)") for line in lines),
+                problem_id,
+            )
+            self.assertTrue(
+                any(line.startswith("Укажите") or line.startswith("В результате") for line in lines),
+                problem_id,
+            )
             result = grade_solution(problem, solution_source(problem_id))
             self.assertEqual(result.status, "ok", problem_id)
 
