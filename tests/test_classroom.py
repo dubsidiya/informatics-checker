@@ -42,10 +42,12 @@ class TopicBriefTests(unittest.TestCase):
 
     def test_catalog_covers_ege_topics(self):
         names = {item["topic"] for item in list_topic_cards()}
-        # ЕГЭ 1, 3, 10 and 22 have no solvable tasks in this Polyakov snapshot,
-        # so they are not in the catalog. The bank test records why.
         for topic in (
+            "\u0415\u0413\u042d 1",
+            "\u0415\u0413\u042d 3",
             "\u0415\u0413\u042d 4",
+            "\u0415\u0413\u042d 10",
+            "\u0415\u0413\u042d 22",
             "\u0415\u0413\u042d 6",
             "\u0415\u0413\u042d 7",
             "\u0415\u0413\u042d 11",

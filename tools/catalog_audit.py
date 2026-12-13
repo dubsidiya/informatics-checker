@@ -26,12 +26,10 @@ TOPIC_MIN = 40
 # These topics do not yet have 40 real tasks in the Polyakov bundle that the
 # checker can show and grade. The counts are the tasks that remain.
 TOPIC_MIN_FOR = {
-    "ЕГЭ 4": 7,
-    "ЕГЭ 6": 17,
-    "ЕГЭ 7": 35,
-    "ЕГЭ 11": 24,
-    "ЕГЭ 18": 1,
-    "ЕГЭ 27": 1,
+    "ЕГЭ 1": 26,
+    "ЕГЭ 18": 22,
+    "ЕГЭ 22": 21,
+    "ЕГЭ 27": 21,
 }
 # Hand-built topics that are not a full exam set yet. They stay in the
 # catalog for practice, but they are not held to the 30–40 harvest bar.
