@@ -149,6 +149,15 @@ def _prefer_fact_hint(generic: list[Hint], topic: list[Hint]) -> list[Hint]:
     return generic
 
 
+_EOF_NOT_A_TYPE_ERROR = frozenset({
+    "input() вернул строку",
+    "Склеились две строки",
+    "Складываются строки",
+    "Часть ввода осталась строкой",
+    "input() без int",
+})
+
+
 RUNTIME_HINTS = {
     "NameError": "Используется имя, которого нет. Проверь опечатку или что переменная создаётся до использования.",
     "IndexError": "Обращение к элементу за границей списка. Индексы идут с 0 до len(список) - 1.",
@@ -258,6 +267,9 @@ def build_hints(
             )
         )
 
+    if first.verdict == "RE" and first.error_type == "EOFError":
+        # The crash is a missing line, not a string that needed int().
+        hints = [item for item in hints if item.title not in _EOF_NOT_A_TYPE_ERROR]
     return _dedupe(hints)
 
 
@@ -670,11 +682,26 @@ def _has_binary_add_or_sub(source: str) -> bool:
 
 
 def _compare_numbers(got: float, expected: float, test: TestResult, source: str = "") -> str:
-    _ = (got, expected, test)
-    base = "Число на этом тесте другое."
-    if _has_binary_add_or_sub(source):
+    base = _number_difference(got, expected, test)
+    if not test.hidden and _has_binary_add_or_sub(source):
         return base + " Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
     return base
+
+
+def _number_difference(got: float, expected: float, test: TestResult) -> str:
+    """Say what was printed and how it differs, without a hidden answer or input."""
+    smaller = got < expected
+    if test.hidden:
+        direction = "меньше" if smaller else "больше"
+        return (
+            f"Программа напечатала число {direction} нужного. "
+            "Эталон и ввод этого теста скрыты, поэтому не привожу их."
+        )
+    printed = _as_int(got)
+    needed = _as_int(expected)
+    gap = _as_int(abs(expected - got))
+    direction = "меньше" if smaller else "больше"
+    return f"Программа напечатала {printed}, а нужно {needed}: ответ на {gap} {direction}."
 
 
 def _as_int(value: float) -> str:

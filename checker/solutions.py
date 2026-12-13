@@ -12,7 +12,7 @@ from checker.models import Problem
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "data" / "solution_manifest.json"
-SOLUTION_UNLOCK_FAILURES = 10
+SOLUTION_UNLOCK_FAILURES = 4
 
 
 @lru_cache(maxsize=1)

@@ -7,7 +7,7 @@ import urllib.request
 from checker.config import get_config
 
 
-def complete(messages: list[dict[str, str]]) -> str | None:
+def complete(messages: list[dict[str, str]], timeout: float | None = None) -> str | None:
     """Ask the local mentor model. None means the model is off or unreachable.
 
     The checker keeps its own verdict either way. This call only rewrites
@@ -35,8 +35,9 @@ def complete(messages: list[dict[str, str]]) -> str | None:
         headers=headers,
         method="POST",
     )
+    limit = cfg.llm_timeout if timeout is None else max(0.1, min(cfg.llm_timeout, float(timeout)))
     try:
-        with urllib.request.urlopen(request, timeout=cfg.llm_timeout) as response:
+        with urllib.request.urlopen(request, timeout=limit) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
         return None

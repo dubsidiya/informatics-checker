@@ -298,6 +298,13 @@ textarea:focus-visible,
   border-color: var(--ink);
 }
 
+.chips button.inactive,
+.chips button:disabled {
+  opacity: 0.45;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .tasks-head {
   display: flex;
   justify-content: space-between;
@@ -1056,6 +1063,14 @@ body.exam-on .coach { background: var(--info-bg); }
   padding: 9px 11px;
 }
 .explain-block.mentor span { color: var(--info); }
+.explain-block.ans-review {
+  background: var(--info-bg);
+  border-left: 3px solid var(--info);
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-top: 12px;
+}
+.explain-block.ans-review span { color: var(--info); }
 .explain-block.mentor .mentor-reason {
   margin: 8px 0 0;
   color: var(--ink);

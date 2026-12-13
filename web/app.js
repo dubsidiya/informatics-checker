@@ -9,6 +9,7 @@ const els = {
   input: document.getElementById("input-format"),
   output: document.getElementById("output-format"),
   examples: document.getElementById("examples"),
+  examplesBlock: document.getElementById("examples-block"),
   fileBox: document.getElementById("file-box"),
   mistakeGuide: document.getElementById("mistake-guide"),
   readHelp: document.getElementById("read-help"),
@@ -51,6 +52,8 @@ const els = {
 };
 
 const LEVELS = ["все", "старт", "средне", "сложно"];
+const SOLUTION_UNLOCK_FAILURES = 4;
+const CHECK_WAIT_MS = 60000;
 const PATH_TOPICS = [
   "ввод-вывод",
   "условия",
@@ -693,7 +696,19 @@ function filteredProblems() {
   });
 }
 
+function levelForTopic(topic, savedLevel) {
+  const api = globalThis.levelFilterApi;
+  if (!api) return LEVELS.includes(savedLevel) ? savedLevel : "все";
+  return api.levelForTopic(problems, topic, savedLevel);
+}
+
+function syncLevelToTopic() {
+  if (examMode) return;
+  levelFilter = levelForTopic(topicFilter, localStorage.getItem("lesson-level"));
+}
+
 function renderChips() {
+  syncLevelToTopic();
   const topics = examMode
     ? [examTopic]
     : ["все", ...[...new Set(problems.map((item) => item.topic))]];
@@ -702,9 +717,15 @@ function renderChips() {
     <button type="button" data-topic="${escapeAttr(topic)}" aria-pressed="${topic === activeTopic}" class="${topic === activeTopic ? "active" : ""}">${escapeHtml(topic)}</button>
   `).join("");
   if (els.levels) {
-    els.levels.innerHTML = LEVELS.map((level) => `
-      <button type="button" data-level="${escapeAttr(level)}" aria-pressed="${level === levelFilter}" class="${level === levelFilter ? "active" : ""}">${escapeHtml(level)}</button>
-    `).join("");
+    const empty = new Set(
+      globalThis.levelFilterApi ? levelFilterApi.emptyLevels(problems, activeTopic) : []
+    );
+    els.levels.innerHTML = LEVELS.map((level) => {
+      const inactive = empty.has(level);
+      const pressed = !inactive && level === levelFilter;
+      const title = inactive ? "В этой теме нет задач этого уровня" : "";
+      return `<button type="button" data-level="${escapeAttr(level)}" aria-pressed="${pressed}" class="${pressed ? "active" : ""}${inactive ? " inactive" : ""}" ${inactive ? "disabled" : ""} title="${escapeAttr(title)}">${escapeHtml(level)}</button>`;
+    }).join("");
   }
   if (els.startExam) {
     els.startExam.textContent = examMode ? "Идёт зачёт" : "Начать зачёт · 8 задач";
@@ -1424,7 +1445,13 @@ async function openProblem(id, updateHash) {
     }
     els.input.textContent = problem.input_format;
     els.output.textContent = problem.output_format;
-    els.examples.innerHTML = (problem.examples || []).map((example, index) => `
+    const samples = (problem.examples || []).filter((example) => {
+      const stdin = String(example && example.stdin || "").trim();
+      const stdout = String(example && example.stdout || "").trim();
+      return stdin || stdout;
+    });
+    if (els.examplesBlock) els.examplesBlock.classList.toggle("hidden", samples.length === 0);
+    els.examples.innerHTML = samples.map((example, index) => `
       <div class="example">
         <div>
           <div class="example-tools"><strong>вход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdin">копировать</button></div>
@@ -1435,7 +1462,7 @@ async function openProblem(id, updateHash) {
           ${escapeHtml(example.stdout)}
         </div>
       </div>
-    `).join("") || `<p class="muted">Для этой задачи отдельный пример ввода не показан — смотри условие.</p>`;
+    `).join("");
     if (problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
@@ -1459,12 +1486,19 @@ async function openProblem(id, updateHash) {
       if (previous.status === "solution_viewed" && previous.solution) {
         renderSolution(previous.solution, { scroll: false });
       } else {
-        if (previous.status !== "ok" && (problemStats[id]?.fails || 0) >= 10) {
+        if (previous.status !== "ok" && (problemStats[id]?.fails || 0) >= SOLUTION_UNLOCK_FAILURES) {
           previous.solution_available = true;
         }
         renderResult(previous);
+        if (previous.status !== "ok" && previous.attempt_id) {
+          if (previous.ans_review && previous.ans_review.state === "done" && previous.ans_review.review) {
+            showAnsReview(previous.attempt_id, previous.ans_review.review);
+          } else {
+            watchAnsReview(previous.attempt_id, id);
+          }
+        }
       }
-    } else if ((problemStats[id]?.fails || 0) >= 10) {
+    } else if ((problemStats[id]?.fails || 0) >= SOLUTION_UNLOCK_FAILURES) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
       setResultOpen(true);
       els.result.innerHTML = `
@@ -1511,7 +1545,7 @@ async function check() {
   els.run.textContent = "Проверяю…";
   const controller = new AbortController();
   checkController = controller;
-  const timeout = setTimeout(() => controller.abort(), 35_000);
+  const timeout = setTimeout(() => controller.abort(), CHECK_WAIT_MS);
   try {
     const response = await fetch("/api/check", {
       method: "POST",
@@ -1539,6 +1573,13 @@ async function check() {
     }
     saveResult(currentId, data);
     renderResult(data, checkPagePosition);
+    if (data.status !== "ok" && data.attempt_id) {
+      if (data.ans_review && data.ans_review.state === "done" && data.ans_review.review) {
+        showAnsReview(data.attempt_id, data.ans_review.review);
+      } else {
+        watchAnsReview(data.attempt_id, currentId);
+      }
+    }
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     setResultOpen(true);
@@ -1581,23 +1622,31 @@ function renderResult(data, savedPosition = capturePagePosition()) {
   restorePageScroll(savedPosition);
 }
 
-function renderSolution(data, options = {}) {
+function solutionSections(data) {
+  const steps = (data.steps || []).map((step) => `<li><b>${escapeHtml(step.title)}</b><span>${escapeHtml(step.text)}</span></li>`).join("");
   const lines = (data.annotated_code || []).map((item) => `
     <div class="solution-line"><code>${escapeHtml(String(item.line).padStart(3, " "))}  ${escapeHtml(item.code)}</code><span>${escapeHtml(item.purpose)}</span></div>
   `).join("");
-  const steps = (data.steps || []).map((step) => `<li><b>${escapeHtml(step.title)}</b><span>${escapeHtml(step.text)}</span></li>`).join("");
+  const method = steps
+    ? `<h4>Идея метода: ${escapeHtml(data.method || "")}</h4><ol class="solution-steps">${steps}</ol>`
+    : "";
+  const code = lines
+    ? `<h4>Код по строкам</h4><div class="solution-code">${lines}</div>`
+    : "";
+  return method + code;
+}
+
+function renderSolution(data, options = {}) {
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
+  const unlockAfter = Number(data.unlock_after) || SOLUTION_UNLOCK_FAILURES;
   setResultOpen(true);
   els.result.innerHTML = `
     <article class="solution-card">
-      <p class="explain-kicker">Подробное решение после 10 неудачных попыток</p>
+      <p class="explain-kicker">Подробное решение после ${unlockAfter} неудачных попыток</p>
       <h3>${escapeHtml(data.title || "Решение")}</h3>
        <p>${escapeHtml(data.overview || "")}</p>
       <div class="solution-io"><div><b>Что дано</b><span>${escapeHtml(data.input_format || "Смотри условие.")}</span></div><div><b>Что вывести</b><span>${escapeHtml(data.output_format || "Смотри условие.")}</span></div></div>
-      <h4>Идея метода: ${escapeHtml(data.method || "")}</h4>
-      <ol class="solution-steps">${steps}</ol>
-      <h4>Код по строкам</h4>
-      <div class="solution-code">${lines}</div>
+      ${solutionSections(data)}
       <p><b>Сложность:</b> ${escapeHtml(data.complexity || "")}</p>
       <p>${escapeHtml(data.why || "")}</p>
       <h4>Что часто путают</h4>
@@ -2040,8 +2089,9 @@ els.topics.addEventListener("click", (event) => {
 
 els.levels.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-level]");
-  if (!button) return;
+  if (!button || button.disabled) return;
   levelFilter = button.dataset.level;
+  localStorage.setItem("lesson-level", levelFilter);
   renderChips();
   renderList();
 });
@@ -2243,3 +2293,50 @@ if (els.onboardOk) {
 }
 
 boot();
+
+// The automatic explanation is already on the page. The mentor review arrives
+// later: show a finished one immediately, otherwise poll /api/ans/review.
+let ansReviewTimer = null;
+function showAnsReview(attemptId, review) {
+  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  const box = document.createElement("div");
+  box.className = "explain-block ans-review";
+  box.dataset.attempt = String(attemptId);
+  box.innerHTML = "<span>Разбор наставника</span><p>" + escapeHtml(review).split("\n").join("<br>") + "</p>";
+  const old = els.result.querySelector(".ans-review");
+  if (old) old.remove();
+  els.result.appendChild(box);
+}
+function watchAnsReview(attemptId, problemId) {
+  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  const started = Date.now();
+  const box = document.createElement("div");
+  box.className = "explain-block ans-review";
+  box.dataset.attempt = String(attemptId);
+  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь примерно через полминуты.</p>";
+  const old = els.result.querySelector(".ans-review");
+  if (old) old.remove();
+  els.result.appendChild(box);
+  const tick = async () => {
+    if (problemId !== currentId) return;
+    const current = els.result.querySelector(`.ans-review[data-attempt="${attemptId}"]`);
+    if (!current) return;
+    try {
+      const response = await fetch(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, { cache: "no-store" });
+      if (response.ok) {
+        const info = await response.json();
+        if (info.state === "done" && info.review) {
+          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>`;
+          return;
+        }
+        if (info.state === "none") { current.remove(); return; }
+      }
+    } catch (err) { /* try again on the next tick */ }
+    if (Date.now() - started > 8 * 60 * 1000) {
+      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+      return;
+    }
+    ansReviewTimer = setTimeout(tick, 2000);
+  };
+  ansReviewTimer = setTimeout(tick, 1500);
+}
