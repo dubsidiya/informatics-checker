@@ -95,7 +95,8 @@ class EgeBankTests(unittest.TestCase):
 
     def test_known_statement_repairs(self):
         by_id = {problem.id: problem for problem in all_problems()}
-        self.assertTrue(by_id["ege13-32"].statement.rstrip().endswith("равен_____"))
+        self.assertTrue(by_id["ege13-32"].statement.rstrip().endswith("найдите номер компьютера в сети."))
+        self.assertNotIn("_____", by_id["ege13-32"].statement)
         for problem_id in ("ege14-397", "ege14-400", "ege14-471"):
             lines = by_id[problem_id].statement.strip().splitlines()
             self.assertNotEqual(lines[-1].strip(), "p", problem_id)

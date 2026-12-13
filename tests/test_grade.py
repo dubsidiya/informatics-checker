@@ -357,38 +357,6 @@ print(int(px * 10000), int(py * 10000))
         "words = [''.join(p) for p in product(L, repeat=4)]\n"
         "print(words[n - 1])\n"
     ),
-    "ege14-sum-base5": (
-        "n = 125\n"
-        "s = ''\n"
-        "while n > 0:\n"
-        "    s = str(n % 5) + s\n"
-        "    n //= 5\n"
-        "print(sum(int(c) for c in s))\n"
-    ),
-    "ege16-fmod": (
-        "from functools import lru_cache\n"
-        "@lru_cache(None)\n"
-        "def f(n):\n"
-        "    return 1 if n <= 2 else f(n - 1) + f(n - 2)\n"
-        "print(str(f(50) % 100).zfill(2))\n"
-    ),
-    "ege23-programs": (
-        "from functools import lru_cache\n"
-        "@lru_cache(None)\n"
-        "def p(c, g=8):\n"
-        "    if c > g:\n"
-        "        return 0\n"
-        "    if c == g:\n"
-        "        return 1\n"
-        "    return p(c + 1) + p(c * 2)\n"
-        "print(p(1))\n"
-    ),
-    "ege25-div3-7": (
-        "for x in range(100, 201):\n"
-        "    d = [i for i in range(1, x) if x % i == 0]\n"
-        "    if len(d) == 3:\n"
-        "        print(x, max(d))\n"
-    ),
 }
 
 def _manifest_solutions():

@@ -1600,22 +1600,6 @@
     "source": "a = sorted(set(map(int, input().split())))\nprint(a[-2])\n"
   },
   {
-    "id": "ege14-sum-base5",
-    "source": "n = 125\ns = ''\nwhile n > 0:\n    s = str(n % 5) + s\n    n //= 5\nprint(sum(int(c) for c in s))\n"
-  },
-  {
-    "id": "ege16-fmod",
-    "source": "from functools import lru_cache\n@lru_cache(None)\ndef f(n):\n    return 1 if n <= 2 else f(n - 1) + f(n - 2)\nprint(str(f(50) % 100).zfill(2))\n"
-  },
-  {
-    "id": "ege23-programs",
-    "source": "from functools import lru_cache\n@lru_cache(None)\ndef p(c, g=8):\n    if c > g:\n        return 0\n    if c == g:\n        return 1\n    return p(c + 1) + p(c * 2)\nprint(p(1))\n"
-  },
-  {
-    "id": "ege25-div3-7",
-    "source": "for x in range(100, 201):\n    d = [i for i in range(1, x) if x % i == 0]\n    if len(d) == 3:\n        print(x, max(d))\n"
-  },
-  {
     "id": "ege5-428",
     "source": "def alg(n):\n    s = f\"{n:b}\"\n    if n % 3 == 0:\n        s += s[-3:]\n    else:\n        s += f\"{(n % 3) * 3:b}\"\n    return int(s, 2)\n\nbest_d = None\nanswer = None\nfor n in range(1, 4000):\n    r = alg(n)\n    d = abs(r - 130)\n    if best_d is None or d < best_d or (d == best_d and n > answer):\n        best_d = d\n        answer = n\nprint(answer)\n"
   },
