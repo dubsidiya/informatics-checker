@@ -69,7 +69,9 @@ def grade_solution(
         if any(tag in problem.tags for tag in ("ege9", "ege18", "ege19", "ege20", "ege21", "ege24", "ege25", "ege26")):
             timeout = max(timeout, 4.0)
         if "ege27" in problem.tags:
-            timeout = max(timeout, 12.0)
+            # File B is the full set. A correct solution reads both files and
+            # may spend about a minute on the pairwise distances.
+            timeout = max(timeout, 120.0)
         if deadline is not None:
             timeout = min(timeout, max(0.2, deadline - time.monotonic()))
         requests.append(
