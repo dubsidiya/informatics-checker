@@ -64,10 +64,14 @@ def grade_solution(
     for case in problem.tests:
         files = tuple(problem.files_for(case))
         timeout = 4.0 if files else 1.5
-        if any(tag in problem.tags for tag in ("ege8", "ege16", "ege23", "ege25")):
+        if any(tag in problem.tags for tag in ("ege8", "ege16", "ege23")):
             timeout = max(timeout, 3.0)
-        if any(tag in problem.tags for tag in ("ege9", "ege18", "ege24", "ege26", "ege27")):
+        if any(tag in problem.tags for tag in ("ege9", "ege18", "ege19", "ege20", "ege21", "ege24", "ege25", "ege26")):
             timeout = max(timeout, 4.0)
+        if "ege27" in problem.tags:
+            # File B is the full set. A correct solution reads both files and
+            # may spend about a minute on the pairwise distances.
+            timeout = max(timeout, 120.0)
         if deadline is not None:
             timeout = min(timeout, max(0.2, deadline - time.monotonic()))
         requests.append(

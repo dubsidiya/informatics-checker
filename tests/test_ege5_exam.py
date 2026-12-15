@@ -54,14 +54,16 @@ REMOVED = {
 
 
 class Ege5ExamTests(unittest.TestCase):
-    def test_topic_is_exactly_the_thirty_exam_tasks(self):
+    def test_topic_still_contains_the_thirty_exam_tasks(self):
         problems = all_problems()
         topic = [item for item in problems if item.topic == "ЕГЭ 5"]
-        self.assertEqual([item.id for item in topic], list(ANSWERS))
-        self.assertTrue(all(not item.author_created for item in topic))
-        ids = {item.id for item in problems}
-        self.assertTrue(REMOVED.isdisjoint(ids))
-        self.assertNotIn("144", " ".join(item.id for item in topic))
+        ids = [item.id for item in topic]
+        self.assertGreaterEqual(len(ids), 40)
+        for problem_id in ANSWERS:
+            self.assertIn(problem_id, ids)
+        kept = [item for item in topic if item.id in ANSWERS]
+        self.assertTrue(all(not item.author_created for item in kept))
+        self.assertTrue(REMOVED.isdisjoint({item.id for item in problems}))
 
     def test_hidden_answer_and_reference_solution(self):
         by_id = {item.id: item for item in all_problems()}

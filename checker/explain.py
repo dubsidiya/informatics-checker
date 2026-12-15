@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 
 from checker.models import Explanation, GradeResult, Hint, Problem, TestResult
@@ -89,7 +90,10 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     if first.error and not first.hidden:
         what += f" Python сказал: {first.error}."
 
-    if kind in {"IndexError", "EOFError"}:
+    if kind == "EOFError":
+        return _eof_explanation(first, hint_list, source, problem, what, line)
+
+    if kind == "IndexError":
         concrete = _concrete_hint(hint_list, kind)
         if concrete is not None:
             return Explanation(
@@ -200,9 +204,6 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
             )
         why = "Деление на ноль. Знаменатель на этом тесте оказался 0."
         how = "Перед делением проверь знаменатель: `if b != 0`."
-    elif kind == "EOFError":
-        why = "input() вызван чаще, чем есть строк во вводе. Лишний input или читают по строке, а данные в одной."
-        how = "Посчитай, сколько раз вызывается input(), и сравни с примером ввода. Часто хватает одного `input().split()`."
     elif kind == "AttributeError":
         why = "У объекта нет такого метода. У числа нет .split() — сначала нужна строка. У строки нет .append()."
         how = "Посмотри тип переменной на этой строке. Если это число — .split() нельзя; если строка — .append() нельзя."
@@ -232,12 +233,144 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     return Explanation(headline="Программа упала", what=what, why=why, how=how, line=line, kind="runtime")
 
 
+def _eof_explanation(
+    first: TestResult,
+    hints: list[Hint],
+    source: str,
+    problem: Problem | None,
+    what: str,
+    line: int | None,
+) -> Explanation:
+    formatted = _eof_format(source, problem, first)
+    if formatted is not None:
+        headline, why, how = formatted
+        return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind="runtime")
+    concrete = _concrete_hint(hints, "EOFError")
+    if concrete is not None:
+        return Explanation(
+            headline=concrete.title,
+            what=what,
+            why=concrete.detail,
+            how=_how_from_hint(concrete) or _how_from_detail(concrete) or concrete.detail,
+            line=line or concrete.line,
+            kind=concrete.kind or "runtime",
+        )
+    calls = _input_call_count(source)
+    if calls >= 2:
+        why = (
+            f"input() вызван {calls} раз, и каждый вызов ждёт отдельную строку. "
+            "Следующей строки во вводе уже нет, поэтому Python останавливается с EOFError."
+        )
+        how = "Сверь число вызовов input() с числом строк в формате ввода. Несколько чисел одной строки читают одним `input().split()`."
+    else:
+        why = "input() вызван чаще, чем есть строк во вводе. Лишний input или читают по строке, а данные в одной."
+        how = "Посчитай, сколько раз вызывается input(), и сравни с примером ввода. Часто хватает одного `input().split()`."
+    return Explanation(headline="Строка ввода закончилась", what=what, why=why, how=how, line=line, kind="runtime")
+
+
+def _eof_format(
+    source: str, problem: Problem | None, first: TestResult
+) -> tuple[str, str, str] | None:
+    """Two line-reads against one line of numbers. None when that is not the crash."""
+    calls = _input_call_count(source)
+    if calls < 2:
+        return None
+    shown = _public_number_row(problem, first)
+    one_line = bool(shown) or _format_says_one_line(problem)
+    if not one_line:
+        return None
+    lead = (
+        "Два вызова input() ждут две отдельные строки."
+        if calls == 2
+        else f"В коде {_calls_phrase(calls)} input(), и каждый ждёт свою строку."
+    )
+    if shown:
+        why = (
+            f"{lead} В открытом примере числа стоят в одной строке «{shown}»: "
+            "первый input() забирает её целиком, а следующему строка уже не достаётся. "
+            "Поэтому Python сообщает EOFError."
+        )
+    else:
+        why = (
+            f"{lead} По формату ввода числа стоят в одной строке через пробел, "
+            "поэтому следующий input() доходит до конца ввода и Python сообщает EOFError."
+        )
+    if shown and len(shown.split()) == 2:
+        how = "Прочитай оба числа из одной строки: `a, b = map(int, input().split())`."
+    else:
+        how = "Прочитай все числа из одной строки: `nums = list(map(int, input().split()))`."
+    return "Числа стоят в одной строке", why, how
+
+
+def _calls_phrase(calls: int) -> str:
+    n100 = calls % 100
+    n10 = calls % 10
+    if n10 == 1 and n100 != 11:
+        word = "вызов"
+    elif 2 <= n10 <= 4 and not 12 <= n100 <= 14:
+        word = "вызова"
+    else:
+        word = "вызовов"
+    return f"{calls} {word}"
+
+
+def _input_call_count(source: str) -> int:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return len(re.findall(r"(?<![\w.])input\s*\(", source))
+    return sum(
+        1
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "input"
+    )
+
+
+def _public_number_row(problem: Problem | None, first: TestResult) -> str:
+    """A public one-line sample of several numbers. Hidden stdin is never quoted."""
+    candidates: list[str] = []
+    if not first.hidden:
+        candidates.append(first.stdin or "")
+    if problem is not None:
+        candidates.extend(example.stdin or "" for example in problem.examples)
+    for text in candidates:
+        row = _one_line_numbers(text)
+        if row:
+            return _short(row, 60)
+    return ""
+
+
+def _one_line_numbers(text: str) -> str:
+    lines = [line.strip() for line in (text or "").replace("\r\n", "\n").split("\n") if line.strip()]
+    if len(lines) != 1:
+        return ""
+    tokens = lines[0].split()
+    if len(tokens) < 2 or not all(re.fullmatch(r"[+-]?\d+", token) for token in tokens):
+        return ""
+    return lines[0]
+
+
+def _format_says_one_line(problem: Problem | None) -> bool:
+    text = (problem.input_format if problem is not None else "").lower()
+    return "одной строке" in text or "в одну строку" in text
+
+
 def _concrete_hint(hints: list[Hint], error_type: str = "") -> Hint | None:
     from checker.logic import _FACT_HINTS_AHEAD, _GENERIC_WA_TITLES
 
     banned = set(_GENERIC_WA_TITLES)
     if error_type == "RecursionError":
         banned.update({"Пустой print()", "В print есть лишнее слово"})
+    if error_type == "EOFError":
+        # EOF means the next line never arrived. A hint about int() describes
+        # a different crash and must not replace the input-format explanation.
+        banned.update({
+            "input() вернул строку",
+            "Склеились две строки",
+            "Складываются строки",
+            "Часть ввода осталась строкой",
+            "input() без int",
+        })
     for item in hints:
         if not item or item.title in banned or item.title in _GENERIC_RUNTIME:
             continue
@@ -307,6 +440,11 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
     how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
     headline = hint.title if hint else "Ответ не тот"
+    if hint and hint.title == "На этом тесте получается другое число" and not first.hidden:
+        got = _short((first.got or "").strip() or "ничего")
+        needed = _short((first.expected or "").strip())
+        if needed:
+            headline = f"Напечатано {got}, нужно {needed}"
     kind = hint.kind if hint else "logic"
     line = hint.line if hint else None
     return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind=kind)

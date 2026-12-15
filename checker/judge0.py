@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlencode
 
@@ -102,10 +103,13 @@ class Judge0Runner:
         extra: dict[str, bytes] = {}
         code = source
         if item.files:
-            names = _fixture_names(item.files)
+            names, strict = _fixture_names(item.files)
             extra["student.py"] = source.encode("utf-8")
             extra.update(names)
-            code = LAUNCHER.format(allowed=list(names))
+            code = (
+                LAUNCHER.replace("__ALLOWED__", repr(list(names)))
+                .replace("__STRICT__", "True" if strict else "False")
+            )
         archive = _zip_bytes(extra) if extra else None
         return self._base_submission(code, item.stdin, item.timeout_seconds, additional_files=archive)
 
@@ -276,19 +280,31 @@ def _zip_bytes(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
-def _fixture_names(files: Sequence[str]) -> dict[str, bytes]:
+def _fixture_names(files: Sequence[str]) -> tuple[dict[str, bytes], bool]:
     from checker.sandbox import _fixture_aliases
 
-    mapping: dict[str, bytes] = {}
+    sources: list[tuple[Path, bytes]] = []
+    seen: set[Path] = set()
     for rel in files:
         src = (DATA_ROOT / rel).resolve()
         if DATA_ROOT.resolve() not in src.parents and src != DATA_ROOT.resolve():
             raise RunnerError("Файл задачи вне каталога data.")
         if not src.is_file():
             raise RunnerError("Файл задачи не найден.")
-        data = src.read_bytes()
-        for name in _fixture_aliases(src):
+        if src in seen:
+            continue
+        seen.add(src)
+        sources.append((src, src.read_bytes()))
+    multi = len(sources) > 1
+    mapping: dict[str, bytes] = {}
+    owners: dict[str, Path] = {}
+    for src, data in sources:
+        for name in _fixture_aliases(src, topic_alias=not multi):
+            previous = owners.get(name)
+            if previous is not None and previous != src:
+                continue
             mapping[name] = data
+            owners[name] = src
     if not mapping:
         raise RunnerError("У задачи нет файла.")
-    return mapping
+    return mapping, multi

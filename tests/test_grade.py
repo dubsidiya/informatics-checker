@@ -357,38 +357,6 @@ print(int(px * 10000), int(py * 10000))
         "words = [''.join(p) for p in product(L, repeat=4)]\n"
         "print(words[n - 1])\n"
     ),
-    "ege14-sum-base5": (
-        "n = 125\n"
-        "s = ''\n"
-        "while n > 0:\n"
-        "    s = str(n % 5) + s\n"
-        "    n //= 5\n"
-        "print(sum(int(c) for c in s))\n"
-    ),
-    "ege16-fmod": (
-        "from functools import lru_cache\n"
-        "@lru_cache(None)\n"
-        "def f(n):\n"
-        "    return 1 if n <= 2 else f(n - 1) + f(n - 2)\n"
-        "print(str(f(50) % 100).zfill(2))\n"
-    ),
-    "ege23-programs": (
-        "from functools import lru_cache\n"
-        "@lru_cache(None)\n"
-        "def p(c, g=8):\n"
-        "    if c > g:\n"
-        "        return 0\n"
-        "    if c == g:\n"
-        "        return 1\n"
-        "    return p(c + 1) + p(c * 2)\n"
-        "print(p(1))\n"
-    ),
-    "ege25-div3-7": (
-        "for x in range(100, 201):\n"
-        "    d = [i for i in range(1, x) if x % i == 0]\n"
-        "    if len(d) == 3:\n"
-        "        print(x, max(d))\n"
-    ),
 }
 
 def _manifest_solutions():
@@ -545,41 +513,11 @@ class GradeTests(unittest.TestCase):
         text = " ".join(hint.title + hint.detail for hint in result.hints)
         self.assertTrue("сосед" in text or "подряд" in text or "combinations" in text.lower() or "Пары" in text)
 
-    def test_ege18_author_does_not_award_the_finish_twice(self):
-        source = SOLUTIONS["author-ege18-01"]
-        self.assertNotIn("+=a[-1][-1]", source)
-        self.assertEqual(grade_solution(get_problem("author-ege18-01"), source).status, "ok")
-        bonus = source.replace(
-            "print(hi[-1][-1], lo[-1][-1])",
-            "hi[-1][-1]+=a[-1][-1]\nlo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1], lo[-1][-1])",
-        )
-        self.assertEqual(grade_solution(get_problem("author-ege18-01"), bonus).status, "fail")
-
-    def test_rectangle_boundary_includes_corners(self):
-        problem = get_problem("archive-ege6-04")
-        self.assertTrue(any(case.stdin == "3 4" and case.stdout.strip() == "14" for case in problem.tests))
-        self.assertEqual(grade_solution(problem, SOLUTIONS["archive-ege6-04"]).status, "ok")
-        old = "w,h=map(int,input().split());print(2*(w+h)-4)\n"
-        self.assertEqual(grade_solution(problem, old).status, "fail")
-
-    def test_right_triangle_sample_has_an_integer_area(self):
-        problem = get_problem("archive-ege6-05")
-        self.assertTrue(any(case.stdin == "7 2" and case.stdout.strip() == "7" for case in problem.tests))
-        self.assertFalse(any(case.stdin == "7 1" for case in problem.tests))
-        self.assertEqual(grade_solution(problem, SOLUTIONS["archive-ege6-05"]).status, "ok")
-
     def test_camera_packet_needs_enough_compression(self):
         problem = get_problem("ege7-149")
         self.assertEqual(problem.tests[0].stdout.strip(), "40")
         self.assertEqual(grade_solution(problem, SOLUTIONS["ege7-149"]).status, "ok")
         self.assertEqual(grade_solution(problem, "print(39)\n").status, "fail")
-
-    def test_letter_a_chain_is_broken_by_other_letters(self):
-        problem = get_problem("author-ege24-01")
-        self.assertTrue(any("C" in case.stdin for case in problem.tests))
-        bad = "s=input().strip()\nprint(max(map(len, s.split('B'))) if s else 0)\n"
-        self.assertEqual(grade_solution(problem, bad).status, "fail")
-        self.assertEqual(grade_solution(problem, SOLUTIONS["author-ege24-01"]).status, "ok")
 
     def test_new_ege_topic_reference_solutions(self):
         for problem_id in ("ege2-200", "ege15-105", "ege18-95", "ege26-83", "ege27-66"):

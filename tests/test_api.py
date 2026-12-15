@@ -200,23 +200,30 @@ class ApiTests(unittest.TestCase):
         status, _, data = self._request("GET", "/api/teacher/summary")
         self.assertEqual(status, 401)
 
-    def test_solution_unlocks_after_ten_failures_and_logs_view(self):
+    def test_solution_unlocks_after_four_failures_and_logs_view(self):
         cookie, csrf = self._student("Solution Student")
         wrong = {"problem_id": "sum-two", "code": "print(0)"}
         last = None
-        for _ in range(9):
+        for _ in range(3):
             status, _, last = self._request("POST", "/api/check", wrong, cookie=cookie, csrf=csrf)
             self.assertEqual(status, 200)
             self.assertFalse(last.get("solution_available"))
+            self.assertEqual(last.get("solution_unlock_after"), 4)
         status, _, last = self._request("POST", "/api/check", wrong, cookie=cookie, csrf=csrf)
         self.assertEqual(status, 200)
+        self.assertEqual(last.get("failed_attempts"), 4)
         self.assertTrue(last.get("solution_available"))
-        status, _, denied = self._request(
+        self.assertEqual(last.get("solution_unlock_after"), 4)
+        status, _, view = self._request(
             "POST", "/api/solution/view", {"problem_id": "sum-two"}, cookie=cookie, csrf=csrf
         )
         self.assertEqual(status, 200)
-        self.assertIn("annotated_code", denied)
-        self.assertIn("map(int", denied["code"])
+        self.assertIn("annotated_code", view)
+        self.assertTrue(view.get("steps"))
+        self.assertEqual(view.get("unlock_after"), 4)
+        raw = json.dumps(view, ensure_ascii=False)
+        self.assertLess(raw.index('"steps"'), raw.index('"annotated_code"'))
+        self.assertIn("map(int", view["code"])
         status, headers, login = self._request("POST", "/api/teacher/login", {"pin": self.pin})
         self.assertEqual(status, 200)
         teacher = self._cookie(headers, "teacher")
@@ -231,6 +238,7 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         self.assertEqual(data["failed_attempts"], 0)
+        self.assertEqual(data["unlock_after"], 4)
 
     def test_teacher_login_and_export(self):
         record_attempt("Export User", "sum-two", "ok", 5, 5, "ok", "print(1)")

@@ -6,9 +6,10 @@ os.environ.setdefault("CHECKER_ENV", "test")
 os.environ.setdefault("CHECKER_RUNNER", "local")
 
 from checker.grade import grade_solution
-from checker.problems import get_problem
+from checker.problems import all_problems, get_problem
 from checker.safety import find_forbidden
 from checker.sandbox import run_playground, run_student
+from tests.test_grade import SOLUTIONS
 
 
 class SandboxTests(unittest.TestCase):
@@ -56,30 +57,44 @@ class SandboxTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PermissionError", result.stderr)
 
+    def test_two_attached_files_keep_separate_names(self):
+        files = ["ege24/long-c-1.txt", "ege17/17-271.txt"]
+        both = run_student(
+            "a = open('long-c-1.txt').read(4)\n"
+            "b = open('17-271.txt').read(4)\n"
+            "print(a)\n"
+            "print(b)\n",
+            "",
+            timeout=2,
+            files=files,
+        )
+        self.assertEqual(both.returncode, 0, both.stderr)
+        lines = [line for line in both.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertNotEqual(lines[0], lines[1])
+        wrong = run_student(
+            "print(open('missing.txt').read(4))\n",
+            "",
+            timeout=2,
+            files=files,
+        )
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("FileNotFoundError", wrong.stderr)
+        self.assertNotIn(lines[0], wrong.stdout)
+
     def test_ege24_alias_and_real_name_both_open(self):
-        problem = get_problem("ege24-long-c")
-        for source in (
-            "s = open('24.txt').read().strip()\n"
-            "cur = best = 0\n"
-            "for ch in s:\n"
-            "    cur = cur + 1 if ch == 'C' else 0\n"
-            "    best = max(best, cur)\n"
-            "print(best)\n",
-            "s = open('long-c-1.txt').read().strip()\n"
-            "cur = best = 0\n"
-            "for ch in s:\n"
-            "    cur = cur + 1 if ch == 'C' else 0\n"
-            "    best = max(best, cur)\n"
-            "print(best)\n",
-        ):
-            result = grade_solution(problem, source)
-            self.assertEqual(result.status, "ok", source)
+        problem = next(item for item in all_problems() if item.topic == "ЕГЭ 24" and len(item.files) == 1)
+        source = SOLUTIONS[problem.id]
+        real = problem.files[0].rsplit("/", 1)[-1]
+        self.assertIn(real, source)
+        aliased = source.replace(real, "24.txt")
+        self.assertNotEqual(source, aliased)
+        self.assertEqual(grade_solution(problem, source).status, "ok")
+        self.assertEqual(grade_solution(problem, aliased).status, "ok")
 
     def test_wrong_topic_alias_does_not_open_ege24(self):
-        result = grade_solution(
-            get_problem("ege24-long-c"),
-            "print(open('17.txt').read())\n",
-        )
+        problem = next(item for item in all_problems() if item.topic == "ЕГЭ 24" and len(item.files) == 1)
+        result = grade_solution(problem, "print(open('17.txt').read())\n")
         self.assertEqual(result.status, "fail")
 
     def test_io_import_is_forbidden_even_with_a_file(self):
