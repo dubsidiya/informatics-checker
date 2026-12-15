@@ -7,7 +7,6 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 os.environ["CHECKER_ENV"] = "test"
@@ -30,9 +29,11 @@ class ControlClassTests(unittest.TestCase):
         # Nginx is the only trusted proxy, so every pupil is seen as the school address.
         os.environ["TRUSTED_PROXY_CIDRS"] = "127.0.0.1/32"
         reset_ready()
-        from app import Handler
+        from app import BoundedThreadingHTTPServer, Handler
 
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # Thirty pupils connect at once. The stock listen backlog of 5 resets
+        # the rest; the class server keeps a queue of 128 for that burst.
+        cls.server = BoundedThreadingHTTPServer(("127.0.0.1", 0), Handler, thread_limit=64)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
