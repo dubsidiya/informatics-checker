@@ -2125,7 +2125,7 @@
   },
   {
     "id": "ege26-197",
-    "source": "with open('26-197.txt') as F:\n   N = int(F.readline())\n   data = [int(s) for s in F]\n\ndata.sort( reverse=True )\n\nmaxCount = bestD = 0\n\nfor i in range(N):\n  curСount = 1\n  curD = data[i]\n\n  for i in range(i+1, N):\n    if curD - data[i] >= 8:\n      curСount += 1\n      curD = data[i]\n\n  if curСount > maxCount:\n    maxCount = curСount\n    bestD = curD\n  elif curСount == maxCount and curD > bestD:\n    bestD = curD\n\nprint( maxCount, bestD )"
+    "source": "with open('26-197.txt') as F:\n    N = int(F.readline())\n    data = [int(s) for s in F]\n\ndata.sort(reverse=True)\nnxt = [N] * N\nj = 0\nfor i in range(N):\n    if j < i + 1:\n        j = i + 1\n    while j < N and data[i] - data[j] < 8:\n        j += 1\n    nxt[i] = j\n\nlength = [1] * N\nending = data[:]\nfor i in range(N - 1, -1, -1):\n    j = nxt[i]\n    if j < N:\n        length[i] = length[j] + 1\n        ending[i] = ending[j]\n\nbest_count = best_d = 0\nfor count, end in zip(length, ending):\n    if count > best_count or (count == best_count and end > best_d):\n        best_count = count\n        best_d = end\nprint(best_count, best_d)\n"
   },
   {
     "id": "ege26-198",
