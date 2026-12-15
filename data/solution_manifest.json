@@ -1973,7 +1973,7 @@
   },
   {
     "id": "ege15-290",
-    "source": "A = 1\nwhile True:\n  OK = 1\n  for x in range(0,1000):\n    for y in range(0,1000):\n      if not ((2*y + 4*x < A) or (x + 2*y > 80)):\n        OK = 0\n        break\n    if not OK: break\n  if OK:\n    print(A)\n    break\n  A += 1"
+    "source": "best = 0\nfor x in range(0, 81):\n    for y in range(0, 81):\n        if x + 2 * y <= 80:\n            best = max(best, 4 * x + 2 * y)\nprint(best + 1)\n"
   },
   {
     "id": "ege15-294",
