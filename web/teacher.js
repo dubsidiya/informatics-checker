@@ -208,6 +208,24 @@ function renderStats() {
   renderClassroom();
 }
 
+function renderWorkOnErrors() {
+  const topics = (summary.weak_topics && summary.weak_topics.length)
+    ? summary.weak_topics
+    : (summary.topics || []).filter((item) => item.unsolved).slice().sort((a, b) => (b.unsolved || 0) - (a.unsolved || 0));
+  const hard = summary.hard_tasks || [];
+  const shown = topics.filter((item) => item.unsolved).slice(0, 6);
+  if (!shown.length) {
+    return `<p class="muted">Пока нет тем, где ученики застряли.</p>`;
+  }
+  return shown.map((topic) => {
+    const tasks = hard.filter((item) => item.topic === topic.topic && item.stuck_students).slice(0, 4);
+    const taskHtml = tasks.length
+      ? `<ul>${tasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · не сдали: ${item.stuck_students} · неудачных попыток: ${item.fails}</li>`).join("")}</ul>`
+      : "";
+    return `<section class="weak-topic"><h4>${escapeHtml(topic.topic)}</h4><p class="muted">${topic.solved} сдано · ${topic.unsolved} не сдано из ${topic.attempted} попыток учеников · ${topic.success_rate}% успеха</p>${taskHtml}</section>`;
+  }).join("");
+}
+
 function renderAnalytics() {
   const box = document.getElementById("analytics");
   if (!box) return;
@@ -215,13 +233,18 @@ function renderAnalytics() {
   const inactive = (summary.inactive || []).slice(0, 8);
   const hardTasks = (summary.hard_tasks || []).slice(0, 8);
   box.innerHTML = `
+    <article class="classroom-card wide">
+      <h3>Работа над ошибками</h3>
+      <p class="muted">Темы, где есть несданные задачи, и сами эти задачи. Нажми задачу, чтобы найти её в журнале.</p>
+      ${renderWorkOnErrors()}
+    </article>
     <article class="classroom-card">
       <h3>Темы класса</h3>
-      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
+      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано${item.unsolved ? ` · ${item.unsolved} не сдано` : ""} · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Самые сложные задачи</h3>
-      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${item.success_rate}% успеха · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
+      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${escapeHtml(item.topic || "")} · ${item.stuck_students || 0} не сдали · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Нет активности 45+ минут</h3>
@@ -277,6 +300,10 @@ function problemTitle(id) {
   return problems.find((item) => item.id === id)?.title || id;
 }
 
+function problemTopic(id) {
+  return problems.find((item) => item.id === id)?.topic || "";
+}
+
 function renderClassroom() {
   const box = document.getElementById("classroom");
   if (!box) return;
@@ -287,7 +314,7 @@ function renderClassroom() {
     ? `<ul>${live.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`).join("")}</ul>`
     : `<p class="muted">Сейчас никто не пишет зачёт.</p>`;
   const stuckHtml = stuck.length
-    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
+    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTopic(item.problem_id))} · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
     : `<p class="muted">Нет учеников с тремя и больше неудачами на одной задаче.</p>`;
   const views = solutionViews.filter((item) => inPeriod(item.ts)).slice(0, 12);
   const viewsHtml = views.length

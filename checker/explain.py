@@ -419,8 +419,8 @@ def _index_how(source: str, problem: Problem | None) -> str:
     compact = source.replace(" ", "")
     if "ege1" in tags or "g[" in compact:
         if "range(n)" in compact and "range(n+1)" not in compact:
-            return "Замени `range(n)` на `range(n + 1)`: вершина n не влезает в список."
-        return "Индекс вершины вылез за список смежности. Замени границу списка на `range(n + 1)`."
+            return "Список смежности короче графа. `range(n)` не включает вершину n. Должна ли она войти в список?"
+        return "Индекс вершины вылез за список смежности. Хватает ли в списке места для вершины n?"
     if "ege17" in tags:
         return "Перед обращением проверь длину: `if i + 1 < len(a)`. Для пар в №17 цикл `for i in range(len(data) - 1)`."
     return "Индекс вылез за конец списка. Для соседей пиши `range(len(a) - 1)`."
@@ -428,9 +428,9 @@ def _index_how(source: str, problem: Problem | None) -> str:
 
 def _recursion_how(source: str) -> str:
     if re.search(r"\b[sx]\s*-\s*\d+", source):
-        return "Замени шаг с минусом на плюс: `x - 1` на `x + 1` или `s - 1` на `s + 1`."
+        return "Шаг рекурсии уменьшает аргумент. Условие выхода от этого приближается или отдаляется?"
     if "lru_cache" in source or "@cache" in source:
-        return "Кэш уже стоит. Замени шаг, который уводит вызов от условия выхода."
+        return "Кэш уже стоит. Шаг ведёт к условию выхода или уводит от него?"
     return "Добавь условие выхода. Если ветки уже ведут к цели, поставь `@lru_cache(None)` над функцией."
 
 
@@ -439,15 +439,32 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
     how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
-    headline = hint.title if hint else "Ответ не тот"
-    if hint and hint.title == "На этом тесте получается другое число" and not first.hidden:
-        got = _short((first.got or "").strip() or "ничего")
-        needed = _short((first.expected or "").strip())
-        if needed:
-            headline = f"Напечатано {got}, нужно {needed}"
+    headline = _number_headline(first, hint) or (hint.title if hint else "Ответ не тот")
     kind = hint.kind if hint else "logic"
     line = hint.line if hint else None
     return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind=kind)
+
+
+def _number_headline(first: TestResult, hint: Hint | None) -> str:
+    """Replace a tautology with what was printed and how it differs."""
+    if not hint or hint.title not in {
+        "На этом тесте получается другое число",
+        "Число на этом тесте другое",
+    }:
+        return ""
+    if first.hidden:
+        try:
+            got_n = float((first.got or "").strip())
+            exp_n = float((first.expected or "").strip())
+        except ValueError:
+            return "Напечатанное число не совпало со скрытым ответом"
+        direction = "меньше" if got_n < exp_n else "больше"
+        return f"Напечатанное число {direction} нужного"
+    got = _short((first.got or "").strip() or "ничего")
+    needed = _short((first.expected or "").strip())
+    if not needed:
+        return ""
+    return f"Напечатано {got}, нужно {needed}"
 
 
 def _wa_what(result: GradeResult, first: TestResult) -> str:
@@ -735,7 +752,7 @@ HOW_BY_TITLE = [
     ("осталась строкой", "Замени `input().split()` на `map(int, input().split())`."),
     ("input() без int", "Замени `input()` на `int(input())`."),
     ("сравнивает строки", "Замени `max(input().split())` на `max(map(int, input().split()))`."),
-    ("вычитание вместо сложения", "Замени `-` на `+`."),
+    ("вычитание вместо сложения", "Между числами стоит минус. Условие просит сложить их или вычесть?"),
     ("минус вместо плюса", "Замени `(n - 1)` на `(n + 1)`."),
     ("пропал + 1", "Замени `n * n // 2` на `n * (n + 1) // 2`."),
     ("or вместо and", "Замени `or` на `and`."),

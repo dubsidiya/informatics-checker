@@ -1451,18 +1451,23 @@ async function openProblem(id, updateHash) {
       return stdin || stdout;
     });
     if (els.examplesBlock) els.examplesBlock.classList.toggle("hidden", samples.length === 0);
-    els.examples.innerHTML = samples.map((example, index) => `
+    els.examples.innerHTML = samples.map((example, index) => {
+      const stdin = String(example.stdin || "").trim();
+      const note = String(example.note || "").trim();
+      return `
       <div class="example">
         <div>
           <div class="example-tools"><strong>вход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdin">копировать</button></div>
-          ${escapeHtml(example.stdin)}
+          ${escapeHtml(stdin || "ввода нет")}
         </div>
         <div>
           <div class="example-tools"><strong>выход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdout">копировать</button></div>
           ${escapeHtml(example.stdout)}
         </div>
+        ${note ? `<p class="example-note">${escapeHtml(note)}</p>` : ""}
       </div>
-    `).join("");
+    `;
+    }).join("");
     if (problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
@@ -2296,6 +2301,8 @@ boot();
 
 // The automatic explanation is already on the page. The mentor review arrives
 // later: show a finished one immediately, otherwise poll /api/ans/review.
+// After about a minute the checker explanation above is the one to use.
+const ANS_WAIT_MS = 60 * 1000;
 let ansReviewTimer = null;
 function showAnsReview(attemptId, review) {
   if (ansReviewTimer) clearTimeout(ansReviewTimer);
@@ -2313,7 +2320,7 @@ function watchAnsReview(attemptId, problemId) {
   const box = document.createElement("div");
   box.className = "explain-block ans-review";
   box.dataset.attempt = String(attemptId);
-  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь примерно через полминуты.</p>";
+  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает решение. Если за минуту разбор не придёт, останется объяснение проверяльщика выше: что напечатано и чем это отличается.</p>";
   const old = els.result.querySelector(".ans-review");
   if (old) old.remove();
   els.result.appendChild(box);
@@ -2332,8 +2339,15 @@ function watchAnsReview(attemptId, problemId) {
         if (info.state === "none") { current.remove(); return; }
       }
     } catch (err) { /* try again on the next tick */ }
-    if (Date.now() - started > 8 * 60 * 1000) {
-      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+    if (Date.now() - started > ANS_WAIT_MS) {
+      if (!current.dataset.fallback) {
+        current.dataset.fallback = "1";
+        const card = els.result.querySelector(".explain-card");
+        if (card) card.classList.add("explain-fallback");
+        current.innerHTML = "<span>Объяснение проверяльщика</span><p>Наставник не ответил за минуту. Ориентируйся на разбор выше: там сказано, что напечатала программа, чем вывод отличается и что проверить. Если наставник ответит позже, его разбор появится здесь.</p>";
+      }
+      if (Date.now() - started > 8 * 60 * 1000) return;
+      ansReviewTimer = setTimeout(tick, 15000);
       return;
     }
     ansReviewTimer = setTimeout(tick, 2000);

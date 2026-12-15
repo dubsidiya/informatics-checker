@@ -620,11 +620,11 @@ def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str], source
         if more:
             return (
                 "Максимум тот же, а чисел больше. "
-                "Замени в if пропущенное `x % k != 0`."
+                "Какое «не делится» из условия ещё не стоит в if?"
             )
         return (
             "Максимум тот же, а чисел меньше. "
-            "Замени конец range на `B + 1`, если отрезок включительный."
+            "Правый конец отрезка входит в range?"
         )
 
     if "pairs" in tags or "triples" in tags:
@@ -647,7 +647,7 @@ def _count_wrong_value_ok(got_count: str, exp_count: str, tags: set[str], source
 
 def _both_wrong(tags: set[str]) -> str:
     if "closed_range" in tags:
-        return "И количество, и максимум другие. Замени конец range на `B + 1`, если отрезок включительный."
+        return "И количество, и максимум другие. Правый конец отрезка входит в цикл, и тот ли экстремум обновляется?"
     if "pairs" in tags:
         return (
             "Оба числа другие. Пара в №17 — это соседние элементы data[i] и data[i+1], "
@@ -684,8 +684,22 @@ def _has_binary_add_or_sub(source: str) -> bool:
 def _compare_numbers(got: float, expected: float, test: TestResult, source: str = "") -> str:
     base = _number_difference(got, expected, test)
     if not test.hidden and _has_binary_add_or_sub(source):
-        return base + " Замени в строке с ответом тот оператор, который не совпадает с действием: `+` или `-`."
-    return base
+        return (
+            base
+            + " В строке с ответом есть `+` или `-`. Какое из них просит условие?"
+        )
+    return base + _likely_number_cause(got, expected)
+
+
+def _likely_number_cause(got: float, expected: float) -> str:
+    gap = abs(expected - got)
+    if gap == 1:
+        return " Отличие на 1: последнее значение входит в цикл или отрезок?"
+    if expected and (got == expected * 2 or (got and expected == got * 2)):
+        return " Отличие ровно в два раза: где могла появиться или пропасть двойка?"
+    if expected and got == -expected:
+        return " Модуль совпал, знак нет. В условии нужен модуль или другое действие?"
+    return " Сверь, какую величину просят напечатать и какое действие стоит между числами."
 
 
 def _number_difference(got: float, expected: float, test: TestResult) -> str:

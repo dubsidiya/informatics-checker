@@ -691,12 +691,14 @@ def summarize() -> dict[str, Any]:
                 stat["solved"] += 1
     for stat in topic_stats.values():
         stat["tasks"] = sum(1 for item in catalog if item.topic == stat["topic"])
+        stat["unsolved"] = stat["attempted"] - stat["solved"]
         stat["success_rate"] = round(stat["solved"] / stat["attempted"] * 100) if stat["attempted"] else 0
     hard_tasks: list[dict[str, Any]] = []
     for problem_id, problem in by_problem.items():
         attempts = 0
         fails = 0
         solved = 0
+        stuck_students = 0
         for bucket in roster:
             cell = bucket["problems"].get(problem_id)
             if not cell:
@@ -706,6 +708,7 @@ def summarize() -> dict[str, Any]:
                 solved += 1
             else:
                 fails += int(cell.get("attempts") or 0)
+                stuck_students += 1
         if attempts:
             hard_tasks.append({
                 "problem_id": problem_id,
@@ -715,6 +718,7 @@ def summarize() -> dict[str, Any]:
                 "attempts": attempts,
                 "fails": fails,
                 "solved": solved,
+                "stuck_students": stuck_students,
                 "success_rate": round(solved / max(1, solved + fails) * 100),
             })
     hard_tasks.sort(key=lambda item: (-item["fails"], item["success_rate"], -item["attempts"]))
@@ -730,6 +734,10 @@ def summarize() -> dict[str, Any]:
         "total_students": len(roster),
         "stuck": stuck[:40],
         "topics": sorted(topic_stats.values(), key=lambda item: (-item["attempts"], item["topic"])),
+        "weak_topics": sorted(
+            (item for item in topic_stats.values() if item.get("unsolved")),
+            key=lambda item: (-item["unsolved"], item["success_rate"], item["topic"]),
+        )[:12],
         "hard_tasks": hard_tasks[:40],
         "inactive": inactive[:40],
         "exams": exam_board(),

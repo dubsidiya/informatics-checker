@@ -1,0 +1,173 @@
+# -*- coding: utf-8 -*-
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("CHECKER_ENV", "test")
+os.environ.setdefault("CHECKER_RUNNER", "local")
+
+from checker.grade import grade_solution
+from checker.logic import _compare_numbers
+from checker.models import TestResult
+from checker.presentation import clear_input_format, clear_output_format, guiding_hints, open_examples
+from checker.problems import all_problems, get_problem
+
+
+def _norm(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+class OpenExampleTests(unittest.TestCase):
+    def test_statement_sample_is_not_the_hidden_answer(self):
+        problem = get_problem("ege26-22")
+        samples = open_examples(problem)
+        self.assertTrue(samples, problem.id)
+        hidden = _norm(next(case.stdout for case in problem.tests if case.hidden))
+        self.assertIn("43", samples[0]["stdout"])
+        self.assertIn("35", samples[0]["stdout"])
+        self.assertNotEqual(_norm(samples[0]["stdout"]), hidden)
+        self.assertTrue(samples[0]["note"])
+
+    def test_no_public_example_repeats_a_single_hidden_oracle(self):
+        leaked = []
+        shown = 0
+        for problem in all_problems():
+            if not str(problem.topic).startswith("ЕГЭ"):
+                continue
+            samples = open_examples(problem)
+            if not samples:
+                continue
+            shown += 1
+            hidden = [case for case in problem.tests if case.hidden]
+            if len(problem.tests) != 1 or not hidden:
+                continue
+            oracle = _norm(hidden[0].stdout)
+            for sample in samples:
+                if oracle and _norm(sample["stdout"]) == oracle:
+                    leaked.append(problem.id)
+        self.assertEqual(leaked, [])
+        self.assertGreater(shown, 30)
+
+    def test_empty_examples_stay_empty_in_the_payload_shape(self):
+        problem = get_problem("ege13-32")
+        samples = open_examples(problem)
+        for sample in samples:
+            self.assertTrue(_norm(sample["stdout"]) or _norm(sample["stdin"]))
+            self.assertNotEqual(_norm(sample["stdout"]), _norm(problem.tests[0].stdout))
+
+
+class LabelAndHintTests(unittest.TestCase):
+    def test_vague_output_label_names_the_shape_not_the_answer(self):
+        problem = next(item for item in all_problems() if item.output_format.strip() == "Ответ по условию.")
+        label = clear_output_format(problem)
+        self.assertNotIn("по условию", label.lower())
+        answer = _norm(problem.tests[0].stdout)
+        if len(answer) > 2:
+            self.assertNotIn(answer, label)
+
+    def test_vague_input_label_describes_stdin(self):
+        problem = next(item for item in all_problems() if item.input_format.strip() == "Ввод указан в условии.")
+        label = clear_input_format(problem)
+        self.assertNotIn("указан в условии", label.lower())
+        self.assertTrue(label.strip())
+
+    def test_repeated_hint_names_this_task(self):
+        problem = next(
+            item
+            for item in all_problems()
+            if [hint.get("title") for hint in item.mistake_hints][:2]
+            == ["В ответ попало не то число", "Граница отрезка не та"]
+        )
+        hints = guiding_hints(problem)
+        blob = json.dumps(hints, ensure_ascii=False)
+        self.assertNotIn("В ответ попало не то число", blob)
+        self.assertNotIn("Замени", blob)
+        self.assertGreaterEqual(len(hints), 2)
+        self.assertIn("Вопрос этой задачи", hints[0]["detail"])
+        self.assertTrue(hints[0]["detail"].endswith("?"))
+
+    def test_public_page_hides_empty_example_block_and_waits_a_minute(self):
+        root = Path(__file__).resolve().parent.parent
+        js = (root / "web" / "app.js").read_text(encoding="utf-8")
+        html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        teacher = (root / "web" / "teacher.html").read_text(encoding="utf-8")
+        control = (root / "web" / "control.html").read_text(encoding="utf-8")
+        playground = (root / "web" / "playground.html").read_text(encoding="utf-8")
+        self.assertIn("samples.length === 0", js)
+        self.assertIn("const ANS_WAIT_MS = 60 * 1000", js)
+        self.assertIn("function showAnsReview", js)
+        self.assertIn("function watchAnsReview", js)
+        self.assertIn("Объяснение проверяльщика", js)
+        for page in (html, teacher, control, playground):
+            self.assertIn("v=20261215q90", page)
+        self.assertIn("Работа над ошибками", (root / "web" / "teacher.js").read_text(encoding="utf-8"))
+
+
+class ExplanationTests(unittest.TestCase):
+    def test_visible_mismatch_names_the_gap_without_a_ready_fix(self):
+        result = grade_solution(get_problem("sum-two"), "print(1)\n")
+        blob = " ".join(
+            [
+                result.explanation.headline,
+                result.explanation.what,
+                result.explanation.why,
+                result.explanation.how,
+            ]
+        )
+        self.assertNotIn("Число на этом тесте другое", blob)
+        self.assertNotIn("На этом тесте получается другое число", blob)
+        self.assertIn("Напечатано", result.explanation.headline)
+        self.assertIn("1", result.explanation.why)
+        self.assertIn("5", result.explanation.why)
+        self.assertNotIn("Замени `-` на `+`", blob)
+        self.assertNotIn("Замени в строке", blob)
+
+    def test_hidden_mismatch_stays_hidden(self):
+        hidden = TestResult(index=0, hidden=True, verdict="WA", stdin="100 250", expected="350", got="1")
+        text = _compare_numbers(1, 350, hidden, "print(1)\n")
+        self.assertNotIn("350", text)
+        self.assertNotIn("100 250", text)
+        self.assertIn("меньше", text)
+        self.assertIn("скрыт", text)
+        self.assertNotIn("Число на этом тесте другое", text)
+
+
+class TeacherWeakTopicTests(unittest.TestCase):
+    def setUp(self):
+        self.prev = os.environ.get("CHECKER_DB")
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        os.environ["CHECKER_DB"] = self.tmp.name
+        from checker.store import reset_ready
+
+        reset_ready()
+
+    def tearDown(self):
+        from checker.store import reset_ready
+
+        reset_ready()
+        if self.prev is None:
+            os.environ.pop("CHECKER_DB", None)
+        else:
+            os.environ["CHECKER_DB"] = self.prev
+        Path(self.tmp.name).unlink(missing_ok=True)
+
+    def test_summary_groups_unsolved_work(self):
+        from checker.store import record_attempt, summarize
+
+        record_attempt("Аня", "sum-two", "fail", 0, 5, "fail", "print(0)")
+        record_attempt("Аня", "sum-two", "fail", 0, 5, "fail", "print(1)")
+        summary = summarize()
+        topic = next(item for item in summary["topics"] if item["topic"] == "ввод-вывод")
+        self.assertGreaterEqual(topic["unsolved"], 1)
+        self.assertIn("weak_topics", summary)
+        self.assertTrue(any(item["topic"] == "ввод-вывод" for item in summary["weak_topics"]))
+        task = next(item for item in summary["hard_tasks"] if item["problem_id"] == "sum-two")
+        self.assertGreaterEqual(task["stuck_students"], 1)
+        self.assertIn("unsolved", topic)
+
+
+if __name__ == "__main__":
+    unittest.main()

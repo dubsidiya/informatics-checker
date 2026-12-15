@@ -687,6 +687,18 @@ body.editor-full .CodeMirror {
   font-family: var(--mono);
   font-size: 13px;
   white-space: pre-wrap;
+  max-height: 280px;
+  overflow: auto;
+}
+.example-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--muted);
+}
+.explain-card.explain-fallback {
+  box-shadow: inset 3px 0 0 var(--warn);
 }
 
 .editor-wrap { display: flex; flex-direction: column; min-height: 560px; }
@@ -931,7 +943,10 @@ body.exam-on .coach { background: var(--info-bg); }
   border-radius: 14px;
   padding: 14px 16px;
 }
-.classroom-card.controls-card { grid-column: 1 / -1; }
+.classroom-card.controls-card,
+.classroom-card.wide { grid-column: 1 / -1; }
+.weak-topic { margin-top: 12px; }
+.weak-topic h4 { margin: 0 0 4px; font-size: 15px; }
 .classroom-card h3 { margin: 0 0 8px; font-size: 16px; }
 .control-board td.ok, .control-review li.ok { color: var(--ok); font-weight: 700; }
 .control-board td.bad, .control-review li.bad { color: var(--bad); font-weight: 700; }
