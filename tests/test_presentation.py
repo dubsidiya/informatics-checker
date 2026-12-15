@@ -112,19 +112,68 @@ class LabelAndHintTests(unittest.TestCase):
 
 class StatementAndExampleTests(unittest.TestCase):
     def test_ege_lines_are_wrapped_without_new_words(self):
-        from checker.statement_lines import _words, break_long_lines
+        from checker.statement_lines import (
+            _FUNCTION_WORDS,
+            _SUBPOINT,
+            _previous_word,
+            _words,
+            awkward_new_breaks,
+            break_long_lines,
+        )
 
-        long_statements = 0
+        long_lines = 0
+        function_breaks = 0
         for problem in all_problems():
             if not problem.id.startswith("ege"):
                 continue
-            for line in problem.statement.splitlines():
-                self.assertLessEqual(len(line), 180, problem.id)
             again = break_long_lines(problem.statement)
+            self.assertEqual(again, problem.statement, problem.id)
             self.assertEqual(_words(again), _words(problem.statement), problem.id)
-            if len(problem.statement) > 180:
-                long_statements += 1
-        self.assertGreater(long_statements, 100)
+            self.assertEqual(awkward_new_breaks(problem.statement, again), [], problem.id)
+            lines = problem.statement.splitlines()
+            for index, line in enumerate(lines):
+                if len(line) > 180:
+                    long_lines += 1
+                if index == 0 or not line or not lines[index - 1]:
+                    continue
+                if _previous_word(lines[index - 1]) in _FUNCTION_WORDS and _SUBPOINT.match(line) is None:
+                    function_breaks += 1
+        # A line with no sentence, step, or table boundary stays long.
+        self.assertGreater(long_lines, 40)
+        self.assertEqual(function_breaks, 0)
+
+    def test_cited_phrases_are_not_split(self):
+        by_id = {problem.id: problem.statement for problem in all_problems()}
+
+        def pairs(problem_id):
+            lines = by_id[problem_id].splitlines()
+            return list(zip(lines, lines[1:]))
+
+        for problem_id in (
+            "ege13-165",
+            "ege13-170",
+            "ege13-177",
+            "ege13-180",
+            "ege13-187",
+            "ege13-191",
+            "ege13-197",
+            "ege13-200",
+            "ege13-202",
+        ):
+            self.assertFalse(
+                any(left.endswith(" в") and right.startswith("этой") for left, right in pairs(problem_id)),
+                problem_id,
+            )
+        self.assertFalse(any(left.endswith(" на") and right == "15." for left, right in pairs("ege17-379")))
+        self.assertFalse(any(left.endswith(" и") and right.startswith("44") for left, right in pairs("ege8-229")))
+        for problem_id in ("ege13-39", "ege13-53"):
+            self.assertFalse(any(right.startswith("–") for _, right in pairs(problem_id)), problem_id)
+        for problem_id, orphan in (
+            ("ege5-414", "числа."),
+            ("ege26-90", "160 185."),
+            ("ege7-130", "цветов."),
+        ):
+            self.assertNotIn(orphan, by_id[problem_id].splitlines(), problem_id)
 
     def test_game_move_example_is_not_the_answer(self):
         problem = get_problem("ege19-95")
