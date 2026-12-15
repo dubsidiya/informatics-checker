@@ -101,8 +101,39 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261215q90", page)
-        self.assertIn("Работа над ошибками", (root / "web" / "teacher.js").read_text(encoding="utf-8"))
+            self.assertIn("v=20261215q91", page)
+        teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
+        self.assertIn("Работа над ошибками", teacher_js)
+        self.assertIn("пар «ученик и задача»", teacher_js)
+        self.assertNotIn("попыток учеников", teacher_js)
+        self.assertIn("Проверяльщик занят другими работами", js)
+        self.assertIn("response.status !== 503", js)
+
+
+class StatementAndExampleTests(unittest.TestCase):
+    def test_ege_lines_are_wrapped_without_new_words(self):
+        from checker.statement_lines import _words, break_long_lines
+
+        long_statements = 0
+        for problem in all_problems():
+            if not problem.id.startswith("ege"):
+                continue
+            for line in problem.statement.splitlines():
+                self.assertLessEqual(len(line), 180, problem.id)
+            again = break_long_lines(problem.statement)
+            self.assertEqual(_words(again), _words(problem.statement), problem.id)
+            if len(problem.statement) > 180:
+                long_statements += 1
+        self.assertGreater(long_statements, 100)
+
+    def test_game_move_example_is_not_the_answer(self):
+        problem = get_problem("ege19-95")
+        samples = open_examples(problem)
+        self.assertTrue(samples)
+        hidden = _norm(problem.tests[0].stdout)
+        self.assertNotEqual(_norm(samples[0]["stdout"]), hidden)
+        self.assertIn("4", samples[0]["stdout"])
+        self.assertNotIn(hidden, samples[0]["stdout"])
 
 
 class ExplanationTests(unittest.TestCase):

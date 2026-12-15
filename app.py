@@ -212,7 +212,15 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self._sema.acquire(blocking=False):
             try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                body = '{"detail":"Проверяльщик занят. Подожди несколько секунд, проверка повторится сама."}'.encode("utf-8")
+                head = (
+                    "HTTP/1.0 503 Service Unavailable\r\n"
+                    "Content-Type: application/json; charset=utf-8\r\n"
+                    "Retry-After: 3\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
+                request.sendall(head + body)
             except OSError:
                 pass
             try:

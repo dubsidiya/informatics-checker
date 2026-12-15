@@ -1552,19 +1552,39 @@ async function check() {
   checkController = controller;
   const timeout = setTimeout(() => controller.abort(), CHECK_WAIT_MS);
   try {
-    const response = await fetch("/api/check", {
-      method: "POST",
-      headers: csrfHeaders(),
-      signal: controller.signal,
-      body: JSON.stringify({
-        problem_id: currentId,
-        code: getCode(),
-      }),
-    });
-    const data = await response.json();
+    let response;
+    let data = {};
+    for (let busy = 0; busy < 4; busy += 1) {
+      if (busy) {
+        const waitSeconds = busy * 2;
+        els.run.textContent = `Занято, жду ${waitSeconds} с…`;
+        setResultOpen(true);
+        els.result.innerHTML = `<div class="banner warn">Проверяльщик занят другими работами. Повторю проверку через ${waitSeconds} с.</div>`;
+        await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+        if (requestGeneration !== checkGeneration) return;
+      }
+      response = await fetch("/api/check", {
+        method: "POST",
+        headers: csrfHeaders(),
+        signal: controller.signal,
+        body: JSON.stringify({
+          problem_id: currentId,
+          code: getCode(),
+        }),
+      });
+      const raw = await response.text();
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        data = {};
+      }
+      if (response.status !== 503) break;
+    }
     if (requestGeneration !== checkGeneration) return;
     if (!response.ok) {
-      throw new Error(data.detail || "Ошибка проверки");
+      throw new Error(data.detail || (response.status === 503
+        ? "Проверяльщик всё ещё занят. Подожди немного и нажми «Повторить проверку»."
+        : "Ошибка проверки"));
     }
     if (data.status === "ok") {
       markSolved(currentId);

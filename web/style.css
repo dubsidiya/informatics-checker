@@ -1160,11 +1160,21 @@ body.exam-on .coach { background: var(--info-bg); }
 }
 
 @media (max-width: 820px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: 1fr; gap: 10px; }
+  .panel { padding: 12px; }
   .editor-keys ul { columns: 1; }
-  .CodeMirror { min-height: 360px; }
-  .page { padding: 16px 12px 80px; }
+  .task-list { max-height: 132px; gap: 4px; }
+  .task-list button { padding: 6px 8px; font-size: 14px; }
+  .task-list small { font-size: 12px; }
+  .editor-wrap { min-height: 0; }
+  #code { min-height: 180px; }
+  .CodeMirror { min-height: 200px; }
+  .explain-card { padding: 10px 12px; margin-bottom: 10px; }
+  .explain-card h3 { font-size: 18px; }
+  .result { margin-top: 10px; }
+  .page { padding: 12px 10px 72px; }
   .editor-bar { flex-wrap: wrap; align-items: start; }
+  .editor-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   #run {
     position: sticky;
     bottom: 12px;

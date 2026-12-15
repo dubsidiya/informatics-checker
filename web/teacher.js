@@ -222,7 +222,7 @@ function renderWorkOnErrors() {
     const taskHtml = tasks.length
       ? `<ul>${tasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · не сдали: ${item.stuck_students} · неудачных попыток: ${item.fails}</li>`).join("")}</ul>`
       : "";
-    return `<section class="weak-topic"><h4>${escapeHtml(topic.topic)}</h4><p class="muted">${topic.solved} сдано · ${topic.unsolved} не сдано из ${topic.attempted} попыток учеников · ${topic.success_rate}% успеха</p>${taskHtml}</section>`;
+    return `<section class="weak-topic"><h4>${escapeHtml(topic.topic)}</h4><p class="muted">${topic.solved} пар сдано · ${topic.unsolved} пар ещё не сдано · всего ${topic.attempted} пар «ученик и задача» · ${topic.success_rate}% успеха</p>${taskHtml}</section>`;
   }).join("");
 }
 
@@ -240,7 +240,7 @@ function renderAnalytics() {
     </article>
     <article class="classroom-card">
       <h3>Темы класса</h3>
-      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано${item.unsolved ? ` · ${item.unsolved} не сдано` : ""} · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
+      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved} из ${item.attempted} пар «ученик и задача» сдано${item.unsolved ? ` · ${item.unsolved} пар ещё нет` : ""} · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Самые сложные задачи</h3>

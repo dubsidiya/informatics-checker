@@ -137,8 +137,160 @@ def _pair_from(text: str) -> str:
     return ""
 
 
+_HEAP_MOVE = re.compile(
+    r"(?:в куче|из кучи|кучу из|куче из)\s+(\d+)\s+камн\w*.{0,180}?получить кучу из\s+([0-9][0-9,\sили]+)",
+    re.IGNORECASE,
+)
+_COMMAND_STEP = re.compile(r"переводит число\s+(\d+)\s+в число\s+(\d+)")
+_TURTLE_STEP = re.compile(
+    r"координатами\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\).{0,120}?в точку\s*\(\s*(-?\d+)\s*,\s*(-?\d+)\s*\)",
+    re.IGNORECASE,
+)
+_NETWORK_STEP = re.compile(
+    r"IP-адрес узла равен\s+([0-9.]+).{0,100}?маска равна\s+([0-9.]+).{0,60}?адрес сети равен\s+([0-9.]+)",
+    re.IGNORECASE,
+)
+_STAR_STEP = re.compile(
+    r"строки из\s+(\d+)\s+идущих подряд символов «\*» будет добавлено\s+(\d+)"
+)
+_BINARY_STEP = re.compile(r"двоичная запись числа\s+(\d+)\s+будет преобразована в\s+(\d+)")
+_DIV_STEP = re.compile(r"(\d+)\s*//\s*(\d+)\s*=\s*(\d+)")
+_DOUBLE_STEP = re.compile(
+    r"в куче было\s+(\d+)\s+камн\w*.{0,40}?Петя удвоит",
+    re.IGNORECASE,
+)
+_TRIPLE_STEP = re.compile(
+    r"в куче было\s+(\d+)\s+камн\w*.{0,40}?Петя утроит",
+    re.IGNORECASE,
+)
+_HALF_STEP = re.compile(
+    r"в куче\s+(\d+)\s+камн\w*,\s*тогда можно убрать половину или только три камня",
+    re.IGNORECASE,
+)
+_PILES_STEP = re.compile(
+    r"первой куче\s+(\d+)\s+камн\w*,\s*во второй\s+(\d+),\s*а в третьей\s+(\d+)",
+    re.IGNORECASE,
+)
+_WORD_LIST = re.compile(r"(?:^|\s)(\d+)\.\s+([А-ЯЁ]{3,})")
+
+_MOVE_NOTE = "Так условие показывает один ход. Это не ответ задания, скрытый ответ не приводим."
+
+
+def _digits(text: str) -> str:
+    return " ".join(re.findall(r"\d+", text))
+
+
+def _consider(found: list[dict[str, str]], problem: Problem, stdin: str, stdout: str, note: str) -> None:
+    if not _norm(stdout) or _leaks(problem, stdin, stdout):
+        return
+    found.append(_row(stdin, stdout, note))
+
+
+def _illustrations(problem: Problem, statement: str, found: list[dict[str, str]]) -> None:
+    """Worked fragments written in the statement, never the stored answer."""
+    move = _HEAP_MOVE.search(statement)
+    if move:
+        _consider(found, problem, move.group(1), _digits(move.group(2)), _MOVE_NOTE)
+    doubled = _DOUBLE_STEP.search(statement)
+    if doubled:
+        _consider(
+            found,
+            problem,
+            doubled.group(1),
+            "игра закончилась",
+            "Условие так показывает удваивающий ход из этой кучи. Это не ответ задания.",
+        )
+    tripled = _TRIPLE_STEP.search(statement)
+    if tripled:
+        _consider(
+            found,
+            problem,
+            tripled.group(1),
+            "игра закончилась",
+            "Условие так показывает утраивающий ход из этой кучи. Это не ответ задания.",
+        )
+    half = _HALF_STEP.search(statement)
+    if half:
+        stones = int(half.group(1))
+        _consider(found, problem, str(stones), f"{stones // 2} {stones - 3}", _MOVE_NOTE)
+    piles = _PILES_STEP.search(statement)
+    if piles:
+        _consider(
+            found,
+            problem,
+            " ".join(piles.groups()),
+            "ход меняет одну кучу",
+            "Условие так обозначает позицию из трёх куч. Это не ответ задания.",
+        )
+    step = _COMMAND_STEP.search(statement)
+    if step:
+        _consider(
+            found,
+            problem,
+            step.group(1),
+            step.group(2),
+            "Так условие показывает одну команду исполнителя. Это не число программ.",
+        )
+    turtle = _TURTLE_STEP.search(statement)
+    if turtle:
+        _consider(
+            found,
+            problem,
+            f"{turtle.group(1)} {turtle.group(2)}",
+            f"{turtle.group(3)} {turtle.group(4)}",
+            "Так условие показывает одну команду Чертёжника. Это не ответ задачи.",
+        )
+    network = _NETWORK_STEP.search(statement)
+    if network:
+        _consider(
+            found,
+            problem,
+            f"{network.group(1)} {network.group(2)}",
+            network.group(3),
+            "Так условие объясняет адрес сети для другого узла. Это не ответ задачи.",
+        )
+    stars = _STAR_STEP.search(statement)
+    if stars:
+        _consider(
+            found,
+            problem,
+            stars.group(1),
+            stars.group(2),
+            "Так условие показывает программу на короткой строке. Это не ответ задачи.",
+        )
+    binary = _BINARY_STEP.search(statement)
+    if binary:
+        _consider(
+            found,
+            problem,
+            binary.group(1),
+            binary.group(2),
+            "Так условие показывает преобразование записи. Искомое N другое и скрыто.",
+        )
+    divided = _DIV_STEP.search(statement)
+    if divided:
+        _consider(
+            found,
+            problem,
+            f"{divided.group(1)} {divided.group(2)}",
+            divided.group(3),
+            "Так условие объясняет // и %. Это не значение F(n) задачи.",
+        )
+    listed = _WORD_LIST.findall(statement)
+    if len(listed) >= 2:
+        for index, word in listed[:2]:
+            _consider(
+                found,
+                problem,
+                index,
+                word,
+                "Начало списка слов из условия. Номер искомого слова скрыт.",
+            )
+
+
 def _from_statement(problem: Problem) -> list[dict[str, str]]:
     statement = problem.statement or ""
+    flat = re.sub(r"\s+", " ", statement)
     found: list[dict[str, str]] = []
     head = _SAMPLE_HEAD.search(statement)
     if head:
@@ -153,7 +305,8 @@ def _from_statement(problem: Problem) -> list[dict[str, str]]:
                     "Открытый пример из условия. Скрытый файл или полный тест не показан.",
                 )
             )
-    for left, right in _ALGORITHM.findall(statement):
+    _illustrations(problem, flat, found)
+    for left, right in _ALGORITHM.findall(flat):
         if _leaks(problem, left, right):
             continue
         found.append(
@@ -174,7 +327,7 @@ def _from_statement(problem: Problem) -> list[dict[str, str]]:
                 "Короткий набор из условия. Ответ полного файла скрыт.",
             )
         )
-    arrow = _ARROW.search(statement)
+    arrow = _ARROW.search(flat)
     if arrow and not _leaks(problem, arrow.group(1), arrow.group(2)):
         found.append(
             _row(
@@ -183,7 +336,7 @@ def _from_statement(problem: Problem) -> list[dict[str, str]]:
                 "Короткий пример из условия. Скрытая проверка использует другие данные.",
             )
         )
-    sample = _FORMAT_SAMPLE.search(statement)
+    sample = _FORMAT_SAMPLE.search(flat)
     if sample and not _leaks(problem, sample.group(1), sample.group(2)):
         found.append(
             _row(
@@ -192,7 +345,7 @@ def _from_statement(problem: Problem) -> list[dict[str, str]]:
                 "Так условие объясняет формат записи. Это не ответ задачи.",
             )
         )
-    mask = _MASK.search(statement)
+    mask = _MASK.search(flat)
     if mask and not _leaks(problem, mask.group(1), f"{mask.group(2)} {mask.group(3)}"):
         found.append(
             _row(
