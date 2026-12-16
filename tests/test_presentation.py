@@ -146,7 +146,7 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261216q94", page)
+            self.assertIn("v=20261216q95", page)
         teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
         self.assertIn("Работа над ошибками", teacher_js)
         self.assertIn("пар «ученик и задача»", teacher_js)
@@ -160,7 +160,14 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertNotIn("не откроет этот прогресс, пока сессия", js)
         self.assertIn("спросить у учителя", js)
         self.assertIn("response.status === 403", js)
+        self.assertIn("response.status === 429", js)
+        self.assertIn("ignoredRecoveryCode", js)
         self.assertIn("текущей историей", js)
+        control_js = (root / "web" / "control.js").read_text(encoding="utf-8")
+        self.assertIn("response.status === 429", control_js)
+        self.assertIn("showControlCodeNote", control_js)
+        self.assertIn("Контрольная идёт с текущей историей.", control_js)
+        self.assertNotIn('setStatus("Введённый код не подошёл', control_js)
         app = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("retry_after=3", app)
 

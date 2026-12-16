@@ -24,6 +24,9 @@ const PY_WORDS = ["False", "None", "True", "and", "as", "assert", "break", "clas
 
 let csrf = "";
 let signedInName = "";
+let ignoredRecoveryCode = "";
+let acceptedRecoveryCode = "";
+let recoveryHoldUntil = 0;
 let token = "";
 let tasks = [];
 let current = 0;
@@ -69,6 +72,15 @@ function headers() {
 
 function setStatus(text) {
   els.status.textContent = text || "";
+}
+
+function showControlCodeNote(sentence) {
+  const line = document.getElementById("personal-code");
+  if (!line) return;
+  line.classList.remove("hidden");
+  if (!line.textContent.includes(sentence)) {
+    line.textContent = `${line.textContent ? `${line.textContent} ` : ""}${sentence}`.trim();
+  }
 }
 
 function draftStorageKey() {
@@ -416,6 +428,16 @@ async function ensureSession() {
   const codeField = document.getElementById("student-code");
   const code = codeField ? codeField.value.trim() : "";
   const liveHere = signedInName === name && Boolean(csrf || readCookie("student_csrf"));
+  if (liveHere && !code) return true;
+  if (liveHere && code && code === acceptedRecoveryCode) return true;
+  if (liveHere && code && code === ignoredRecoveryCode) {
+    showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+    return true;
+  }
+  if (liveHere && code && Date.now() < recoveryHoldUntil) {
+    showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+    return true;
+  }
   const response = await fetch("/api/student/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -423,13 +445,17 @@ async function ensureSession() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (liveHere && response.status === 403) {
-      setStatus("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+    if (liveHere && (response.status === 403 || response.status === 429)) {
+      if (response.status === 403 && code) ignoredRecoveryCode = code;
+      if (response.status === 429) recoveryHoldUntil = Date.now() + 60 * 1000;
+      showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
       return true;
     }
     setStatus(data.detail || "Не удалось записать имя.");
     return false;
   }
+  if (code && code === ignoredRecoveryCode) ignoredRecoveryCode = "";
+  acceptedRecoveryCode = code;
   csrf = data.csrf || readCookie("student_csrf");
   signedInName = data.student || name;
   localStorage.setItem("student", name);

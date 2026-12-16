@@ -398,6 +398,9 @@ async function joinTypedClass() {
   showAssigned(data.assigned, data.class);
 }
 
+let ignoredRecoveryCode = "";
+let recoveryHoldUntil = 0;
+
 function noteRejectedCode() {
   if (!els.personalCode) return;
   els.personalCode.classList.remove("hidden");
@@ -412,6 +415,16 @@ async function ensureSession() {
   if (!name) return false;
   const code = typedRecoveryCode();
   const liveHere = sessionName === name && Boolean(studentCsrf || readCookie("student_csrf"));
+  if (liveHere && code && code === ignoredRecoveryCode) {
+    noteRejectedCode();
+    await joinTypedClass();
+    return true;
+  }
+  if (liveHere && code && Date.now() < recoveryHoldUntil) {
+    noteRejectedCode();
+    await joinTypedClass();
+    return true;
+  }
   if (liveHere && sessionCode === code) {
     await joinTypedClass();
     return true;
@@ -423,13 +436,16 @@ async function ensureSession() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (liveHere && response.status === 403) {
+    if (liveHere && (response.status === 403 || response.status === 429)) {
+      if (response.status === 403 && code) ignoredRecoveryCode = code;
+      if (response.status === 429) recoveryHoldUntil = Date.now() + 60 * 1000;
       noteRejectedCode();
       await joinTypedClass();
       return true;
     }
     throw new Error(data.detail || "Не удалось сохранить имя");
   }
+  if (code && code === ignoredRecoveryCode) ignoredRecoveryCode = "";
   sessionName = data.student || name;
   sessionCode = code;
   studentCsrf = data.csrf || readCookie("student_csrf");
