@@ -232,9 +232,9 @@ def _one_number_facts(facts: CodeFacts, problem: Problem, outcome: Outcome) -> l
         compact = re.sub(r"\s+", "", facts.source)
         if got_n == -1 and ("else-1" in compact or "else:-1" in compact):
             return []
-        return [hint("Не тот знак", "Модуль совпал, знак нет. Замени вычитание на сложение или оберни разность в abs.", weight=88)]
+        return [hint("Не тот знак", "Модуль совпал, знак нет. В условии нужен модуль или другое действие?", weight=88)]
     if abs(got_n - exp_n) == 1 and _range_misses_end(facts.source):
-        return [hint("Ошибка на единицу", "В range не вошло последнее значение: допиши + 1 к концу.", weight=86)]
+        return [hint("Ошибка на единицу", "Последнее значение не вошло. Правый конец range включает его?", weight=86)]
     if exp_n != 0 and (got_n == 2 * exp_n or exp_n == 2 * got_n):
         return [hint("Ответ в два раза больше или меньше", "Дважды учли элемент или делят не ту величину.", weight=84)]
     if facts.true_div and not facts.floor_div and "integer" in " ".join(problem.tags):

@@ -475,12 +475,23 @@ def _ege2(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[in
     src = facts.source
     compact = re.sub(r"\s+", "", src)
     arrows = problem.statement.split("Импликация")[0].count("→")
-    if arrows and src.count("<=") < arrows:
-        found.append(hint(
-            "Импликация записана как равенство",
-            "Замени `==` на `<=`. p → q пишется `p <= q`: у False значение 0, у True значение 1.",
-            weight=97,
-        ))
+    code = re.sub(r"(?m)#.*", "", src)
+    returns = " ".join(re.findall(r"return\s+([^\n]+)", code))
+    formula = returns or code
+    strict = formula.replace("<=", "")
+    if arrows and formula.count("<=") < arrows:
+        if "==" in formula and "<" not in strict:
+            found.append(hint(
+                "Импликация записана как равенство",
+                "В коде импликация записана через `==`. p → q в Python — это `p <= q`: сравнение или равенство просит условие?",
+                weight=97,
+            ))
+        elif "<" in strict:
+            found.append(hint(
+                "Сравнение строже, чем в импликации",
+                "Импликация p → q в Python обычно пишется `p <= q`. Сейчас в формуле стоит строгое `<`. Условие просит «не больше» или строгое «меньше»?",
+                weight=97,
+            ))
     if "∨" in problem.statement and " or " not in src and " and " in src:
         found.append(hint(
             "В формуле ∨ записана как and",

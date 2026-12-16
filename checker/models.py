@@ -43,23 +43,9 @@ class Problem:
     archive_ref: str = ""
 
     def public_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "title": self.title,
-            "level": self.level,
-            "topic": self.topic,
-            "statement": self.statement,
-            "input_format": self.input_format,
-            "output_format": self.output_format,
-            "tags": self.tags,
-            "provenance": self.provenance,
-            "author_created": self.author_created,
-            "mistake_hints": self.mistake_hints,
-            "fast_path": self.fast_path,
-            "archive_ref": self.archive_ref,
-            "examples": [asdict(item) for item in self.examples],
-            "files": [{"name": item.rsplit("/", 1)[-1]} for item in self.files],
-        }
+        from checker.presentation import present_problem
+
+        return present_problem(self)
 
     def files_for(self, case: TestCase) -> list[str]:
         if case.file:

@@ -45,6 +45,8 @@ from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 import checker.store as attempt_store
 from checker.store import (
+    build_class_control,
+    create_class,
     create_student_session,
     create_teacher_session,
     export_attempts,
@@ -55,6 +57,8 @@ from checker.store import (
     get_teacher_session,
     import_journal,
     init_store,
+    join_class,
+    list_classes,
     restore_backup_json,
     latest_attempt,
     latest_control_records,
@@ -78,6 +82,8 @@ from checker.store import (
     revoke_teacher_session,
     start_exam,
     student_progress,
+    student_resume,
+    student_trend,
     summarize,
     update_exam,
 )
@@ -212,7 +218,15 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self._sema.acquire(blocking=False):
             try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                body = '{"detail":"Проверяльщик занят. Подожди несколько секунд, проверка повторится сама."}'.encode("utf-8")
+                head = (
+                    "HTTP/1.0 503 Service Unavailable\r\n"
+                    "Content-Type: application/json; charset=utf-8\r\n"
+                    "Retry-After: 3\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
+                request.sendall(head + body)
             except OSError:
                 pass
             try:
@@ -851,7 +865,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             exam = live_exam(session["student_id"])
             progress = student_progress(session["student"], student_id=session["student_id"])
-            self._send_json({"ok": True, "student": session["student"], "exam": exam, "progress": progress}, head=method == "HEAD")
+            resume = student_resume(session["student_id"])
+            self._send_json(
+                {
+                    "ok": True,
+                    "student": session["student"],
+                    "exam": exam,
+                    "progress": progress,
+                    "recovery_code": resume.get("recovery_code") or "",
+                    "class": resume.get("class"),
+                    "assigned": resume.get("assigned"),
+                },
+                head=method == "HEAD",
+            )
             return
         if path.startswith("/api/problems/") and "/file" in path:
             rest = path.removeprefix("/api/problems/")
@@ -904,6 +930,19 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/teacher/me":
             teacher = self._teacher()
             self._send_json({"ok": bool(teacher), "practice": practice_open()}, head=method == "HEAD")
+            return
+        if path == "/api/teacher/classes":
+            if not self._teacher():
+                self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
+                return
+            self._send_json({"classes": list_classes()}, head=method == "HEAD")
+            return
+        if path == "/api/teacher/trend":
+            if not self._teacher():
+                self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
+                return
+            student_id = (query.get("student_id") or [""])[0]
+            self._send_json(student_trend(student_id), head=method == "HEAD")
             return
         if path == "/api/teacher/summary":
             if method == "HEAD":
@@ -1141,20 +1180,132 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
                 raw_name = payload.get("student", "")
+                raw_code = payload.get("code", "")
             except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
                 self._send_json({"detail": "Некорректный запрос"}, 400)
                 return
             if not isinstance(raw_name, str) or not raw_name.strip():
                 self._send_json({"detail": "Напиши своё имя сверху, чтобы учитель увидел работу."}, 400)
                 return
-            session = create_student_session(raw_name, self._cfg().session_hours)
+            if raw_code and not isinstance(raw_code, str):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            if isinstance(raw_code, str) and raw_code.strip():
+                if not _RATE.allow(f"code:{self._client_ip()}", 12):
+                    bump("http_429")
+                    self._send_json({"detail": "Слишком много попыток с кодом. Подожди минуту."}, 429)
+                    return
+            try:
+                session = create_student_session(raw_name, self._cfg().session_hours, recovery_code=raw_code or None)
+            except ValueError as exc:
+                if str(exc) == "code":
+                    self._send_json(
+                        {"detail": "Код не подходит к этому имени. Чужой прогресс так не открывается."},
+                        403,
+                    )
+                    return
+                self._send_json({"detail": "Напиши своё имя сверху, чтобы учитель увидел работу."}, 400)
+                return
             self._send_json(
-                {"ok": True, "student": session["student"], "csrf": session["csrf"]},
+                {
+                    "ok": True,
+                    "student": session["student"],
+                    "csrf": session["csrf"],
+                    "recovery_code": session.get("recovery_code") or "",
+                },
                 cookies=[
                     ("student", session["token"], True),
                     ("student_csrf", session["csrf"], False),
                 ],
             )
+            return
+
+        if path == "/api/student/class":
+            session = self._student()
+            if not session:
+                self._send_json({"detail": "Сначала укажи имя."}, 401)
+                return
+            if not self._csrf_ok(session["csrf_hash"]):
+                self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
+                return
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+                class_code = payload.get("code", "")
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            if not isinstance(class_code, str) or not class_code.strip():
+                self._send_json({"detail": "Напиши код группы."}, 400)
+                return
+            try:
+                group = join_class(session["student_id"], class_code)
+            except ValueError:
+                self._send_json({"detail": "Такой группы нет."}, 404)
+                return
+            resume = student_resume(session["student_id"])
+            self._send_json({"ok": True, "class": group, "assigned": resume.get("assigned")})
+            return
+
+        if path == "/api/teacher/classes":
+            teacher = self._teacher()
+            if not teacher:
+                self._send_json({"detail": "Нужен вход учителя"}, 401)
+                return
+            if not self._csrf_ok(teacher["csrf_hash"]):
+                self._send_json({"detail": "Нужен вход учителя"}, 403)
+                return
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+                class_name = payload.get("name", "")
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            if not isinstance(class_name, str) or not class_name.strip():
+                self._send_json({"detail": "Напиши название группы."}, 400)
+                return
+            try:
+                created = create_class(class_name)
+            except ValueError:
+                self._send_json({"detail": "Напиши название группы."}, 400)
+                return
+            self._send_json({"ok": True, "class": created, "classes": list_classes()})
+            return
+
+        if path == "/api/teacher/controls":
+            teacher = self._teacher()
+            if not teacher:
+                self._send_json({"detail": "Нужен вход учителя"}, 401)
+                return
+            if not self._csrf_ok(teacher["csrf_hash"]):
+                self._send_json({"detail": "Нужен вход учителя"}, 403)
+                return
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            class_id = payload.get("class_id", "")
+            topic = payload.get("topic", "")
+            level = payload.get("level", "")
+            size = payload.get("size", 6)
+            if not isinstance(class_id, str) or not isinstance(topic, str) or not isinstance(level, str):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            if isinstance(size, bool) or not isinstance(size, int):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            try:
+                paper = build_class_control(class_id, topic, level, size)
+            except ValueError as exc:
+                reason = str(exc)
+                if reason == "empty":
+                    self._send_json({"detail": "В этом срезе нет задач."}, 404)
+                elif reason == "class":
+                    self._send_json({"detail": "Группа не найдена."}, 404)
+                else:
+                    self._send_json({"detail": "Выбери тему или уровень."}, 400)
+                return
+            self._send_json({"ok": True, "control": paper, "classes": list_classes()})
             return
 
         if path == "/api/student/logout":
@@ -1422,7 +1573,11 @@ class Handler(SimpleHTTPRequestHandler):
             acquired = _gate().acquire(timeout=self._cfg().grade_queue_timeout)
             if not acquired:
                 bump("http_503")
-                self._send_json({"detail": "Проверяльщик сейчас занят. Подожди несколько секунд."}, 503)
+                self._send_json(
+                    {"detail": "Проверяльщик сейчас занят. Подожди несколько секунд."},
+                    503,
+                    retry_after=3,
+                )
                 return
             try:
                 wall = self._cfg().grade_wall_seconds
@@ -1540,6 +1695,7 @@ class Handler(SimpleHTTPRequestHandler):
         cookie_age: int | None = None,
         head: bool = False,
         close: bool = False,
+        retry_after: int | None = None,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -1548,6 +1704,8 @@ class Handler(SimpleHTTPRequestHandler):
         self._security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if retry_after is not None:
+            self.send_header("Retry-After", str(int(retry_after)))
         if close:
             self.send_header("Connection", "close")
         age = cookie_age if cookie_age is not None else 60 * 60 * self._cfg().session_hours

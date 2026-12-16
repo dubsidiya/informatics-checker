@@ -2125,7 +2125,7 @@
   },
   {
     "id": "ege26-197",
-    "source": "with open('26-197.txt') as F:\n    N = int(F.readline())\n    data = [int(s) for s in F]\n\ndata = sorted(set(data))\nm = len(data)\nlength = [0] * m\nsuffix = [0] * (m + 1)\nfor i in range(m - 1, -1, -1):\n    need = data[i] + 8\n    lo = i + 1\n    hi = m\n    while lo < hi:\n        mid = (lo + hi) // 2\n        if data[mid] >= need:\n            hi = mid\n        else:\n            lo = mid + 1\n    length[i] = 1 + (suffix[lo] if lo < m else 0)\n    suffix[i] = max(length[i], suffix[i + 1])\n\nbest = max(length)\nsmallest = max(data[i] for i in range(m) if length[i] == best)\nprint(best, smallest)\n"
+    "source": "with open('26-197.txt') as F:\n    N = int(F.readline())\n    data = [int(s) for s in F]\n\ndata.sort(reverse=True)\nnxt = [N] * N\nj = 0\nfor i in range(N):\n    if j < i + 1:\n        j = i + 1\n    while j < N and data[i] - data[j] < 8:\n        j += 1\n    nxt[i] = j\n\nlength = [1] * N\nending = data[:]\nfor i in range(N - 1, -1, -1):\n    j = nxt[i]\n    if j < N:\n        length[i] = length[j] + 1\n        ending[i] = ending[j]\n\nbest_count = best_d = 0\nfor count, end in zip(length, ending):\n    if count > best_count or (count == best_count and end > best_d):\n        best_count = count\n        best_d = end\nprint(best_count, best_d)\n"
   },
   {
     "id": "ege26-198",

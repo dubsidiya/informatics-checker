@@ -3,6 +3,7 @@ const board = document.getElementById("board");
 const stats = document.getElementById("stats");
 const grid = document.getElementById("grid");
 const attemptBox = document.getElementById("attempt");
+const trendBox = document.getElementById("trend");
 const logout = document.getElementById("logout");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
@@ -21,6 +22,8 @@ let problems = [];
 let summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
 let solutionViews = [];
 let topicFilter = "все";
+let classFilter = "";
+let groups = [];
 let colMode = "attempted";
 let period = "all";
 let query = "";
@@ -154,6 +157,49 @@ function showLogin() {
   logout.classList.add("hidden");
 }
 
+function renderGroups() {
+  const box = document.getElementById("groups");
+  const classSelect = document.getElementById("control-class");
+  const topicSelect = document.getElementById("control-topic");
+  const boardClass = document.getElementById("board-class");
+  if (classSelect) {
+    classSelect.innerHTML = groups.length
+      ? groups.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")
+      : `<option value="">Сначала создай группу</option>`;
+  }
+  if (topicSelect && problems.length && !topicSelect.options.length) {
+    const topics = [...new Set(problems.map((item) => item.topic))];
+    topicSelect.innerHTML = [`<option value="">любая</option>`]
+      .concat(topics.map((topic) => `<option value="${escapeHtml(topic)}">${escapeHtml(topic)}</option>`))
+      .join("");
+  }
+  if (boardClass) {
+    const current = classFilter;
+    boardClass.innerHTML = `<option value="">Все группы</option>${groups.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+    boardClass.value = current;
+  }
+  if (!box) return;
+  if (!groups.length) {
+    box.innerHTML = `<p class="muted">Групп пока нет.</p>`;
+    return;
+  }
+  box.innerHTML = groups.map((item) => {
+    const people = item.members.length
+      ? item.members.map((member) => escapeHtml(member.name)).join(", ")
+      : "пока никто не ввёл код";
+    const paper = item.control
+      ? `<p class="muted">${escapeHtml(item.control.title)} · ${item.control.problem_ids.length} задач</p>`
+      : "";
+    return `<article class="classroom-card"><h3>${escapeHtml(item.name)}</h3><p>Код группы: <b>${escapeHtml(item.join_code)}</b></p><p class="muted">${people}</p>${paper}</article>`;
+  }).join("");
+}
+
+async function loadGroups() {
+  const data = await api("/api/teacher/classes");
+  groups = data.classes || [];
+  renderGroups();
+}
+
 async function showBoard() {
   loginPanel.classList.add("hidden");
   board.classList.remove("hidden");
@@ -162,6 +208,7 @@ async function showBoard() {
   fillTopicFilter();
   const me = await api("/api/teacher/me");
   renderPractice(me.practice !== false);
+  await loadGroups();
   await loadSummary();
   boardSearch.focus();
 }
@@ -176,6 +223,11 @@ async function loadSummary() {
 function roster() {
   const q = query.trim().toLowerCase();
   let students = summary.students.filter((item) => inPeriod(item.last_ts));
+  if (classFilter) {
+    const group = groups.find((item) => item.id === classFilter);
+    const ids = new Set((group && group.members ? group.members : []).map((item) => item.id));
+    students = students.filter((item) => ids.has(item.id));
+  }
   if (!q) return students;
   const nameHits = students.filter((item) => item.name.toLowerCase().includes(q));
   if (nameHits.length) return nameHits;
@@ -208,6 +260,24 @@ function renderStats() {
   renderClassroom();
 }
 
+function renderWorkOnErrors() {
+  const topics = (summary.weak_topics && summary.weak_topics.length)
+    ? summary.weak_topics
+    : (summary.topics || []).filter((item) => item.unsolved).slice().sort((a, b) => (b.unsolved || 0) - (a.unsolved || 0));
+  const hard = summary.hard_tasks || [];
+  const shown = topics.filter((item) => item.unsolved).slice(0, 6);
+  if (!shown.length) {
+    return `<p class="muted">Пока нет тем, где ученики застряли.</p>`;
+  }
+  return shown.map((topic) => {
+    const tasks = hard.filter((item) => item.topic === topic.topic && item.stuck_students).slice(0, 4);
+    const taskHtml = tasks.length
+      ? `<ul>${tasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · не сдали: ${item.stuck_students} · неудачных попыток: ${item.fails}</li>`).join("")}</ul>`
+      : "";
+    return `<section class="weak-topic"><h4>${escapeHtml(topic.topic)}</h4><p class="muted">${topic.solved} пар сдано · ${topic.unsolved} пар ещё не сдано · всего ${topic.attempted} пар «ученик и задача» · ${topic.success_rate}% успеха</p>${taskHtml}</section>`;
+  }).join("");
+}
+
 function renderAnalytics() {
   const box = document.getElementById("analytics");
   if (!box) return;
@@ -215,13 +285,18 @@ function renderAnalytics() {
   const inactive = (summary.inactive || []).slice(0, 8);
   const hardTasks = (summary.hard_tasks || []).slice(0, 8);
   box.innerHTML = `
+    <article class="classroom-card wide">
+      <h3>Работа над ошибками</h3>
+      <p class="muted">Темы, где есть несданные задачи, и сами эти задачи. Нажми задачу, чтобы найти её в журнале.</p>
+      ${renderWorkOnErrors()}
+    </article>
     <article class="classroom-card">
       <h3>Темы класса</h3>
-      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
+      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved} из ${item.attempted} пар «ученик и задача» сдано${item.unsolved ? ` · ${item.unsolved} пар ещё нет` : ""} · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Самые сложные задачи</h3>
-      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${item.success_rate}% успеха · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
+      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${escapeHtml(item.topic || "")} · ${item.stuck_students || 0} не сдали · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Нет активности 45+ минут</h3>
@@ -277,6 +352,10 @@ function problemTitle(id) {
   return problems.find((item) => item.id === id)?.title || id;
 }
 
+function problemTopic(id) {
+  return problems.find((item) => item.id === id)?.topic || "";
+}
+
 function renderClassroom() {
   const box = document.getElementById("classroom");
   if (!box) return;
@@ -287,7 +366,7 @@ function renderClassroom() {
     ? `<ul>${live.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`).join("")}</ul>`
     : `<p class="muted">Сейчас никто не пишет зачёт.</p>`;
   const stuckHtml = stuck.length
-    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
+    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTopic(item.problem_id))} · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
     : `<p class="muted">Нет учеников с тремя и больше неудачами на одной задаче.</p>`;
   const views = solutionViews.filter((item) => inPeriod(item.ts)).slice(0, 12);
   const viewsHtml = views.length
@@ -412,7 +491,7 @@ function renderGrid() {
       return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
+      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small>${student.recovery_code ? `<small>код ${escapeHtml(student.recovery_code)}</small>` : ""}${student.id ? `<button type="button" class="ghost-link trend-link" data-trend="${escapeHtml(student.id)}" data-student="${escapeHtml(student.name)}">ход</button>` : ""}</th>
       ${cells}
     </tr>`;
   }).join("");
@@ -549,6 +628,64 @@ function startAuto() {
 
 loginForm.addEventListener("submit", doLogin);
 
+const classForm = document.getElementById("class-form");
+if (classForm) {
+  classForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = document.getElementById("class-name").value.trim();
+    try {
+      await api("/api/teacher/classes", { method: "POST", body: JSON.stringify({ name }) });
+      document.getElementById("class-name").value = "";
+      await loadGroups();
+    } catch (error) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = error.message;
+      }
+    }
+  });
+}
+
+const controlForm = document.getElementById("control-form");
+if (controlForm) {
+  controlForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const classId = document.getElementById("control-class").value;
+    const topic = document.getElementById("control-topic").value;
+    const level = document.getElementById("control-level").value;
+    const size = Number(document.getElementById("control-size").value || 6);
+    if (!topic && !level) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = "Выбери тему или уровень.";
+      }
+      return;
+    }
+    try {
+      await api("/api/teacher/controls", {
+        method: "POST",
+        body: JSON.stringify({ class_id: classId, topic, level, size }),
+      });
+      await loadGroups();
+    } catch (error) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = error.message;
+      }
+    }
+  });
+}
+
+const boardClass = document.getElementById("board-class");
+if (boardClass) {
+  boardClass.addEventListener("change", () => {
+    classFilter = boardClass.value || "";
+    renderStats();
+    renderGrid();
+    renderClassroom();
+  });
+}
+
 if (practiceToggle) {
   practiceToggle.addEventListener("click", async () => {
     practiceToggle.disabled = true;
@@ -595,7 +732,47 @@ grid.addEventListener("keydown", (event) => {
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
+async function openTrend(studentId, studentName) {
+  if (!trendBox || !studentId) return;
+  trendBox.classList.remove("hidden");
+  trendBox.innerHTML = `<p class="muted">Считаю ход ${escapeHtml(studentName || "ученика")}…</p>`;
+  let data;
+  try {
+    data = await api(`/api/teacher/trend?student_id=${encodeURIComponent(studentId)}`);
+  } catch {
+    trendBox.innerHTML = `<p class="muted">Ход ученика сейчас не открылся.</p>`;
+    return;
+  }
+  if (!data || !data.ok) {
+    trendBox.innerHTML = `<p class="muted">Для этого ученика ход пока не собрался.</p>`;
+    return;
+  }
+  const days = (data.days || []).map((day) =>
+    `<li>${escapeHtml(day.date)}: ${ruPlural(day.attempts, "попытка", "попытки", "попыток")}, сдано за день ${day.passed}, всего решено ${day.solved}</li>`
+  ).join("");
+  const topics = (data.topics || []).map((item) =>
+    `<li>${escapeHtml(item.topic)} — ${ruPlural(item.fails, "неудача", "неудачи", "неудач")}</li>`
+  ).join("");
+  const tasks = (data.tasks || []).map((item) =>
+    `<li>${escapeHtml(item.title)} <small>${escapeHtml(item.topic)}</small> — ${ruPlural(item.fails, "неудача", "неудачи", "неудач")}</li>`
+  ).join("");
+  trendBox.innerHTML = `
+    <p class="eyebrow">Ход ученика</p>
+    <h2>${escapeHtml(data.name || studentName || "")}</h2>
+    <p class="muted">Попыток ${data.attempts}, решено задач ${data.solved}. Группы, контрольные и код в журнале на месте.</p>
+    <div class="trend-columns">
+      <div><h3>По дням</h3><ul>${days || "<li>Попыток ещё нет.</li>"}</ul></div>
+      <div><h3>Темы с ошибками</h3><ul>${topics || "<li>Неудачных тем нет.</li>"}</ul></div>
+      <div><h3>Задачи с ошибками</h3><ul>${tasks || "<li>Неудачных задач нет.</li>"}</ul></div>
+    </div>`;
+}
+
 grid.addEventListener("click", (event) => {
+  const trend = event.target.closest("[data-trend]");
+  if (trend) {
+    openTrend(trend.dataset.trend, trend.dataset.student);
+    return;
+  }
   const name = event.target.closest("th.name-col[data-student]");
   if (name) {
     query = name.dataset.student || "";
@@ -672,6 +849,7 @@ document.addEventListener("click", findProblemFrom);
 boardRefresh.addEventListener("click", async () => {
   boardRefresh.disabled = true;
   try {
+    await loadGroups();
     await loadSummary();
     if (openCell) {
       await openAttempt(openCell.student, openCell.problemId, openCell.attemptId, openCell.studentId);

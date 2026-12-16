@@ -118,52 +118,15 @@ def _get_or_create_student(conn: sqlite3.Connection, name: str) -> str:
     return _insert_student(conn, display, normalised)
 
 
-def _live_session_exists(conn: sqlite3.Connection, student_id: str) -> bool:
-    now = time.time()
-    row = conn.execute(
-        """
-        SELECT 1 FROM student_sessions
-        WHERE student_id = ? AND revoked_at IS NULL AND expires_at > ?
-        LIMIT 1
-        """,
-        (student_id, now),
-    ).fetchone()
-    return row is not None
-
-
 def _student_for_login(conn: sqlite3.Connection, name: str) -> str:
-    """Give each live session its own identity when two pupils share a name.
+    """A name alone always starts a new identity.
 
-    A returning pupil whose previous session has expired reuses that identity.
-    A second pupil who logs in while the first session is still live gets a
-    new row, so their progress does not overwrite the first.
+    An existing history is opened from a new browser only with the personal
+    code. The browser that is already signed in keeps its cookie, and the
+    teacher can read the code from the cabinet if the pupil lost it.
     """
-    display, normalised = _normalise_name(name)
-    rows = conn.execute(
-        """
-        SELECT id FROM students
-        WHERE normalized_name = ?
-        ORDER BY created_at ASC, id ASC
-        """,
-        (normalised,),
-    ).fetchall()
-    ids = [str(row["id"]) for row in rows]
-    if any(_live_session_exists(conn, sid) for sid in ids):
-        return _insert_student(conn, display, normalised)
-    if not ids:
-        return _insert_student(conn, display, normalised)
-    qmarks = ",".join("?" * len(ids))
-    recent = conn.execute(
-        f"""
-        SELECT student_id FROM attempts
-        WHERE student_id IN ({qmarks})
-        ORDER BY ts DESC LIMIT 1
-        """,
-        ids,
-    ).fetchone()
-    if recent and recent["student_id"]:
-        return str(recent["student_id"])
-    return ids[-1]
+    display, _normalised = _normalise_name(name)
+    return _insert_student(conn, display, _normalised)
 
 
 def _dump_explanation(value: object) -> str | None:
@@ -566,7 +529,9 @@ def export_backup_json() -> dict[str, Any]:
         attempts = [dict(row) for row in conn.execute("SELECT * FROM attempts ORDER BY id").fetchall()]
         solution_views = [dict(row) for row in conn.execute("SELECT * FROM solution_views ORDER BY id").fetchall()]
         exams = [dict(row) for row in conn.execute("SELECT * FROM exams ORDER BY id").fetchall()]
-        students = [dict(row) for row in conn.execute("SELECT id, display_name, normalized_name, created_at, legacy FROM students ORDER BY created_at").fetchall()]
+        students = [dict(row) for row in conn.execute(
+            "SELECT id, display_name, normalized_name, created_at, legacy, recovery_code FROM students ORDER BY created_at"
+        ).fetchall()]
     return {
         "format": "informatics-checker-backup",
         "version": CURRENT_SCHEMA_VERSION,
@@ -589,6 +554,10 @@ def summarize() -> dict[str, Any]:
             """
         ).fetchall()
         labels = _student_display_labels(conn)
+        codes = {
+            str(item["id"]): _format_code(str(item["recovery_code"] or ""))
+            for item in conn.execute("SELECT id, recovery_code FROM students")
+        }
         total_attempts = len(rows)
     students: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -601,6 +570,7 @@ def summarize() -> dict[str, Any]:
                 "id": sid,
                 "name": name,
                 "display_name": row["student"],
+                "recovery_code": codes.get(sid, ""),
                 "attempts": 0,
                 "solved": 0,
                 "last_ts": 0.0,
@@ -691,12 +661,14 @@ def summarize() -> dict[str, Any]:
                 stat["solved"] += 1
     for stat in topic_stats.values():
         stat["tasks"] = sum(1 for item in catalog if item.topic == stat["topic"])
+        stat["unsolved"] = stat["attempted"] - stat["solved"]
         stat["success_rate"] = round(stat["solved"] / stat["attempted"] * 100) if stat["attempted"] else 0
     hard_tasks: list[dict[str, Any]] = []
     for problem_id, problem in by_problem.items():
         attempts = 0
         fails = 0
         solved = 0
+        stuck_students = 0
         for bucket in roster:
             cell = bucket["problems"].get(problem_id)
             if not cell:
@@ -706,6 +678,7 @@ def summarize() -> dict[str, Any]:
                 solved += 1
             else:
                 fails += int(cell.get("attempts") or 0)
+                stuck_students += 1
         if attempts:
             hard_tasks.append({
                 "problem_id": problem_id,
@@ -715,6 +688,7 @@ def summarize() -> dict[str, Any]:
                 "attempts": attempts,
                 "fails": fails,
                 "solved": solved,
+                "stuck_students": stuck_students,
                 "success_rate": round(solved / max(1, solved + fails) * 100),
             })
     hard_tasks.sort(key=lambda item: (-item["fails"], item["success_rate"], -item["attempts"]))
@@ -730,11 +704,82 @@ def summarize() -> dict[str, Any]:
         "total_students": len(roster),
         "stuck": stuck[:40],
         "topics": sorted(topic_stats.values(), key=lambda item: (-item["attempts"], item["topic"])),
+        "weak_topics": sorted(
+            (item for item in topic_stats.values() if item.get("unsolved")),
+            key=lambda item: (-item["unsolved"], item["success_rate"], item["topic"]),
+        )[:12],
         "hard_tasks": hard_tasks[:40],
         "inactive": inactive[:40],
         "exams": exam_board(),
         "solution_views": list_solution_views(200),
         "controls": control_report(),
+    }
+
+
+def student_trend(student_id: str) -> dict[str, Any]:
+    """One student's progress over time and the topics or tasks that fail most."""
+    student_id = (student_id or "").strip()
+    if not student_id:
+        return {"ok": False}
+    init_store()
+    catalog = {item.id: item for item in all_problems()}
+    with _LOCK:
+        conn = _connect()
+        student = conn.execute(
+            "SELECT id, display_name FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        if student is None:
+            return {"ok": False}
+        rows = conn.execute(
+            """
+            SELECT ts, problem_id, status
+            FROM attempts
+            WHERE student_id = ?
+            ORDER BY ts ASC
+            """,
+            (student_id,),
+        ).fetchall()
+    solved: set[str] = set()
+    days: dict[str, dict[str, Any]] = {}
+    topic_fails: dict[str, int] = {}
+    task_fails: dict[str, int] = {}
+    for row in rows:
+        day = time.strftime("%Y-%m-%d", time.localtime(row["ts"]))
+        bucket = days.setdefault(day, {"date": day, "attempts": 0, "passed": 0, "solved": 0})
+        bucket["attempts"] += 1
+        problem_id = str(row["problem_id"] or "")
+        if row["status"] == "ok":
+            bucket["passed"] += 1
+            solved.add(problem_id)
+        else:
+            problem = catalog.get(problem_id)
+            topic = problem.topic if problem else "Другое"
+            topic_fails[topic] = topic_fails.get(topic, 0) + 1
+            task_fails[problem_id] = task_fails.get(problem_id, 0) + 1
+        bucket["solved"] = len(solved)
+    topics = [
+        {"topic": topic, "fails": fails}
+        for topic, fails in sorted(topic_fails.items(), key=lambda item: (-item[1], item[0]))
+    ][:8]
+    tasks = []
+    for problem_id, fails in sorted(task_fails.items(), key=lambda item: (-item[1], item[0]))[:8]:
+        problem = catalog.get(problem_id)
+        tasks.append({
+            "problem_id": problem_id,
+            "title": problem.title if problem else problem_id,
+            "topic": problem.topic if problem else "",
+            "fails": fails,
+        })
+    return {
+        "ok": True,
+        "student_id": student_id,
+        "name": student["display_name"],
+        "attempts": len(rows),
+        "solved": len(solved),
+        "days": list(days.values()),
+        "topics": topics,
+        "tasks": tasks,
     }
 
 
@@ -1090,10 +1135,54 @@ def live_exam(student_id: str) -> dict[str, Any] | None:
     return _exam_row(fresh) if fresh else None
 
 
-def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
+_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def _normalise_code(raw: object) -> str:
+    return "".join(char for char in str(raw or "").upper() if char in _CODE_ALPHABET)
+
+
+def _format_code(code: str) -> str:
+    if len(code) == 8:
+        return f"{code[:4]}-{code[4:]}"
+    return code
+
+
+def _fresh_code(conn: sqlite3.Connection, table: str, column: str, length: int) -> str:
+    for _ in range(40):
+        code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(length))
+        taken = conn.execute(
+            f"SELECT 1 FROM {table} WHERE {column} = ?",
+            (code,),
+        ).fetchone()
+        if not taken:
+            return code
+    raise RuntimeError("code")
+
+
+def ensure_recovery_code(conn: sqlite3.Connection, student_id: str) -> str:
+    row = conn.execute(
+        "SELECT recovery_code FROM students WHERE id = ?",
+        (student_id,),
+    ).fetchone()
+    if row and row["recovery_code"]:
+        return str(row["recovery_code"])
+    code = _fresh_code(conn, "students", "recovery_code", 8)
+    conn.execute(
+        "UPDATE students SET recovery_code = ? WHERE id = ?",
+        (code, student_id),
+    )
+    return code
+
+
+def create_student_session(name: str, hours: int = 12, recovery_code: str | None = None) -> dict[str, Any]:
     clean = clean_student_name(name)
     if clean == "без имени":
         raise ValueError("name")
+    supplied = str(recovery_code or "").strip()
+    code = _normalise_code(supplied) if supplied else ""
+    if supplied and len(code) != 8:
+        raise ValueError("code")
     token = new_token()
     csrf = new_token()
     session_id = new_token()
@@ -1101,7 +1190,18 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
     init_store()
     with _LOCK:
         conn = _connect()
-        sid = _student_for_login(conn, clean)
+        if code:
+            _, normalised = _normalise_name(clean)
+            row = conn.execute(
+                "SELECT id, normalized_name FROM students WHERE recovery_code = ?",
+                (code,),
+            ).fetchone()
+            if not row or str(row["normalized_name"]) != normalised:
+                raise ValueError("code")
+            sid = str(row["id"])
+        else:
+            sid = _student_for_login(conn, clean)
+        personal = ensure_recovery_code(conn, sid)
         conn.execute(
             """
             INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
@@ -1110,7 +1210,203 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
             (session_id, sid, hash_token(token), hash_token(csrf), now, now + hours * 3600),
         )
         conn.commit()
-    return {"token": token, "csrf": csrf, "student_id": sid, "student": clean, "session_id": session_id}
+    return {
+        "token": token,
+        "csrf": csrf,
+        "student_id": sid,
+        "student": clean,
+        "session_id": session_id,
+        "recovery_code": _format_code(personal),
+    }
+
+
+def student_resume(student_id: str) -> dict[str, Any]:
+    """The code, class and assigned control for a student who is already signed in."""
+    if not student_id:
+        return {}
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        code = ensure_recovery_code(conn, student_id)
+        conn.commit()
+        class_row = conn.execute(
+            """
+            SELECT classes.id, classes.name, classes.join_code
+            FROM class_members
+            JOIN classes ON classes.id = class_members.class_id
+            WHERE class_members.student_id = ?
+            ORDER BY classes.created_at DESC
+            LIMIT 1
+            """,
+            (student_id,),
+        ).fetchone()
+        assigned = None
+        if class_row:
+            paper = conn.execute(
+                """
+                SELECT id, title, topic, level, problem_ids, created_at
+                FROM teacher_controls
+                WHERE class_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (class_row["id"],),
+            ).fetchone()
+            if paper:
+                assigned = _control_public(paper)
+    group = None
+    if class_row:
+        group = {"id": class_row["id"], "name": class_row["name"]}
+    return {
+        "recovery_code": _format_code(code),
+        "class": group,
+        "assigned": assigned,
+    }
+
+
+def _control_public(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        ids = json.loads(row["problem_ids"] or "[]")
+    except json.JSONDecodeError:
+        ids = []
+    if not isinstance(ids, list):
+        ids = []
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "topic": row["topic"],
+        "level": row["level"],
+        "problem_ids": [str(item) for item in ids],
+        "created_at": row["created_at"],
+    }
+
+
+def create_class(name: str) -> dict[str, Any]:
+    display = clean_student_name(name)
+    if display == "без имени":
+        raise ValueError("name")
+    init_store()
+    now = time.time()
+    class_id = secrets.token_hex(8)
+    with _LOCK:
+        conn = _connect()
+        join = _fresh_code(conn, "classes", "join_code", 6)
+        conn.execute(
+            "INSERT INTO classes (id, name, join_code, created_at) VALUES (?, ?, ?, ?)",
+            (class_id, display, join, now),
+        )
+        conn.commit()
+    return {"id": class_id, "name": display, "join_code": join, "members": []}
+
+
+def list_classes() -> list[dict[str, Any]]:
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        classes = conn.execute(
+            "SELECT id, name, join_code, created_at FROM classes ORDER BY created_at DESC"
+        ).fetchall()
+        result = []
+        for item in classes:
+            members = conn.execute(
+                """
+                SELECT students.id, students.display_name
+                FROM class_members
+                JOIN students ON students.id = class_members.student_id
+                WHERE class_members.class_id = ?
+                ORDER BY students.display_name
+                """,
+                (item["id"],),
+            ).fetchall()
+            paper = conn.execute(
+                """
+                SELECT id, title, topic, level, problem_ids, created_at
+                FROM teacher_controls WHERE class_id = ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (item["id"],),
+            ).fetchone()
+            result.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "join_code": item["join_code"],
+                    "created_at": item["created_at"],
+                    "members": [{"id": row["id"], "name": row["display_name"]} for row in members],
+                    "control": _control_public(paper) if paper else None,
+                }
+            )
+    return result
+
+
+def join_class(student_id: str, code: str) -> dict[str, Any]:
+    cleaned = _normalise_code(code)
+    if len(cleaned) < 4:
+        raise ValueError("code")
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT id, name, join_code FROM classes WHERE join_code = ?",
+            (cleaned,),
+        ).fetchone()
+        if not row:
+            raise ValueError("code")
+        conn.execute("DELETE FROM class_members WHERE student_id = ?", (student_id,))
+        conn.execute(
+            "INSERT INTO class_members (class_id, student_id) VALUES (?, ?)",
+            (row["id"], student_id),
+        )
+        conn.commit()
+    return {"id": row["id"], "name": row["name"]}
+
+
+def build_class_control(class_id: str, topic: str, level: str, size: int) -> dict[str, Any]:
+    topic_name = " ".join(str(topic or "").split())[:80]
+    level_name = " ".join(str(level or "").split())[:40]
+    if not topic_name and not level_name:
+        raise ValueError("filter")
+    pool = [
+        item
+        for item in all_problems()
+        if item.id.startswith("ege")
+        and (not topic_name or item.topic == topic_name)
+        and (not level_name or item.level == level_name)
+    ]
+    if not pool:
+        raise ValueError("empty")
+    count = max(1, min(int(size or 6), 8, len(pool)))
+    chosen = random.SystemRandom().sample(pool, count)
+    title_topic = topic_name or "все темы"
+    title_level = level_name or "все уровни"
+    title = f"Контрольная · {title_topic} · {title_level}"
+    paper_id = secrets.token_hex(8)
+    now = time.time()
+    ids = [item.id for item in chosen]
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        exists = conn.execute("SELECT 1 FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if not exists:
+            raise ValueError("class")
+        conn.execute(
+            """
+            INSERT INTO teacher_controls (id, class_id, title, topic, level, problem_ids, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (paper_id, class_id, title, topic_name, level_name, json.dumps(ids, ensure_ascii=False), now),
+        )
+        conn.commit()
+    return {
+        "id": paper_id,
+        "class_id": class_id,
+        "title": title,
+        "topic": topic_name,
+        "level": level_name,
+        "problem_ids": ids,
+        "created_at": now,
+        "tasks": [{"id": item.id, "title": item.title, "topic": item.topic, "level": item.level} for item in chosen],
+    }
 
 
 def get_student_session(token: str) -> dict[str, Any] | None:
@@ -1294,6 +1590,17 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 """,
                 (sid, display, normalised, created, 1 if legacy else 0),
             )
+            saved_code = _normalise_code(item.get("recovery_code"))
+            if len(saved_code) == 8:
+                taken = conn.execute(
+                    "SELECT id FROM students WHERE recovery_code = ? AND id != ?",
+                    (saved_code, sid),
+                ).fetchone()
+                if not taken:
+                    conn.execute(
+                        "UPDATE students SET recovery_code = ? WHERE id = ? AND (recovery_code IS NULL OR recovery_code = '')",
+                        (saved_code, sid),
+                    )
         for item in attempts:
             if not isinstance(item, dict):
                 skipped += 1
