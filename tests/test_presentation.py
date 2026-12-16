@@ -173,7 +173,7 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261216q96", page)
+            self.assertIn("v=20261216q97", page)
         teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
         self.assertIn("Работа над ошибками", teacher_js)
         self.assertIn("пар «ученик и задача»", teacher_js)

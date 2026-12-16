@@ -1186,11 +1186,20 @@ body.exam-on .coach { background: var(--info-bg); }
   .top-tools { gap: 6px; width: 100%; }
   .name-field { gap: 2px; flex: 1 1 120px; }
   .name-field input { min-width: 0; width: 100%; padding: 6px 8px; }
-  .onboard { margin-bottom: 8px; padding: 8px 10px; }
+  .onboard { flex-direction: row; align-items: center; margin-bottom: 8px; padding: 8px 10px; }
   .onboard .eyebrow { display: none; }
+  .onboard p {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  #onboard-ok { width: auto; flex: none; }
   .progress-card { display: block; margin-bottom: 8px; padding: 8px 10px; }
+  .progress-card .eyebrow { display: none; }
   .progress-card h2 { font-size: 16px; }
   .filters { gap: 8px; margin-bottom: 8px; }
+  .chips, .path { flex-wrap: nowrap; overflow-x: auto; }
   .trend-columns { grid-template-columns: 1fr; }
   .layout { grid-template-columns: 1fr; gap: 10px; }
   .panel { padding: 12px; }
