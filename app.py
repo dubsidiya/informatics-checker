@@ -83,6 +83,7 @@ from checker.store import (
     start_exam,
     student_progress,
     student_resume,
+    student_trend,
     summarize,
     update_exam,
 )
@@ -935,6 +936,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
                 return
             self._send_json({"classes": list_classes()}, head=method == "HEAD")
+            return
+        if path == "/api/teacher/trend":
+            if not self._teacher():
+                self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
+                return
+            student_id = (query.get("student_id") or [""])[0]
+            self._send_json(student_trend(student_id), head=method == "HEAD")
             return
         if path == "/api/teacher/summary":
             if method == "HEAD":

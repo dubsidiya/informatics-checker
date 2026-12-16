@@ -26,6 +26,7 @@ let csrf = "";
 let signedInName = "";
 let ignoredRecoveryCode = "";
 let acceptedRecoveryCode = "";
+let heldRecoveryCode = "";
 let recoveryHoldUntil = 0;
 let token = "";
 let tasks = [];
@@ -81,6 +82,19 @@ function showControlCodeNote(sentence) {
   if (!line.textContent.includes(sentence)) {
     line.textContent = `${line.textContent ? `${line.textContent} ` : ""}${sentence}`.trim();
   }
+}
+
+async function showSignedInCode() {
+  if (!readCookie("student_csrf")) return;
+  const line = document.getElementById("personal-code");
+  if (!line || String(line.textContent || "").includes("Код для другого устройства")) return;
+  const response = await fetch("/api/student/me");
+  if (!response.ok) return;
+  const data = await response.json().catch(() => ({}));
+  if (!data || !data.ok || !data.recovery_code) return;
+  const sentence = `Код для другого устройства: ${data.recovery_code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю. Если код потерялся, его можно спросить у учителя: он есть в журнале.`;
+  line.classList.remove("hidden");
+  line.textContent = line.textContent ? `${sentence} ${line.textContent}` : sentence;
 }
 
 function draftStorageKey() {
@@ -428,14 +442,17 @@ async function ensureSession() {
   const codeField = document.getElementById("student-code");
   const code = codeField ? codeField.value.trim() : "";
   const liveHere = signedInName === name && Boolean(csrf || readCookie("student_csrf"));
-  if (liveHere && !code) return true;
+  if (liveHere && !code) {
+    await showSignedInCode();
+    return true;
+  }
   if (liveHere && code && code === acceptedRecoveryCode) return true;
   if (liveHere && code && code === ignoredRecoveryCode) {
     showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
     return true;
   }
-  if (liveHere && code && Date.now() < recoveryHoldUntil) {
-    showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+  if (liveHere && code && code === heldRecoveryCode && Date.now() < recoveryHoldUntil) {
+    showControlCodeNote("Слишком много попыток с этим кодом. Контрольная идёт с текущей историей.");
     return true;
   }
   const response = await fetch("/api/student/session", {
@@ -447,14 +464,20 @@ async function ensureSession() {
   if (!response.ok) {
     if (liveHere && (response.status === 403 || response.status === 429)) {
       if (response.status === 403 && code) ignoredRecoveryCode = code;
-      if (response.status === 429) recoveryHoldUntil = Date.now() + 60 * 1000;
-      showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+      if (response.status === 429 && code) {
+        heldRecoveryCode = code;
+        recoveryHoldUntil = Date.now() + 60 * 1000;
+        showControlCodeNote("Слишком много попыток с этим кодом. Контрольная идёт с текущей историей.");
+      } else {
+        showControlCodeNote("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+      }
       return true;
     }
     setStatus(data.detail || "Не удалось записать имя.");
     return false;
   }
   if (code && code === ignoredRecoveryCode) ignoredRecoveryCode = "";
+  if (code && code === heldRecoveryCode) heldRecoveryCode = "";
   acceptedRecoveryCode = code;
   csrf = data.csrf || readCookie("student_csrf");
   signedInName = data.student || name;
@@ -855,7 +878,10 @@ fetch("/api/site")
 
 els.student.value = localStorage.getItem("student") || "";
 csrf = readCookie("student_csrf");
-if (csrf && els.student.value.trim()) signedInName = els.student.value.trim();
+if (csrf && els.student.value.trim()) {
+  signedInName = els.student.value.trim();
+  showSignedInCode();
+}
 window.addEventListener("pagehide", flushProgress);
 if (els.student.value && localStorage.getItem(TOKEN_KEY)) {
   loadVariant(false, false);

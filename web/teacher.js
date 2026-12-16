@@ -3,6 +3,7 @@ const board = document.getElementById("board");
 const stats = document.getElementById("stats");
 const grid = document.getElementById("grid");
 const attemptBox = document.getElementById("attempt");
+const trendBox = document.getElementById("trend");
 const logout = document.getElementById("logout");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
@@ -490,7 +491,7 @@ function renderGrid() {
       return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small>${student.recovery_code ? `<small>код ${escapeHtml(student.recovery_code)}</small>` : ""}</th>
+      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small>${student.recovery_code ? `<small>код ${escapeHtml(student.recovery_code)}</small>` : ""}${student.id ? `<button type="button" class="ghost-link trend-link" data-trend="${escapeHtml(student.id)}" data-student="${escapeHtml(student.name)}">ход</button>` : ""}</th>
       ${cells}
     </tr>`;
   }).join("");
@@ -731,7 +732,47 @@ grid.addEventListener("keydown", (event) => {
   openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
 });
 
+async function openTrend(studentId, studentName) {
+  if (!trendBox || !studentId) return;
+  trendBox.classList.remove("hidden");
+  trendBox.innerHTML = `<p class="muted">Считаю ход ${escapeHtml(studentName || "ученика")}…</p>`;
+  let data;
+  try {
+    data = await api(`/api/teacher/trend?student_id=${encodeURIComponent(studentId)}`);
+  } catch {
+    trendBox.innerHTML = `<p class="muted">Ход ученика сейчас не открылся.</p>`;
+    return;
+  }
+  if (!data || !data.ok) {
+    trendBox.innerHTML = `<p class="muted">Для этого ученика ход пока не собрался.</p>`;
+    return;
+  }
+  const days = (data.days || []).map((day) =>
+    `<li>${escapeHtml(day.date)}: ${ruPlural(day.attempts, "попытка", "попытки", "попыток")}, сдано за день ${day.passed}, всего решено ${day.solved}</li>`
+  ).join("");
+  const topics = (data.topics || []).map((item) =>
+    `<li>${escapeHtml(item.topic)} — ${ruPlural(item.fails, "неудача", "неудачи", "неудач")}</li>`
+  ).join("");
+  const tasks = (data.tasks || []).map((item) =>
+    `<li>${escapeHtml(item.title)} <small>${escapeHtml(item.topic)}</small> — ${ruPlural(item.fails, "неудача", "неудачи", "неудач")}</li>`
+  ).join("");
+  trendBox.innerHTML = `
+    <p class="eyebrow">Ход ученика</p>
+    <h2>${escapeHtml(data.name || studentName || "")}</h2>
+    <p class="muted">Попыток ${data.attempts}, решено задач ${data.solved}. Группы, контрольные и код в журнале на месте.</p>
+    <div class="trend-columns">
+      <div><h3>По дням</h3><ul>${days || "<li>Попыток ещё нет.</li>"}</ul></div>
+      <div><h3>Темы с ошибками</h3><ul>${topics || "<li>Неудачных тем нет.</li>"}</ul></div>
+      <div><h3>Задачи с ошибками</h3><ul>${tasks || "<li>Неудачных задач нет.</li>"}</ul></div>
+    </div>`;
+}
+
 grid.addEventListener("click", (event) => {
+  const trend = event.target.closest("[data-trend]");
+  if (trend) {
+    openTrend(trend.dataset.trend, trend.dataset.student);
+    return;
+  }
   const name = event.target.closest("th.name-col[data-student]");
   if (name) {
     query = name.dataset.student || "";

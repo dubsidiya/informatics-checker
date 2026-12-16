@@ -131,7 +131,8 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     elif kind == "TypeError":
         why = "Операция вызвана не с тем типом. Часто это строка вместо числа или минус между строками."
         how = _type_how(source, first.error or "")
-        headline = "input() остался строкой" if "int(" in how or "map(int" in how or "строк" in how else "Минус между строками" if "Минус" in how else "Программа упала"
+        names_input = "input(" in source and ("int(" in how or "map(int" in how or "строк" in how)
+        headline = "input() остался строкой" if names_input else "Минус между строками" if "Минус" in how else "Программа упала"
         return Explanation(headline=headline, what=what, why=why, how=how, line=line, kind="runtime")
     elif kind == "ValueError":
         precise = next(
@@ -192,18 +193,16 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
                 kind="runtime",
             )
     elif kind == "ZeroDivisionError":
-        concrete = _concrete_hint(hint_list, kind)
-        if concrete is not None:
-            return Explanation(
-                headline=concrete.title,
-                what=what,
-                why=concrete.detail,
-                how=_how_from_hint(concrete) or concrete.detail,
-                line=line or concrete.line,
-                kind=concrete.kind or "runtime",
-            )
-        why = "Деление на ноль. Знаменатель на этом тесте оказался 0."
-        how = "Перед делением проверь знаменатель: `if b != 0`."
+        why = "Деление на ноль. На этом тесте знаменатель оказался 0."
+        how = "Перед делением проверь, может ли знаменатель стать нулём. Граница в условии строгая или нет?"
+        return Explanation(
+            headline="Деление на ноль",
+            what=what,
+            why=why,
+            how=how,
+            line=line,
+            kind="runtime",
+        )
     elif kind == "AttributeError":
         why = "У объекта нет такого метода. У числа нет .split() — сначала нужна строка. У строки нет .append()."
         how = "Посмотри тип переменной на этой строке. Если это число — .split() нельзя; если строка — .append() нельзя."
@@ -438,6 +437,7 @@ def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint
     visible = not first.hidden
     what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
+    why = _as_student_step(why)
     how = _how_from_hint(hint) or _how_from_detail(hint) or _generic_how(problem, visible)
     headline = _number_headline(first, hint) or (hint.title if hint else "Ответ не тот")
     kind = hint.kind if hint else "logic"
@@ -470,9 +470,12 @@ def _number_headline(first: TestResult, hint: Hint | None) -> str:
 def _wa_what(result: GradeResult, first: TestResult) -> str:
     if not first.hidden:
         got = (first.got or "").strip() or "ничего"
-        exp = (first.expected or "").strip() or "ответ из условия"
+        exp = (first.expected or "").strip()
         stdin = (first.stdin or "").strip()
-        what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
+        if not exp:
+            what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а тест ждал пустой вывод."
+        else:
+            what = f"На тесте {first.index + 1} программа напечатала `{_short(got)}`, а нужно `{_short(exp)}`."
         if stdin and not stdin.startswith("[файл"):
             what += f" Ввод был: `{_short(stdin)}`."
         elif stdin.startswith("[файл"):
@@ -499,11 +502,10 @@ def _wa_what(result: GradeResult, first: TestResult) -> str:
 
 
 def _how_from_detail(hint: Hint | None) -> str:
-    # Keep the one-line `advice` from later main (ege8 / «замени X на Y»).
-    # Do not copy the whole hint detail as a finished recipe.
+    # Keep the one-line advice, but a ready-made edit becomes a question.
     advice = getattr(hint, "advice", "") if hint else ""
     if advice:
-        return advice.rstrip(".") + "."
+        return _as_student_step(advice.rstrip(".") + ".")
     return ""
 
 
@@ -582,7 +584,7 @@ def _generic_how(problem: Problem, visible: bool) -> str:
     if "games" in tags:
         return "Сначала выпиши полное состояние и точный терминал именно этой игры. Учти специальные правила (вторую кучу, запрет повтора, суперход, проигрыш при перелёте), затем перебери только допустимые ходы и проверь требуемые min/max S."
     if "ege24" in tags:
-        return "Прочитай строку из файла через open(...). Иди по ней слева направо: храни длину текущей подходящей непрерывной цепочки и обновляй максимум."
+        return "Прочитай строку из файла: `s = open('24.txt').read().strip()`. Иди по ней слева направо: храни длину текущей подходящей непрерывной цепочки и обновляй максимум."
     if "ege17" in tags:
         return _ege17_how(problem)
     if "ege9" in tags:
@@ -619,7 +621,33 @@ def _how_from_hint(hint: Hint | None) -> str:
     if not matches:
         return ""
     matches.sort(key=lambda item: len(item[0]), reverse=True)
-    return matches[0][1]
+    return _as_student_step(matches[0][1])
+
+
+_REPLACE_PAIR = re.compile(r"Замени\s+`([^`]+)`\s+на\s+`([^`]+)`")
+_REPEAT_EDIT = re.compile(r"(?:Допиши|Поставь)\s+`repeat\s*=")
+
+
+def _as_student_step(text: str) -> str:
+    """Turn a finished edit into a question. Accurate prose without an edit stays."""
+    if not text:
+        return text
+    if _REPEAT_EDIT.search(text):
+        return "Какая длина слова в условии, и стоит ли она в product как repeat?"
+    pair = _REPLACE_PAIR.search(text)
+    if pair:
+        rest = _REPLACE_PAIR.sub("", text).strip(" .")
+        question = (
+            f"В коде стоит `{pair.group(1)}`. "
+            f"Условие просит это или `{pair.group(2)}`?"
+        )
+        if len(rest) < 40:
+            return question + " Сверь формулировку, прежде чем менять."
+        return f"{question} {rest}"
+    stripped = text.strip()
+    if stripped.startswith("Замени "):
+        return "Сверь этот шаг с условием, прежде чем менять код: " + stripped[len("Замени "):]
+    return text
 
 
 def _syntax_how(explanation: str, line: int | None) -> str:
@@ -678,7 +706,8 @@ HOW_BY_TITLE = [
     ("значений принято", "Замени `print(v * n)` на `print(math.ceil(math.log2(v)) * n)` и добавь `import math`."),
     ("формуле and вместо or", "Замени `and z` на `or z`."),
     ("∨ записана как and", "Там, где в формуле стоит ∨, замени `and` на `or`."),
-    ("записана как равенство", "Замени `==` в импликации на `<=`. p → q пишется `p <= q`."),
+    ("записана как равенство", "В формуле стоит `==`. Импликация p → q — это `p <= q`. Условие просит равенство или «не больше»?"),
+    ("строже, чем в импликации", "В формуле стоит `<`. Импликация обычно `<=`. Условие просит строгое «меньше» или «не больше»?"),
     ("отрезку через равенство", "Замени `a == x == b` на `a <= x <= b`."),
     ("повторы слов не убраны", "Оберни слова в множество: `print(len(set(words)))`."),
     ("принят за 1000", "Замени `1000` на `1024`: 1 Кбайт = 1024 байт."),

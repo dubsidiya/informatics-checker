@@ -7,7 +7,7 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261216q95">
+  <link rel="stylesheet" href="/static/style.css?v=20261216q96">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -75,7 +75,10 @@
         <button id="assigned-open" type="button" class="ghost-btn hidden">Открыть контрольную группы</button>
         <button id="export-progress" type="button" class="ghost-btn">Скачать мой прогресс</button>
       </div>
-      <div id="progress-recommendations" class="progress-recommendations"></div>
+      <details id="progress-more" class="progress-more">
+        <summary>Что повторить</summary>
+        <div id="progress-recommendations" class="progress-recommendations"></div>
+      </details>
     </section>
     <div class="filters">
       <div>
@@ -113,6 +116,7 @@
         <details id="coach" class="coach">
           <summary id="coach-title">Как решать эту тему</summary>
           <p id="coach-what"></p>
+          <p id="coach-method" class="coach-method"></p>
           <ol id="coach-steps"></ol>
           <p id="coach-watch" class="muted"></p>
         </details>
@@ -184,8 +188,8 @@
   <script src="/vendor/codemirror/addon/search/jump-to-line.min.js"></script>
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
-  <script src="/static/theme.js?v=20261216q95"></script>
-  <script src="/static/level_filter.js?v=20261216q95"></script>
-  <script src="/static/app.js?v=20261216q95"></script>
+  <script src="/static/theme.js?v=20261216q96"></script>
+  <script src="/static/level_filter.js?v=20261216q96"></script>
+  <script src="/static/app.js?v=20261216q96"></script>
 </body>
 </html>

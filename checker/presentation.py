@@ -518,9 +518,13 @@ def _task_question(problem: Problem) -> str:
     text = re.sub(r"\s+", " ", problem.statement or "").strip()
     parts = [part.strip() for part in re.split(r"(?<=[.?!])\s+", text) if part.strip()]
     for part in reversed(parts):
+        if "|" in part:
+            continue
         if re.search(r"[А-Яа-яЁё]", part) and len(part) >= 12 and "def " not in part:
             return part if len(part) <= 160 else part[:157] + "…"
     output = clear_output_format(problem)
+    if "|" in output:
+        output = ""
     return output or problem.title
 
 
@@ -603,14 +607,31 @@ def _topic_questions(problem: Problem) -> list[dict[str, str]]:
     ]
 
 
+def _strip_table(detail: str) -> str:
+    if "|" not in (detail or ""):
+        return detail
+    kept = [
+        part.strip()
+        for part in re.split(r"(?<=[.?!])\s+", detail)
+        if part.strip() and "|" not in part
+    ]
+    text = " ".join(kept).strip()
+    if not text:
+        return "Что в строке таблицы нужно посчитать, и в каком виде это напечатать?"
+    return text if text.endswith("?") else text.rstrip(".") + "?"
+
+
 def _questionize(detail: str) -> str:
+    detail = _strip_table(detail or "")
+    if re.search(r"(?:Допиши|Поставь)\s+`?repeat\s*=", detail):
+        return "Какая длина слова в условии, и стоит ли она в product как repeat?"
     match = _REPLACE.search(detail or "")
     if match:
         return (
             f"В коде стоит `{match.group(1)}`. "
             f"Условие просит это или `{match.group(2)}`? Сверь формулировку, прежде чем менять знак."
         )
-    if (detail or "").startswith("Замени "):
+    if (detail or "").startswith("Замени ") or (detail or "").startswith("Допиши "):
         return "Какое действие в условии не совпало с оператором в коде? Перечитай, что просят посчитать, и только потом решай, какой знак нужен."
     return detail
 
@@ -618,7 +639,7 @@ def _questionize(detail: str) -> str:
 def guiding_hints(problem: Problem) -> list[dict[str, str]]:
     titles = tuple((item.get("title") or "") for item in problem.mistake_hints)
     if titles in _REPEATED_HINTS:
-        question = _task_question(problem)
+        question = _strip_table(_task_question(problem))
         first = _hint(
             "Что именно просят напечатать",
             f"Вопрос этой задачи: «{question}». Программа печатает именно эту величину, в этом порядке и без лишнего текста?",

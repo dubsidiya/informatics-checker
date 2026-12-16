@@ -47,6 +47,7 @@ const els = {
   coach: document.getElementById("coach"),
   coachTitle: document.getElementById("coach-title"),
   coachWhat: document.getElementById("coach-what"),
+  coachMethod: document.getElementById("coach-method"),
   coachSteps: document.getElementById("coach-steps"),
   coachWatch: document.getElementById("coach-watch"),
   progressCard: document.getElementById("progress-card"),
@@ -399,15 +400,23 @@ async function joinTypedClass() {
 }
 
 let ignoredRecoveryCode = "";
+let heldRecoveryCode = "";
 let recoveryHoldUntil = 0;
 
-function noteRejectedCode() {
+function noteCode(extra, marker) {
   if (!els.personalCode) return;
   els.personalCode.classList.remove("hidden");
-  const extra = " Введённый код не подошёл. Проверка идёт с текущей историей.";
-  if (!String(els.personalCode.textContent || "").includes("не подошёл")) {
+  if (!String(els.personalCode.textContent || "").includes(marker)) {
     els.personalCode.textContent = `${els.personalCode.textContent || ""}${extra}`.trim();
   }
+}
+
+function noteRejectedCode() {
+  noteCode(" Введённый код не подошёл. Проверка идёт с текущей историей.", "не подошёл");
+}
+
+function noteRateLimitedCode() {
+  noteCode(" Слишком много попыток с этим кодом. Проверка идёт с текущей историей.", "Слишком много попыток");
 }
 
 async function ensureSession() {
@@ -420,8 +429,8 @@ async function ensureSession() {
     await joinTypedClass();
     return true;
   }
-  if (liveHere && code && Date.now() < recoveryHoldUntil) {
-    noteRejectedCode();
+  if (liveHere && code && code === heldRecoveryCode && Date.now() < recoveryHoldUntil) {
+    noteRateLimitedCode();
     await joinTypedClass();
     return true;
   }
@@ -438,14 +447,20 @@ async function ensureSession() {
   if (!response.ok) {
     if (liveHere && (response.status === 403 || response.status === 429)) {
       if (response.status === 403 && code) ignoredRecoveryCode = code;
-      if (response.status === 429) recoveryHoldUntil = Date.now() + 60 * 1000;
-      noteRejectedCode();
+      if (response.status === 429 && code) {
+        heldRecoveryCode = code;
+        recoveryHoldUntil = Date.now() + 60 * 1000;
+        noteRateLimitedCode();
+      } else {
+        noteRejectedCode();
+      }
       await joinTypedClass();
       return true;
     }
     throw new Error(data.detail || "Не удалось сохранить имя");
   }
   if (code && code === ignoredRecoveryCode) ignoredRecoveryCode = "";
+  if (code && code === heldRecoveryCode) heldRecoveryCode = "";
   sessionName = data.student || name;
   sessionCode = code;
   studentCsrf = data.csrf || readCookie("student_csrf");
@@ -516,6 +531,8 @@ function renderLearningProgress() {
   const items = [...stuck.slice(0, 1), ...recommendations]
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
     .slice(0, 3);
+  const more = document.getElementById("progress-more");
+  if (more) more.open = !window.matchMedia("(max-width: 820px)").matches;
   els.progressRecommendations.innerHTML = items.length
     ? items.map((item) => `<button type="button" class="progress-task" data-progress-task="${escapeAttr(item.id)}">
         <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${problemStats[item.id]?.fails ? ` · ${problemStats[item.id].fails} ошибок` : ""}</small>
@@ -589,6 +606,10 @@ function renderCoach(topic) {
   els.coach.classList.remove("hidden");
   if (els.coachTitle) els.coachTitle.textContent = card.title;
   if (els.coachWhat) els.coachWhat.textContent = card.what;
+  if (els.coachMethod) {
+    els.coachMethod.textContent = card.method || "";
+    els.coachMethod.classList.toggle("hidden", !card.method);
+  }
   if (els.coachSteps) {
     els.coachSteps.innerHTML = (card.steps || []).map((step) => `<li>${escapeHtml(step)}</li>`).join("");
   }
@@ -1725,6 +1746,13 @@ async function check() {
   }
 }
 
+function collapseReviewOnNarrow() {
+  if (!window.matchMedia("(max-width: 820px)").matches) return;
+  els.result.classList.add("result-collapsed");
+  const collapse = els.result.querySelector("[data-collapse-review]");
+  if (collapse) collapse.textContent = "Показать разбор";
+}
+
 function renderResult(data, savedPosition = capturePagePosition()) {
   setResultOpen(true);
   els.result.classList.remove("result-collapsed");
@@ -1741,6 +1769,7 @@ function renderResult(data, savedPosition = capturePagePosition()) {
     ? `${explain}${examBit}`
     : `${explain}${examBit}${solutionBit}`;
   els.result.innerHTML = `${reviewTools()}<div class="review-body">${body}</div>`;
+  collapseReviewOnNarrow();
   if (data.status === "ok") {
     restorePageScroll(savedPosition);
     renderExamBar();
@@ -1783,7 +1812,8 @@ function renderSolution(data, options = {}) {
       <div class="solution-fast"><b>Быстрый путь:</b> ${escapeHtml(data.fast_path || "")}</div>
     </article>
   </div>`;
-  if (options.scroll !== false) scrollResultIntoView();
+  collapseReviewOnNarrow();
+  if (options.scroll !== false && !window.matchMedia("(max-width: 820px)").matches) scrollResultIntoView();
 }
 
 // Rendering a large result can change document height.  Do not let the

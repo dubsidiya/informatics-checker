@@ -173,9 +173,40 @@ def _truth_lines(names: tuple[str, ...], func) -> list[str]:
     return lines
 
 
+# Unique Fano triples checked by brute force: one split of the encoded word.
+_FANO_WORDS = (
+    ("000110", "010010", "22"),
+    ("000111", "010011", "23"),
+)
+
+
 def _ege4(problem: Problem) -> dict[str, str] | None:
-    """Recovering an unknown code is not the same task as encoding a known table."""
-    del problem
+    """A smaller Fano word, only when the task itself asks for a code."""
+    text = _flat(problem)
+    lowered = text.lower()
+    if "фано" not in lowered and "началом другого" not in lowered and "не является началом" not in lowered:
+        return None
+    asks_code = any(
+        phrase in lowered
+        for phrase in ("какой код", "закодир", "соответствует слову", "кодовую последовательность")
+    )
+    if not asks_code:
+        return None
+    # A partly filled code table is a different task from recovering a code
+    # from one encoded word. Do not show the word sample for that table.
+    if "|" in text or re.search(r"[А-ЯA-Z]\s*[–—-]\s*[01]{2,}", text):
+        return None
+    octal = "восьмерич" in lowered
+    for encoded, binary, octal_code in _FANO_WORDS:
+        stdout = octal_code if octal else binary
+        if _hits_answer(problem, stdout):
+            continue
+        system = " Запиши код в восьмеричной системе." if octal else ""
+        return _row(
+            f"Буквы А, Б, В. Код Фано, каждое слово от 2 до 3 знаков. "
+            f"Слову АБВ соответствует {encoded}. Какой код у слова БАВ?{system}",
+            stdout,
+        )
     return None
 
 
@@ -201,9 +232,16 @@ def _ege7(problem: Problem) -> dict[str, str] | None:
     lowered = text.lower()
     if any(word in lowered for word in ("звук", "вокал", "частот", "канал", "квант")):
         return None
-    if not re.search(r"\d+\s+на\s+\d+\s+пиксел", lowered):
+    direct = re.search(r"\d+\s+на\s+\d+\s+пиксел", lowered) or re.search(
+        r"\d+\s*[×xх]\s*\d+\s*пиксел", lowered
+    )
+    if not direct:
         return None
-    if "сколько" not in lowered or "кбайт" not in lowered or "цвет" not in lowered:
+    if "сколько" not in lowered or "цвет" not in lowered:
+        return None
+    if not any(unit in lowered for unit in ("кбайт", "мбайт", "байт")):
+        return None
+    if any(word in lowered for word in ("процент", "сжат", "карт", "гбайт", "кадр", "максимальн")):
         return None
     own = re.search(r"(\d+)\s+на\s+(\d+)\s+пиксел", lowered)
     colors = re.search(r"(\d+)\s+цвет", text)
@@ -276,10 +314,19 @@ def _ege11(problem: Problem) -> dict[str, str] | None:
     lowered = text.lower()
     if "два поля" in lowered or "пользовател" in lowered:
         return None
-    if not re.search(r"состоит из\s+\d+\s+символ", lowered) or "алфавите" not in lowered or "байт" not in lowered:
-        return None
+    if _ege11_forward(lowered):
+        return _ege11_forward_row(problem, lowered)
+    return _ege11_alphabet(problem, lowered)
+
+
+def _ege11_forward(lowered: str) -> bool:
+    has_length = re.search(r"состоит из\s+\d+\s+символ", lowered) is not None
+    return has_length and "алфавите" in lowered and "байт" in lowered
+
+
+def _ege11_forward_row(problem: Problem, lowered: str) -> dict[str, str] | None:
     length = re.search(r"из\s+(\d+)\s+символ", lowered)
-    alphabet = re.search(r"алфавите\s+(\d+)\s+символ", text)
+    alphabet = re.search(r"алфавите\s+(\d+)\s+символ", lowered)
     own = (
         int(length.group(1)) if length else None,
         int(alphabet.group(1)) if alphabet else None,
@@ -296,6 +343,38 @@ def _ege11(problem: Problem) -> dict[str, str] | None:
             answer,
         )
     return None
+
+
+def _min_alphabet(length: int, copies: int, limit: int) -> int | None:
+    """Smallest alphabet whose minimal encoding needs more than ``limit`` bytes."""
+    for alphabet in range(2, 4096):
+        bits = math.ceil(math.log2(alphabet))
+        per = math.ceil(length * bits / 8)
+        if copies * per > limit:
+            return alphabet
+    return None
+
+
+def _ege11_alphabet(problem: Problem, lowered: str) -> dict[str, str] | None:
+    """Inverse of the record formula: smallest alphabet that exceeds a byte budget."""
+    if "сколько байт" in lowered or "сколько кбайт" in lowered:
+        return None
+    if "не больше" in lowered or "не более" in lowered or "не превышает" in lowered:
+        return None
+    if "больше" not in lowered:
+        return None
+    if "мощность" not in lowered and not ("алфавит" in lowered and "наименьш" in lowered):
+        return None
+    answer = _min_alphabet(4, 3, 6)
+    if not answer or _hits_answer(problem, answer):
+        answer = _min_alphabet(5, 2, 4)
+    if not answer or _hits_answer(problem, answer):
+        return None
+    if answer == _min_alphabet(4, 3, 6):
+        stdin = "4 символа, 3 записи, на хранение отведено больше 6 байт. Наименьшая мощность алфавита?"
+    else:
+        stdin = "5 символов, 2 записи, на хранение отведено больше 4 байт. Наименьшая мощность алфавита?"
+    return _row(stdin, answer)
 
 
 def _editor_sum(start: str) -> int:
@@ -499,20 +578,103 @@ def _small_recurrence(base: int, expr: str, target: int) -> int:
 
 def _ege16(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
-    base = re.search(r"F\(n\)\s*=\s*(\d+)\s+при\s+n\s*(?:=|≥|>=)\s*1\b", text)
+    lowered = text.lower()
+    if "g(n)" in lowered or any(word in lowered for word in ("сколько", "количеств", "последн", "цифр")):
+        return None
+    norm = (
+        text.replace("·", "*")
+        .replace("–", "-")
+        .replace("−", "-")
+        .replace("≥", ">=")
+        .replace("≤", "<=")
+    )
+    if re.search(r"F\([^)]*\)\s*/", norm):
+        return None
+    simple = _ege16_simple(problem, text)
+    if simple:
+        return simple
+    if "чёт" in lowered or "четн" in lowered or "кратн" in lowered:
+        return None
+    return _ege16_down(problem, norm)
+
+
+def _ege16_simple(problem: Problem, text: str) -> dict[str, str] | None:
+    base = re.search(r"F\(n\)\s*=\s*(\d+)\s*,?\s*(?:при|если)\s+n\s*(?:=|>=)\s*1\b", text)
     expr = re.search(
         r"F\(n\)\s*=\s*([^,=]+?)\s*,?\s*(?:если|при)\s+n\s*>\s*1\b",
         text,
     )
-    if base and expr:
-        for target in (4, 5, 6):
-            try:
-                answer = _small_recurrence(int(base.group(1)), expr.group(1), target)
-            except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
-                break
-            if answer and not _hits_answer(problem, answer):
-                return _row(f"F(1) = {base.group(1)}; F(n) = {expr.group(1)}; F({target})", answer)
+    if not (base and expr):
+        return None
+    if "F(n+" in expr.group(1).replace(" ", "") or "F(n +" in expr.group(1):
+        return None
+    for target in (4, 5, 6):
+        try:
+            answer = _small_recurrence(int(base.group(1)), expr.group(1), target)
+        except (ValueError, SyntaxError, ZeroDivisionError, OverflowError):
+            break
+        if answer and not _hits_answer(problem, answer):
+            return _row(f"F(1) = {base.group(1)}; F(n) = {expr.group(1)}; F({target})", answer)
     return None
+
+
+def _ege16_down(problem: Problem, text: str) -> dict[str, str] | None:
+    """One base and one downward step. A small argument, not the task's n."""
+    base = re.search(
+        r"F\(n\)\s*=\s*(\d+)\s*,?\s*(?:если|при)\s+n\s*<\s*(\d+)",
+        text,
+    )
+    step = re.search(
+        r"F\(n\)\s*=\s*([^,]+F\([^)]+\)[^,]*),\s*(?:если|при)\s+n\s*(?:>=|>)\s*(\d+)",
+        text,
+    )
+    if not (base and step):
+        return None
+    expr = step.group(1).strip(" ,")
+    expr = re.sub(r"(\d)\s*([nN])", r"\1*\2", expr)
+    compact = expr.replace(" ", "")
+    if "F(n+" in compact or not re.search(r"F\(n-[123]\)", compact):
+        return None
+    limit = int(base.group(2))
+    value = int(base.group(1))
+    if limit < 2 or limit > 12:
+        return None
+    asks_difference = re.search(r"F\(\d+\)\s*-\s*F\(\d+\)", text) is not None
+    try:
+        if asks_difference:
+            left, right = limit + 2, limit
+            answer = _down_value(value, limit, expr, left) - _down_value(value, limit, expr, right)
+            shown = f"F({left}) - F({right})"
+        else:
+            left = limit + 2
+            answer = _down_value(value, limit, expr, left)
+            shown = f"F({left})"
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, RecursionError):
+        return None
+    if not answer or _hits_answer(problem, answer):
+        return None
+    return _row(f"F(n) = {value} при n < {limit}; F(n) = {expr}; {shown}", answer)
+
+
+def _down_value(base: int, limit: int, expr: str, n_value: int, seen: dict[int, int] | None = None) -> int:
+    if n_value < limit:
+        return base
+    cache = seen if seen is not None else {}
+    if n_value in cache:
+        return cache[n_value]
+    if n_value > limit + 12:
+        raise ValueError(expr)
+
+    def replace(match: re.Match[str]) -> str:
+        delta = int(match.group(1))
+        return str(_down_value(base, limit, expr, n_value - delta, cache))
+
+    local = re.sub(r"F\(\s*n\s*-\s*([123])\s*\)", replace, expr, flags=re.IGNORECASE)
+    local = re.sub(r"\bn\b", str(n_value), local)
+    if not re.fullmatch(r"[0-9+\-*/()\s]+", local):
+        raise ValueError(expr)
+    cache[n_value] = _safe_int(local, n_value, 0)
+    return cache[n_value]
 
 
 def _program_count(start: int, goal: int, adds: tuple[int, ...], muls: tuple[int, ...]) -> int:

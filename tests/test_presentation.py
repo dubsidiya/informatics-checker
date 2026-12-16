@@ -91,7 +91,14 @@ class OpenExampleTests(unittest.TestCase):
         self.assertFalse(shown("ege7-96"))
         self.assertIn("пикселей", blob("ege7-4"))
         self.assertFalse(shown("ege2-211"))
-        self.assertFalse(shown("ege4-170"))
+        self.assertTrue(shown("ege4-170"))
+        self.assertIn("АБВ", blob("ege4-170"))
+        self.assertNotIn("ДОГ", blob("ege4-170"))
+        self.assertNotEqual(
+            _norm(shown("ege4-170")[0]["stdout"]),
+            _norm(get_problem("ege4-170").tests[0].stdout),
+        )
+        self.assertFalse(shown("ege4-235"))
         self.assertIn("4 символа", blob("ege11-13"))
         self.assertNotIn("4 символов", blob("ege11-13"))
 
@@ -133,6 +140,26 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("Вопрос этой задачи", hints[0]["detail"])
         self.assertTrue(hints[0]["detail"].endswith("?"))
 
+    def test_hint_questions_do_not_carry_a_table(self):
+        bad = [
+            problem.id
+            for problem in all_problems()
+            if problem.id.startswith("ege")
+            for hint in guiding_hints(problem)
+            if "|" in hint["detail"]
+        ]
+        self.assertEqual(bad, [])
+
+    def test_every_ege_number_has_a_method_note(self):
+        from checker.topics import topic_brief
+
+        for number in range(1, 28):
+            topic = "ЕГЭ 19–21" if number in {19, 20, 21} else f"ЕГЭ {number}"
+            note = topic_brief(topic)["method"]
+            self.assertTrue(note.strip(), topic)
+            self.assertNotIn("ege", note.lower())
+            self.assertNotRegex(note, r"\d{4,}")
+
     def test_public_page_hides_empty_example_block_and_waits_a_minute(self):
         root = Path(__file__).resolve().parent.parent
         js = (root / "web" / "app.js").read_text(encoding="utf-8")
@@ -146,10 +173,12 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261216q95", page)
+            self.assertIn("v=20261216q96", page)
         teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
         self.assertIn("Работа над ошибками", teacher_js)
         self.assertIn("пар «ученик и задача»", teacher_js)
+        self.assertIn("data-trend", teacher_js)
+        self.assertIn("/api/teacher/trend", teacher_js)
         self.assertNotIn("попыток учеников", teacher_js)
         self.assertIn("Проверяльщик занят другими работами", js)
         self.assertIn("response.status !== 503", js)
@@ -162,10 +191,15 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("response.status === 403", js)
         self.assertIn("response.status === 429", js)
         self.assertIn("ignoredRecoveryCode", js)
+        self.assertIn("heldRecoveryCode", js)
+        self.assertIn("Слишком много попыток", js)
         self.assertIn("текущей историей", js)
         control_js = (root / "web" / "control.js").read_text(encoding="utf-8")
         self.assertIn("response.status === 429", control_js)
         self.assertIn("showControlCodeNote", control_js)
+        self.assertIn("showSignedInCode", control_js)
+        self.assertIn("/api/student/me", control_js)
+        self.assertIn("heldRecoveryCode", control_js)
         self.assertIn("Контрольная идёт с текущей историей.", control_js)
         self.assertNotIn('setStatus("Введённый код не подошёл', control_js)
         app = (root / "app.py").read_text(encoding="utf-8")
@@ -309,6 +343,20 @@ class TeacherWeakTopicTests(unittest.TestCase):
         task = next(item for item in summary["hard_tasks"] if item["problem_id"] == "sum-two")
         self.assertGreaterEqual(task["stuck_students"], 1)
         self.assertIn("unsolved", topic)
+
+    def test_one_student_trend_shows_days_and_failures(self):
+        from checker.store import record_attempt, student_trend, summarize
+
+        record_attempt("Боря", "sum-two", "fail", 0, 1, "fail", "print(0)", ts=1_700_000_000)
+        record_attempt("Боря", "sum-two", "ok", 1, 1, "ok", "print(5)", ts=1_700_086_400)
+        summary = summarize()
+        student = next(item for item in summary["students"] if item["name"] == "Боря")
+        trend = student_trend(student["id"])
+        self.assertTrue(trend["ok"])
+        self.assertGreaterEqual(len(trend["days"]), 1)
+        self.assertGreaterEqual(trend["days"][-1]["solved"], 1)
+        self.assertTrue(any(item["problem_id"] == "sum-two" for item in trend["tasks"]))
+        self.assertTrue(trend["topics"])
 
 
 if __name__ == "__main__":

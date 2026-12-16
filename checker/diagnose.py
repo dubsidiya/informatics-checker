@@ -84,14 +84,19 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
                 )
             )
         else:
-            findings.append(
-                hint(
-                    "Вывод не совпал с эталоном",
-                    f"Ожидалось `{_preview(outcome.expected)}`, получилось `{_preview(outcome.got)}`. "
-                    "Пройди условие на этом вводе вручную — автоматический разбор не нашёл точечной причины.",
-                    weight=60,
+            expected = (outcome.expected or "").strip()
+            got = (outcome.got or "").strip()
+            if not expected:
+                detail = (
+                    f"Программа напечатала `{_preview(got) or 'пустую строку'}`, а этот тест ждал пустой вывод. "
+                    "Сверь, что именно просят напечатать."
                 )
-            )
+            else:
+                detail = (
+                    f"Ожидалось `{_preview(outcome.expected)}`, получилось `{_preview(got) or 'пустую строку'}`. "
+                    "Пройди условие на этом вводе вручную — автоматический разбор не нашёл точечной причины."
+                )
+            findings.append(hint("Вывод не совпал с эталоном", detail, weight=60))
     return _dedupe(_sorted(findings))[:3]
 
 
@@ -108,6 +113,9 @@ def _task_specific_findings(
     from hidden answers and never exposes a hidden expected value.
     """
     if not problem.mistake_hints or outcome.empty:
+        return []
+    if re.fullmatch(r"\s*print\s*\(\s*-?\d+\s*\)\s*", facts.source or ""):
+        # A constant print does not show the task's typical mistake.
         return []
     calibrated = _ege8_findings(problem, facts, outcome, prior)
     if calibrated:
@@ -290,7 +298,7 @@ def _common(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[
     if not facts.has_print:
         found.append(hint("Нет вывода", "В программе нет print. Проверяющая система читает только напечатанное.", weight=95))
 
-    found.extend(_print_edits(facts))
+    found.extend(_print_edits(facts, outcome))
     found.extend(_input_edits(facts))
     found.extend(_bad_input_split(facts, problem))
     found.extend(_inclusive_range_edit(facts, problem))
@@ -376,7 +384,7 @@ def _print_nodes(facts: CodeFacts) -> list[ast.Call]:
     ]
 
 
-def _print_edits(facts: CodeFacts) -> list[tuple[int, Hint]]:
+def _print_edits(facts: CodeFacts, outcome: Outcome | None = None) -> list[tuple[int, Hint]]:
     found: list[tuple[int, Hint]] = []
     for node in _print_nodes(facts):
         if not node.args and not node.keywords:
@@ -393,9 +401,16 @@ def _print_edits(facts: CodeFacts) -> list[tuple[int, Hint]]:
         ]
         if words and len(node.args) > len(words):
             word = words[0]
+            expected = ""
+            hidden = True
+            if outcome is not None and outcome.first is not None:
+                hidden = bool(outcome.first.hidden)
+                expected = outcome.first.expected or ""
+            if hidden or not expected.strip() or word in expected:
+                break
             found.append(hint(
                 "В print есть лишнее слово",
-                f"Замени `print('{word}', ...)` на `print(...)` без '{word}'.",
+                f"В print есть текст «{word}», а открытый эталон его не содержит. Это подпись или часть ответа?",
                 weight=97,
             ))
             break

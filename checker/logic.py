@@ -64,6 +64,7 @@ _FACT_HINTS_AHEAD = frozenset({
     "В список не попала единица",
     "Делители ищут от 2 до корня",
     "Импликация записана как равенство",
+    "Сравнение строже, чем в импликации",
     "Принадлежность отрезку через равенство",
     "В формуле ∨ записана как and",
     "Повторы слов не убраны",
@@ -258,7 +259,12 @@ def build_hints(
 
     visible_ok = [item for item in tests if not item.hidden]
     hidden_fail = [item for item in tests if item.hidden and item.verdict != "OK"]
-    if visible_ok and all(item.verdict == "OK" for item in visible_ok) and hidden_fail:
+    if (
+        first.verdict != "RE"
+        and visible_ok
+        and all(item.verdict == "OK" for item in visible_ok)
+        and hidden_fail
+    ):
         hints.append(
             Hint(
                 kind="logic",
@@ -266,6 +272,9 @@ def build_hints(
                 detail="Алгоритм заточен под пример, а не под условие. Проверь крайние случаи: 0, 1, отрицательные, все элементы одинаковые.",
             )
         )
+    printed = _constant_print_hint(source, first)
+    if printed is not None:
+        hints = [printed, *hints]
 
     if first.verdict == "RE" and first.error_type == "EOFError":
         # The crash is a missing line, not a string that needed int().
@@ -673,22 +682,62 @@ def _looks_like_missing_last(got: float, expected: float, stdin: str) -> bool:
     return got in {missing_n, missing_last_range}
 
 
-def _has_binary_add_or_sub(source: str) -> bool:
+def _has_binary_op(source: str, kinds: tuple[type, ...]) -> bool:
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return False
-    return any(isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)) for node in ast.walk(tree))
+    return any(isinstance(node, ast.BinOp) and isinstance(node.op, kinds) for node in ast.walk(tree))
+
+
+def _has_binary_add_or_sub(source: str) -> bool:
+    return _has_binary_op(source, (ast.Add, ast.Sub))
 
 
 def _compare_numbers(got: float, expected: float, test: TestResult, source: str = "") -> str:
     base = _number_difference(got, expected, test)
+    if not test.hidden and _has_binary_op(source, (ast.Mult,)) and not _has_binary_add_or_sub(source):
+        return base + " Между числами стоит умножение. Условие просит сумму или произведение?"
     if not test.hidden and _has_binary_add_or_sub(source):
         return (
             base
             + " В строке с ответом есть `+` или `-`. Какое из них просит условие?"
         )
-    return base + _likely_number_cause(got, expected)
+    cause = _likely_number_cause(got, expected)
+    has_loop = re.search(r"\b(for|while)\b|range\s*\(", source) is not None
+    if not has_loop and ("цикл" in cause or "отрезок" in cause):
+        cause = " Сверь, какую величину просят напечатать и какое действие стоит между числами."
+    return base + cause
+
+
+def _constant_print_hint(source: str, test: TestResult) -> Hint | None:
+    """A bare print(number) has no algorithmic bug to name. Say what was printed."""
+    if test.verdict != "WA":
+        return None
+    match = re.fullmatch(r"\s*print\s*\(\s*(-?\d+)\s*\)\s*", source or "")
+    if not match:
+        return None
+    printed = match.group(1)
+    if test.hidden:
+        return Hint(
+            kind="logic",
+            title=f"Напечатано {printed}, скрытый ответ другой",
+            detail=(
+                f"Программа печатает постоянное число {printed}. Скрытый тест получил не его. "
+                "Какую величину просит последнее предложение условия?"
+            ),
+        )
+    expected = (test.expected or "").strip()
+    try:
+        detail = _compare_numbers(float(printed), float(expected), test, source)
+        title = f"Напечатано {printed}, нужно {expected}" if expected else f"Напечатано {printed}"
+    except ValueError:
+        if not expected:
+            detail = f"Программа напечатала {printed}, а этот тест ждал пустой вывод."
+        else:
+            detail = f"Программа напечатала {printed}. На этом тесте нужен другой вывод."
+        title = f"Напечатано {printed}"
+    return Hint(kind="logic", title=title, detail=detail)
 
 
 def _likely_number_cause(got: float, expected: float) -> str:

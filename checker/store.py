@@ -716,6 +716,73 @@ def summarize() -> dict[str, Any]:
     }
 
 
+def student_trend(student_id: str) -> dict[str, Any]:
+    """One student's progress over time and the topics or tasks that fail most."""
+    student_id = (student_id or "").strip()
+    if not student_id:
+        return {"ok": False}
+    init_store()
+    catalog = {item.id: item for item in all_problems()}
+    with _LOCK:
+        conn = _connect()
+        student = conn.execute(
+            "SELECT id, display_name FROM students WHERE id = ?",
+            (student_id,),
+        ).fetchone()
+        if student is None:
+            return {"ok": False}
+        rows = conn.execute(
+            """
+            SELECT ts, problem_id, status
+            FROM attempts
+            WHERE student_id = ?
+            ORDER BY ts ASC
+            """,
+            (student_id,),
+        ).fetchall()
+    solved: set[str] = set()
+    days: dict[str, dict[str, Any]] = {}
+    topic_fails: dict[str, int] = {}
+    task_fails: dict[str, int] = {}
+    for row in rows:
+        day = time.strftime("%Y-%m-%d", time.localtime(row["ts"]))
+        bucket = days.setdefault(day, {"date": day, "attempts": 0, "passed": 0, "solved": 0})
+        bucket["attempts"] += 1
+        problem_id = str(row["problem_id"] or "")
+        if row["status"] == "ok":
+            bucket["passed"] += 1
+            solved.add(problem_id)
+        else:
+            problem = catalog.get(problem_id)
+            topic = problem.topic if problem else "Другое"
+            topic_fails[topic] = topic_fails.get(topic, 0) + 1
+            task_fails[problem_id] = task_fails.get(problem_id, 0) + 1
+        bucket["solved"] = len(solved)
+    topics = [
+        {"topic": topic, "fails": fails}
+        for topic, fails in sorted(topic_fails.items(), key=lambda item: (-item[1], item[0]))
+    ][:8]
+    tasks = []
+    for problem_id, fails in sorted(task_fails.items(), key=lambda item: (-item[1], item[0]))[:8]:
+        problem = catalog.get(problem_id)
+        tasks.append({
+            "problem_id": problem_id,
+            "title": problem.title if problem else problem_id,
+            "topic": problem.topic if problem else "",
+            "fails": fails,
+        })
+    return {
+        "ok": True,
+        "student_id": student_id,
+        "name": student["display_name"],
+        "attempts": len(rows),
+        "solved": len(solved),
+        "days": list(days.values()),
+        "topics": topics,
+        "tasks": tasks,
+    }
+
+
 def _control_items(code: str) -> list[dict[str, Any]]:
     """Per-task marks for the class table. Answers and code stay out of the summary."""
     try:
