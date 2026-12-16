@@ -51,11 +51,12 @@ class OpenExampleTests(unittest.TestCase):
         self.assertGreater(shown, 400)
 
     def test_analogous_samples_match_the_task_subtype(self):
-        from checker.analog_examples import _image_kb, _program_count, _record_bytes
+        from checker.analog_examples import _image_kb, _mixed_smallest, _program_count, _record_bytes
 
         self.assertEqual(_image_kb(64, 256, 256), 16)
         self.assertEqual(_record_bytes(6, 29, 40), 160)
         self.assertEqual(_program_count(1, 16, (1,), (2,)), 36)
+        self.assertEqual(_mixed_smallest(2, 6, 1, 1, 15), 9)
 
         def shown(problem_id):
             return open_examples(get_problem(problem_id))
@@ -69,6 +70,12 @@ class OpenExampleTests(unittest.TestCase):
         self.assertFalse(shown("ege15-150"))
         self.assertFalse(shown("ege15-290"))
         self.assertIn("ДЕЛ", blob("ege15-122"))
+        self.assertNotIn("≥", blob("ege15-122"))
+        for problem_id in ("ege15-499", "ege15-500", "ege15-501", "ege15-502", "ege15-503"):
+            sample = blob(problem_id)
+            self.assertIn("ДЕЛ", sample, problem_id)
+            self.assertIn("≥", sample, problem_id)
+            self.assertNotEqual(_norm(shown(problem_id)[0]["stdout"]), _norm(get_problem(problem_id).tests[0].stdout))
         self.assertIn("(A → P)", blob("ege15-105"))
         self.assertIn("(A → P)", blob("ege15-427"))
         self.assertIn("ПОЛЕ", blob("ege1-14"))
@@ -139,7 +146,7 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261216q93", page)
+            self.assertIn("v=20261216q94", page)
         teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
         self.assertIn("Работа над ошибками", teacher_js)
         self.assertIn("пар «ученик и задача»", teacher_js)
@@ -151,6 +158,9 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("Решение можно проверять и без группы", js)
         self.assertNotIn("Не удалось войти в группу", js)
         self.assertNotIn("не откроет этот прогресс, пока сессия", js)
+        self.assertIn("спросить у учителя", js)
+        self.assertIn("response.status === 403", js)
+        self.assertIn("текущей историей", js)
         app = (root / "app.py").read_text(encoding="utf-8")
         self.assertIn("retry_after=3", app)
 

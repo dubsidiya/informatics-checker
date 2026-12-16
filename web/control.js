@@ -23,6 +23,7 @@ const TOKEN_KEY = "control-token";
 const PY_WORDS = ["False", "None", "True", "and", "as", "assert", "break", "class", "continue", "def", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "abs", "all", "any", "bin", "bool", "dict", "enumerate", "filter", "float", "input", "int", "len", "list", "map", "max", "min", "open", "ord", "pow", "print", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip"];
 
 let csrf = "";
+let signedInName = "";
 let token = "";
 let tasks = [];
 let current = 0;
@@ -414,6 +415,7 @@ async function ensureSession() {
   }
   const codeField = document.getElementById("student-code");
   const code = codeField ? codeField.value.trim() : "";
+  const liveHere = signedInName === name && Boolean(csrf || readCookie("student_csrf"));
   const response = await fetch("/api/student/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -421,16 +423,21 @@ async function ensureSession() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (liveHere && response.status === 403) {
+      setStatus("Введённый код не подошёл. Контрольная идёт с текущей историей.");
+      return true;
+    }
     setStatus(data.detail || "Не удалось записать имя.");
     return false;
   }
   csrf = data.csrf || readCookie("student_csrf");
+  signedInName = data.student || name;
   localStorage.setItem("student", name);
   if (data.recovery_code) {
     const line = document.getElementById("personal-code");
     if (line) {
       line.classList.remove("hidden");
-      line.textContent = `Код для другого устройства: ${data.recovery_code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю.`;
+      line.textContent = `Код для другого устройства: ${data.recovery_code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю. Если код потерялся, его можно спросить у учителя: он есть в журнале.`;
     }
   }
   return true;
@@ -822,6 +829,7 @@ fetch("/api/site")
 
 els.student.value = localStorage.getItem("student") || "";
 csrf = readCookie("student_csrf");
+if (csrf && els.student.value.trim()) signedInName = els.student.value.trim();
 window.addEventListener("pagehide", flushProgress);
 if (els.student.value && localStorage.getItem(TOKEN_KEY)) {
   loadVariant(false, false);

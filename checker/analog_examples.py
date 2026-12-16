@@ -403,12 +403,49 @@ def _divisor_a(left: int, right: int) -> int:
     return best
 
 
+def _mixed_smallest(left: int, right: int, coef_x: int, coef_a: int, limit: int) -> int | None:
+    """Smallest natural A for (ДЕЛ(x, left) → ¬ДЕЛ(x, right)) ∨ (coef_x·x + coef_a·A ≥ limit)."""
+    if min(left, right, coef_x, coef_a, limit) < 1:
+        return None
+
+    def holds(candidate: int, xmax: int) -> bool:
+        for value in range(1, xmax + 1):
+            implication = (value % left != 0) or (value % right != 0)
+            inequality = coef_x * value + coef_a * candidate >= limit
+            if not (implication or inequality):
+                return False
+        return True
+
+    span = max(limit, left * right) * 2
+    for candidate in range(1, limit + 2):
+        if holds(candidate, span) and holds(candidate, span * 4):
+            if candidate == 1 or not holds(candidate - 1, span):
+                return candidate
+    return None
+
+
 def _ege15(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
     lowered = text.lower()
     has_div = re.search(r"дел\s*\(", lowered) is not None
     has_segment = "отрезк" in lowered
     has_bits = "&" in text
+    has_inequality = any(mark in text for mark in ("≥", ">=", "⩾"))
+    if has_div and has_inequality and not has_segment and not has_bits:
+        formulas = (
+            (2, 6, 1, 1, 15),
+            (2, 4, 1, 1, 12),
+            (3, 6, 1, 1, 18),
+        )
+        for left, right, coef_x, coef_a, limit in formulas:
+            answer = _mixed_smallest(left, right, coef_x, coef_a, limit)
+            if not answer or _hits_answer(problem, answer):
+                continue
+            return _row(
+                f"(ДЕЛ(x, {left}) → ¬ДЕЛ(x, {right})) ∨ (x + A ≥ {limit})",
+                answer,
+            )
+        return None
     if has_div and not has_segment and not has_bits:
         for left, right in ((6, 10), (8, 12), (9, 15), (4, 6)):
             answer = _divisor_a(left, right)

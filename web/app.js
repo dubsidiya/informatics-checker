@@ -360,7 +360,7 @@ function typedRecoveryCode() {
 function showPersonalCode(code) {
   if (!els.personalCode || !code) return;
   els.personalCode.classList.remove("hidden");
-  els.personalCode.textContent = `Код для другого устройства: ${code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю.`;
+  els.personalCode.textContent = `Код для другого устройства: ${code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю. Если код потерялся, его можно спросить у учителя: он есть в журнале.`;
 }
 
 function showAssigned(assigned, group) {
@@ -398,11 +398,21 @@ async function joinTypedClass() {
   showAssigned(data.assigned, data.class);
 }
 
+function noteRejectedCode() {
+  if (!els.personalCode) return;
+  els.personalCode.classList.remove("hidden");
+  const extra = " Введённый код не подошёл. Проверка идёт с текущей историей.";
+  if (!String(els.personalCode.textContent || "").includes("не подошёл")) {
+    els.personalCode.textContent = `${els.personalCode.textContent || ""}${extra}`.trim();
+  }
+}
+
 async function ensureSession() {
   const name = studentName();
   if (!name) return false;
   const code = typedRecoveryCode();
-  if (sessionName === name && sessionCode === code && (studentCsrf || readCookie("student_csrf"))) {
+  const liveHere = sessionName === name && Boolean(studentCsrf || readCookie("student_csrf"));
+  if (liveHere && sessionCode === code) {
     await joinTypedClass();
     return true;
   }
@@ -413,6 +423,11 @@ async function ensureSession() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (liveHere && response.status === 403) {
+      noteRejectedCode();
+      await joinTypedClass();
+      return true;
+    }
     throw new Error(data.detail || "Не удалось сохранить имя");
   }
   sessionName = data.student || name;
