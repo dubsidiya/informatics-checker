@@ -566,7 +566,9 @@ def export_backup_json() -> dict[str, Any]:
         attempts = [dict(row) for row in conn.execute("SELECT * FROM attempts ORDER BY id").fetchall()]
         solution_views = [dict(row) for row in conn.execute("SELECT * FROM solution_views ORDER BY id").fetchall()]
         exams = [dict(row) for row in conn.execute("SELECT * FROM exams ORDER BY id").fetchall()]
-        students = [dict(row) for row in conn.execute("SELECT id, display_name, normalized_name, created_at, legacy FROM students ORDER BY created_at").fetchall()]
+        students = [dict(row) for row in conn.execute(
+            "SELECT id, display_name, normalized_name, created_at, legacy, recovery_code FROM students ORDER BY created_at"
+        ).fetchall()]
     return {
         "format": "informatics-checker-backup",
         "version": CURRENT_SCHEMA_VERSION,
@@ -1098,10 +1100,54 @@ def live_exam(student_id: str) -> dict[str, Any] | None:
     return _exam_row(fresh) if fresh else None
 
 
-def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
+_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def _normalise_code(raw: object) -> str:
+    return "".join(char for char in str(raw or "").upper() if char in _CODE_ALPHABET)
+
+
+def _format_code(code: str) -> str:
+    if len(code) == 8:
+        return f"{code[:4]}-{code[4:]}"
+    return code
+
+
+def _fresh_code(conn: sqlite3.Connection, table: str, column: str, length: int) -> str:
+    for _ in range(40):
+        code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(length))
+        taken = conn.execute(
+            f"SELECT 1 FROM {table} WHERE {column} = ?",
+            (code,),
+        ).fetchone()
+        if not taken:
+            return code
+    raise RuntimeError("code")
+
+
+def ensure_recovery_code(conn: sqlite3.Connection, student_id: str) -> str:
+    row = conn.execute(
+        "SELECT recovery_code FROM students WHERE id = ?",
+        (student_id,),
+    ).fetchone()
+    if row and row["recovery_code"]:
+        return str(row["recovery_code"])
+    code = _fresh_code(conn, "students", "recovery_code", 8)
+    conn.execute(
+        "UPDATE students SET recovery_code = ? WHERE id = ?",
+        (code, student_id),
+    )
+    return code
+
+
+def create_student_session(name: str, hours: int = 12, recovery_code: str | None = None) -> dict[str, Any]:
     clean = clean_student_name(name)
     if clean == "без имени":
         raise ValueError("name")
+    supplied = str(recovery_code or "").strip()
+    code = _normalise_code(supplied) if supplied else ""
+    if supplied and len(code) != 8:
+        raise ValueError("code")
     token = new_token()
     csrf = new_token()
     session_id = new_token()
@@ -1109,7 +1155,18 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
     init_store()
     with _LOCK:
         conn = _connect()
-        sid = _student_for_login(conn, clean)
+        if code:
+            _, normalised = _normalise_name(clean)
+            row = conn.execute(
+                "SELECT id, normalized_name FROM students WHERE recovery_code = ?",
+                (code,),
+            ).fetchone()
+            if not row or str(row["normalized_name"]) != normalised:
+                raise ValueError("code")
+            sid = str(row["id"])
+        else:
+            sid = _student_for_login(conn, clean)
+        personal = ensure_recovery_code(conn, sid)
         conn.execute(
             """
             INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
@@ -1118,7 +1175,203 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
             (session_id, sid, hash_token(token), hash_token(csrf), now, now + hours * 3600),
         )
         conn.commit()
-    return {"token": token, "csrf": csrf, "student_id": sid, "student": clean, "session_id": session_id}
+    return {
+        "token": token,
+        "csrf": csrf,
+        "student_id": sid,
+        "student": clean,
+        "session_id": session_id,
+        "recovery_code": _format_code(personal),
+    }
+
+
+def student_resume(student_id: str) -> dict[str, Any]:
+    """The code, class and assigned control for a student who is already signed in."""
+    if not student_id:
+        return {}
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        code = ensure_recovery_code(conn, student_id)
+        conn.commit()
+        class_row = conn.execute(
+            """
+            SELECT classes.id, classes.name, classes.join_code
+            FROM class_members
+            JOIN classes ON classes.id = class_members.class_id
+            WHERE class_members.student_id = ?
+            ORDER BY classes.created_at DESC
+            LIMIT 1
+            """,
+            (student_id,),
+        ).fetchone()
+        assigned = None
+        if class_row:
+            paper = conn.execute(
+                """
+                SELECT id, title, topic, level, problem_ids, created_at
+                FROM teacher_controls
+                WHERE class_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (class_row["id"],),
+            ).fetchone()
+            if paper:
+                assigned = _control_public(paper)
+    group = None
+    if class_row:
+        group = {"id": class_row["id"], "name": class_row["name"]}
+    return {
+        "recovery_code": _format_code(code),
+        "class": group,
+        "assigned": assigned,
+    }
+
+
+def _control_public(row: sqlite3.Row) -> dict[str, Any]:
+    try:
+        ids = json.loads(row["problem_ids"] or "[]")
+    except json.JSONDecodeError:
+        ids = []
+    if not isinstance(ids, list):
+        ids = []
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "topic": row["topic"],
+        "level": row["level"],
+        "problem_ids": [str(item) for item in ids],
+        "created_at": row["created_at"],
+    }
+
+
+def create_class(name: str) -> dict[str, Any]:
+    display = clean_student_name(name)
+    if display == "без имени":
+        raise ValueError("name")
+    init_store()
+    now = time.time()
+    class_id = secrets.token_hex(8)
+    with _LOCK:
+        conn = _connect()
+        join = _fresh_code(conn, "classes", "join_code", 6)
+        conn.execute(
+            "INSERT INTO classes (id, name, join_code, created_at) VALUES (?, ?, ?, ?)",
+            (class_id, display, join, now),
+        )
+        conn.commit()
+    return {"id": class_id, "name": display, "join_code": join, "members": []}
+
+
+def list_classes() -> list[dict[str, Any]]:
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        classes = conn.execute(
+            "SELECT id, name, join_code, created_at FROM classes ORDER BY created_at DESC"
+        ).fetchall()
+        result = []
+        for item in classes:
+            members = conn.execute(
+                """
+                SELECT students.id, students.display_name
+                FROM class_members
+                JOIN students ON students.id = class_members.student_id
+                WHERE class_members.class_id = ?
+                ORDER BY students.display_name
+                """,
+                (item["id"],),
+            ).fetchall()
+            paper = conn.execute(
+                """
+                SELECT id, title, topic, level, problem_ids, created_at
+                FROM teacher_controls WHERE class_id = ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (item["id"],),
+            ).fetchone()
+            result.append(
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "join_code": item["join_code"],
+                    "created_at": item["created_at"],
+                    "members": [{"id": row["id"], "name": row["display_name"]} for row in members],
+                    "control": _control_public(paper) if paper else None,
+                }
+            )
+    return result
+
+
+def join_class(student_id: str, code: str) -> dict[str, Any]:
+    cleaned = _normalise_code(code)
+    if len(cleaned) < 4:
+        raise ValueError("code")
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT id, name, join_code FROM classes WHERE join_code = ?",
+            (cleaned,),
+        ).fetchone()
+        if not row:
+            raise ValueError("code")
+        conn.execute("DELETE FROM class_members WHERE student_id = ?", (student_id,))
+        conn.execute(
+            "INSERT INTO class_members (class_id, student_id) VALUES (?, ?)",
+            (row["id"], student_id),
+        )
+        conn.commit()
+    return {"id": row["id"], "name": row["name"]}
+
+
+def build_class_control(class_id: str, topic: str, level: str, size: int) -> dict[str, Any]:
+    topic_name = " ".join(str(topic or "").split())[:80]
+    level_name = " ".join(str(level or "").split())[:40]
+    if not topic_name and not level_name:
+        raise ValueError("filter")
+    pool = [
+        item
+        for item in all_problems()
+        if item.id.startswith("ege")
+        and (not topic_name or item.topic == topic_name)
+        and (not level_name or item.level == level_name)
+    ]
+    if not pool:
+        raise ValueError("empty")
+    count = max(1, min(int(size or 6), 8, len(pool)))
+    chosen = random.SystemRandom().sample(pool, count)
+    title_topic = topic_name or "все темы"
+    title_level = level_name or "все уровни"
+    title = f"Контрольная · {title_topic} · {title_level}"
+    paper_id = secrets.token_hex(8)
+    now = time.time()
+    ids = [item.id for item in chosen]
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        exists = conn.execute("SELECT 1 FROM classes WHERE id = ?", (class_id,)).fetchone()
+        if not exists:
+            raise ValueError("class")
+        conn.execute(
+            """
+            INSERT INTO teacher_controls (id, class_id, title, topic, level, problem_ids, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (paper_id, class_id, title, topic_name, level_name, json.dumps(ids, ensure_ascii=False), now),
+        )
+        conn.commit()
+    return {
+        "id": paper_id,
+        "class_id": class_id,
+        "title": title,
+        "topic": topic_name,
+        "level": level_name,
+        "problem_ids": ids,
+        "created_at": now,
+        "tasks": [{"id": item.id, "title": item.title, "topic": item.topic, "level": item.level} for item in chosen],
+    }
 
 
 def get_student_session(token: str) -> dict[str, Any] | None:
@@ -1302,6 +1555,17 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 """,
                 (sid, display, normalised, created, 1 if legacy else 0),
             )
+            saved_code = _normalise_code(item.get("recovery_code"))
+            if len(saved_code) == 8:
+                taken = conn.execute(
+                    "SELECT id FROM students WHERE recovery_code = ? AND id != ?",
+                    (saved_code, sid),
+                ).fetchone()
+                if not taken:
+                    conn.execute(
+                        "UPDATE students SET recovery_code = ? WHERE id = ? AND (recovery_code IS NULL OR recovery_code = '')",
+                        (saved_code, sid),
+                    )
         for item in attempts:
             if not isinstance(item, dict):
                 skipped += 1

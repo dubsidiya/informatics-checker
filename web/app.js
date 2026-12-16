@@ -18,6 +18,11 @@ const els = {
   showResult: document.getElementById("show-result"),
   result: document.getElementById("result"),
   student: document.getElementById("student"),
+  studentCode: document.getElementById("student-code"),
+  classCode: document.getElementById("class-code"),
+  personalCode: document.getElementById("personal-code"),
+  assignedNote: document.getElementById("assigned-note"),
+  assignedOpen: document.getElementById("assigned-open"),
   full: document.getElementById("editor-full"),
   cursor: document.getElementById("editor-cursor"),
   sig: document.getElementById("editor-sig"),
@@ -85,6 +90,9 @@ let solutionViewsByProblem = {};
 let studentCsrf = "";
 let solvedIds = new Set();
 let sessionName = "";
+let sessionCode = "";
+let assignedOnly = false;
+let assignedIds = new Set();
 let checkController = null;
 let checkGeneration = 0;
 
@@ -281,6 +289,10 @@ function setResultOpen(open) {
   if (els.showResult) els.showResult.classList.toggle("hidden", !open);
 }
 
+function reviewTools() {
+  return `<div class="review-tools"><button type="button" class="ghost-btn" data-collapse-review="1">Свернуть разбор</button></div>`;
+}
+
 function forgetStaleResult() {
   if (!currentId) return;
   const saved = loadResult(currentId);
@@ -341,23 +353,71 @@ function renderProgress() {
   renderExamBar();
 }
 
+function typedRecoveryCode() {
+  return els.studentCode ? els.studentCode.value.trim() : "";
+}
+
+function showPersonalCode(code) {
+  if (!els.personalCode || !code) return;
+  els.personalCode.classList.remove("hidden");
+  els.personalCode.textContent = `Код для другого устройства: ${code}. Имя без этого кода не откроет этот прогресс, пока сессия здесь ещё жива.`;
+}
+
+function showAssigned(assigned, group) {
+  const ids = assigned && Array.isArray(assigned.problem_ids) ? assigned.problem_ids : [];
+  if (!ids.length) {
+    if (els.assignedNote) els.assignedNote.classList.add("hidden");
+    if (els.assignedOpen) els.assignedOpen.classList.add("hidden");
+    return;
+  }
+  assignedIds = new Set(ids);
+  const groupName = group && group.name ? `Группа «${group.name}». ` : "";
+  if (els.assignedNote) {
+    els.assignedNote.classList.remove("hidden");
+    els.assignedNote.textContent = `${groupName}${assigned.title}: ${ids.length} задач.`;
+  }
+  if (els.assignedOpen) els.assignedOpen.classList.remove("hidden");
+}
+
+async function joinTypedClass() {
+  const code = els.classCode ? els.classCode.value.trim() : "";
+  if (!code) return;
+  const response = await fetch("/api/student/class", {
+    method: "POST",
+    headers: csrfHeaders(),
+    body: JSON.stringify({ code }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.detail || "Не удалось войти в группу");
+  }
+  showAssigned(data.assigned, data.class);
+}
+
 async function ensureSession() {
   const name = studentName();
   if (!name) return false;
-  if (sessionName === name && (studentCsrf || readCookie("student_csrf"))) return true;
+  const code = typedRecoveryCode();
+  if (sessionName === name && sessionCode === code && (studentCsrf || readCookie("student_csrf"))) {
+    await joinTypedClass();
+    return true;
+  }
   const response = await fetch("/api/student/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ student: name }),
+    body: JSON.stringify({ student: name, code }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.detail || "Не удалось сохранить имя");
   }
   sessionName = data.student || name;
+  sessionCode = code;
   studentCsrf = data.csrf || readCookie("student_csrf");
   if (data.student) els.student.value = data.student;
   localStorage.setItem("student", sessionName);
+  showPersonalCode(data.recovery_code);
+  await joinTypedClass();
   return true;
 }
 
@@ -692,7 +752,8 @@ function filteredProblems() {
       || (item.topic || "").toLowerCase().includes(q);
     const solvedOk = !hideSolved || !solved.has(item.id);
     const errorsOk = !repeatErrorsMode || ((problemStats[item.id]?.fails || 0) > 0 && !solved.has(item.id));
-    return topicOk && levelOk && searchOk && solvedOk && errorsOk;
+    const assignedOk = !assignedOnly || (assignedIds && assignedIds.has(item.id));
+    return topicOk && levelOk && searchOk && solvedOk && errorsOk && assignedOk;
   });
 }
 
@@ -799,6 +860,8 @@ async function boot() {
     studentCsrf = studentCsrf || readCookie("student_csrf");
     applyProgress(me.progress || {});
     applyExam(me.exam);
+    showPersonalCode(me.recovery_code);
+    showAssigned(me.assigned, me.class);
   }
   renderOnboard();
   if (!examMode) {
@@ -1554,9 +1617,10 @@ async function check() {
   try {
     let response;
     let data = {};
+    let waitHint = 0;
     for (let busy = 0; busy < 4; busy += 1) {
       if (busy) {
-        const waitSeconds = busy * 2;
+        const waitSeconds = waitHint || busy * 2;
         els.run.textContent = `Занято, жду ${waitSeconds} с…`;
         setResultOpen(true);
         els.result.innerHTML = `<div class="banner warn">Проверяльщик занят другими работами. Повторю проверку через ${waitSeconds} с.</div>`;
@@ -1579,6 +1643,8 @@ async function check() {
         data = {};
       }
       if (response.status !== 503) break;
+      const retryAfter = Number(response.headers.get("Retry-After"));
+      waitHint = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 0;
     }
     if (requestGeneration !== checkGeneration) return;
     if (!response.ok) {
@@ -1626,6 +1692,7 @@ async function check() {
 
 function renderResult(data, savedPosition = capturePagePosition()) {
   setResultOpen(true);
+  els.result.classList.remove("result-collapsed");
   const wrap = editor ? editor.getWrapperElement() : els.code;
   wrap.classList.toggle("syntax-mark", data.status === "syntax");
 
@@ -1635,14 +1702,15 @@ function renderResult(data, savedPosition = capturePagePosition()) {
     ? `<button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>`
     : "";
 
+  const body = data.status === "ok"
+    ? `${explain}${examBit}`
+    : `${explain}${examBit}${solutionBit}`;
+  els.result.innerHTML = `${reviewTools()}<div class="review-body">${body}</div>`;
   if (data.status === "ok") {
-    els.result.innerHTML = `${explain}${examBit}`;
     restorePageScroll(savedPosition);
     renderExamBar();
     return;
   }
-
-  els.result.innerHTML = `${explain}${examBit}${solutionBit}`;
   placeCursor(data);
   restorePageScroll(savedPosition);
 }
@@ -1665,7 +1733,8 @@ function renderSolution(data, options = {}) {
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
   const unlockAfter = Number(data.unlock_after) || SOLUTION_UNLOCK_FAILURES;
   setResultOpen(true);
-  els.result.innerHTML = `
+  els.result.classList.remove("result-collapsed");
+  els.result.innerHTML = `${reviewTools()}<div class="review-body">
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после ${unlockAfter} неудачных попыток</p>
       <h3>${escapeHtml(data.title || "Решение")}</h3>
@@ -1678,7 +1747,7 @@ function renderSolution(data, options = {}) {
       <ul class="solution-mistakes">${mistakes}</ul>
       <div class="solution-fast"><b>Быстрый путь:</b> ${escapeHtml(data.fast_path || "")}</div>
     </article>
-  `;
+  </div>`;
   if (options.scroll !== false) scrollResultIntoView();
 }
 
@@ -2258,7 +2327,27 @@ if (els.repeatErrors) els.repeatErrors.addEventListener("click", () => {
   els.repeatErrors.setAttribute("aria-pressed", String(repeatErrorsMode));
   renderList();
 });
+if (els.assignedOpen) {
+  els.assignedOpen.addEventListener("click", () => {
+    assignedOnly = !assignedOnly;
+    els.assignedOpen.setAttribute("aria-pressed", String(assignedOnly));
+    els.assignedOpen.textContent = assignedOnly ? "Показать все задачи" : "Открыть контрольную группы";
+    renderList();
+    const first = filteredProblems()[0];
+    if (assignedOnly && first) openProblem(first.id, true);
+  });
+}
 els.result.addEventListener("click", (event) => {
+  const collapse = event.target.closest("[data-collapse-review]");
+  if (collapse) {
+    const collapsed = els.result.classList.toggle("result-collapsed");
+    collapse.textContent = collapsed ? "Показать разбор" : "Свернуть разбор";
+    if (collapsed) {
+      const editorBox = document.querySelector(".editor-wrap");
+      if (editorBox) editorBox.scrollIntoView({ block: "start" });
+    }
+    return;
+  }
   if (event.target.closest("[data-show-result]")) {
     scrollResultIntoView();
     return;

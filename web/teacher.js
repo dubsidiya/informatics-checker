@@ -21,6 +21,8 @@ let problems = [];
 let summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
 let solutionViews = [];
 let topicFilter = "все";
+let classFilter = "";
+let groups = [];
 let colMode = "attempted";
 let period = "all";
 let query = "";
@@ -154,6 +156,49 @@ function showLogin() {
   logout.classList.add("hidden");
 }
 
+function renderGroups() {
+  const box = document.getElementById("groups");
+  const classSelect = document.getElementById("control-class");
+  const topicSelect = document.getElementById("control-topic");
+  const boardClass = document.getElementById("board-class");
+  if (classSelect) {
+    classSelect.innerHTML = groups.length
+      ? groups.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")
+      : `<option value="">Сначала создай группу</option>`;
+  }
+  if (topicSelect && problems.length && !topicSelect.options.length) {
+    const topics = [...new Set(problems.map((item) => item.topic))];
+    topicSelect.innerHTML = [`<option value="">любая</option>`]
+      .concat(topics.map((topic) => `<option value="${escapeHtml(topic)}">${escapeHtml(topic)}</option>`))
+      .join("");
+  }
+  if (boardClass) {
+    const current = classFilter;
+    boardClass.innerHTML = `<option value="">Все группы</option>${groups.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join("")}`;
+    boardClass.value = current;
+  }
+  if (!box) return;
+  if (!groups.length) {
+    box.innerHTML = `<p class="muted">Групп пока нет.</p>`;
+    return;
+  }
+  box.innerHTML = groups.map((item) => {
+    const people = item.members.length
+      ? item.members.map((member) => escapeHtml(member.name)).join(", ")
+      : "пока никто не ввёл код";
+    const paper = item.control
+      ? `<p class="muted">${escapeHtml(item.control.title)} · ${item.control.problem_ids.length} задач</p>`
+      : "";
+    return `<article class="classroom-card"><h3>${escapeHtml(item.name)}</h3><p>Код группы: <b>${escapeHtml(item.join_code)}</b></p><p class="muted">${people}</p>${paper}</article>`;
+  }).join("");
+}
+
+async function loadGroups() {
+  const data = await api("/api/teacher/classes");
+  groups = data.classes || [];
+  renderGroups();
+}
+
 async function showBoard() {
   loginPanel.classList.add("hidden");
   board.classList.remove("hidden");
@@ -162,6 +207,7 @@ async function showBoard() {
   fillTopicFilter();
   const me = await api("/api/teacher/me");
   renderPractice(me.practice !== false);
+  await loadGroups();
   await loadSummary();
   boardSearch.focus();
 }
@@ -176,6 +222,11 @@ async function loadSummary() {
 function roster() {
   const q = query.trim().toLowerCase();
   let students = summary.students.filter((item) => inPeriod(item.last_ts));
+  if (classFilter) {
+    const group = groups.find((item) => item.id === classFilter);
+    const ids = new Set((group && group.members ? group.members : []).map((item) => item.id));
+    students = students.filter((item) => ids.has(item.id));
+  }
   if (!q) return students;
   const nameHits = students.filter((item) => item.name.toLowerCase().includes(q));
   if (nameHits.length) return nameHits;
@@ -576,6 +627,64 @@ function startAuto() {
 
 loginForm.addEventListener("submit", doLogin);
 
+const classForm = document.getElementById("class-form");
+if (classForm) {
+  classForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = document.getElementById("class-name").value.trim();
+    try {
+      await api("/api/teacher/classes", { method: "POST", body: JSON.stringify({ name }) });
+      document.getElementById("class-name").value = "";
+      await loadGroups();
+    } catch (error) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = error.message;
+      }
+    }
+  });
+}
+
+const controlForm = document.getElementById("control-form");
+if (controlForm) {
+  controlForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const classId = document.getElementById("control-class").value;
+    const topic = document.getElementById("control-topic").value;
+    const level = document.getElementById("control-level").value;
+    const size = Number(document.getElementById("control-size").value || 6);
+    if (!topic && !level) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = "Выбери тему или уровень.";
+      }
+      return;
+    }
+    try {
+      await api("/api/teacher/controls", {
+        method: "POST",
+        body: JSON.stringify({ class_id: classId, topic, level, size }),
+      });
+      await loadGroups();
+    } catch (error) {
+      if (importNote) {
+        importNote.classList.remove("hidden");
+        importNote.textContent = error.message;
+      }
+    }
+  });
+}
+
+const boardClass = document.getElementById("board-class");
+if (boardClass) {
+  boardClass.addEventListener("change", () => {
+    classFilter = boardClass.value || "";
+    renderStats();
+    renderGrid();
+    renderClassroom();
+  });
+}
+
 if (practiceToggle) {
   practiceToggle.addEventListener("click", async () => {
     practiceToggle.disabled = true;
@@ -699,6 +808,7 @@ document.addEventListener("click", findProblemFrom);
 boardRefresh.addEventListener("click", async () => {
   boardRefresh.disabled = true;
   try {
+    await loadGroups();
     await loadSummary();
     if (openCell) {
       await openAttempt(openCell.student, openCell.problemId, openCell.attemptId, openCell.studentId);

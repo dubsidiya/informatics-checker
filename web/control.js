@@ -412,10 +412,12 @@ async function ensureSession() {
     els.student.focus();
     return false;
   }
+  const codeField = document.getElementById("student-code");
+  const code = codeField ? codeField.value.trim() : "";
   const response = await fetch("/api/student/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ student: name }),
+    body: JSON.stringify({ student: name, code }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -424,6 +426,13 @@ async function ensureSession() {
   }
   csrf = data.csrf || readCookie("student_csrf");
   localStorage.setItem("student", name);
+  if (data.recovery_code) {
+    const line = document.getElementById("personal-code");
+    if (line) {
+      line.classList.remove("hidden");
+      line.textContent = `Код для другого устройства: ${data.recovery_code}. Имя без этого кода не откроет этот прогресс, пока сессия здесь ещё жива.`;
+    }
+  }
   return true;
 }
 

@@ -48,7 +48,37 @@ class OpenExampleTests(unittest.TestCase):
                 if oracle and _norm(sample["stdout"]) == oracle:
                     leaked.append(problem.id)
         self.assertEqual(leaked, [])
-        self.assertGreater(shown, 30)
+        self.assertGreater(shown, 800)
+
+    def test_thin_topics_get_a_worked_sample(self):
+        import re
+        from collections import Counter
+
+        from checker.analog_examples import _image_kb, _program_count, _record_bytes
+
+        self.assertEqual(_image_kb(64, 256, 256), 16)
+        self.assertEqual(_record_bytes(6, 29, 40), 160)
+        self.assertEqual(_program_count(1, 16, (1,), (2,)), 36)
+        have = Counter()
+        total = Counter()
+        for problem in all_problems():
+            match = re.match(r"ege(\d+)-", problem.id)
+            if not match:
+                continue
+            number = int(match.group(1))
+            total[number] += 1
+            samples = open_examples(problem)
+            if not samples:
+                continue
+            have[number] += 1
+            if number in (1, 2, 4, 6, 7, 10, 11, 12, 14, 15, 16, 23) and problem.tests:
+                hidden = _norm(problem.tests[0].stdout)
+                self.assertNotEqual(_norm(samples[0]["stdout"]), hidden, problem.id)
+        for number in (1, 2, 4, 6, 7, 10, 11, 12, 14, 15, 16, 23):
+            self.assertEqual(have[number], total[number], number)
+        sample = open_examples(get_problem("ege16-1"))[0]
+        self.assertEqual(sample["stdout"], "47")
+        self.assertIn("2·F", sample["stdin"])
 
     def test_empty_examples_stay_empty_in_the_payload_shape(self):
         problem = get_problem("ege13-32")
@@ -101,13 +131,17 @@ class LabelAndHintTests(unittest.TestCase):
         self.assertIn("function watchAnsReview", js)
         self.assertIn("Объяснение проверяльщика", js)
         for page in (html, teacher, control, playground):
-            self.assertIn("v=20261215q91", page)
+            self.assertIn("v=20261216q92", page)
         teacher_js = (root / "web" / "teacher.js").read_text(encoding="utf-8")
         self.assertIn("Работа над ошибками", teacher_js)
         self.assertIn("пар «ученик и задача»", teacher_js)
         self.assertNotIn("попыток учеников", teacher_js)
         self.assertIn("Проверяльщик занят другими работами", js)
         self.assertIn("response.status !== 503", js)
+        self.assertIn('response.headers.get("Retry-After")', js)
+        self.assertIn("data-collapse-review", js)
+        app = (root / "app.py").read_text(encoding="utf-8")
+        self.assertIn("retry_after=3", app)
 
 
 class StatementAndExampleTests(unittest.TestCase):

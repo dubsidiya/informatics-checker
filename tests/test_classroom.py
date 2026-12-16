@@ -177,6 +177,40 @@ class StoreClassroomTests(unittest.TestCase):
         self.assertEqual(again["student_id"], first["student_id"])
         self.assertIn("sum-two", student_progress("Саша", student_id=again["student_id"])["solved"])
 
+    def test_personal_code_keeps_progress_on_a_second_device(self):
+        from checker.store import build_class_control, create_class, join_class, student_resume
+
+        first = create_student_session("Саша")
+        code = first["recovery_code"]
+        self.assertIn("-", code)
+        record_attempt(
+            "Саша",
+            "sum-two",
+            "ok",
+            2,
+            2,
+            "ok",
+            "print(1)",
+            student_id=first["student_id"],
+        )
+        second = create_student_session("Саша", recovery_code=code)
+        self.assertEqual(second["student_id"], first["student_id"])
+        self.assertIn("sum-two", student_progress("Саша", student_id=second["student_id"])["solved"])
+        with self.assertRaises(ValueError):
+            create_student_session("Саша", recovery_code="ZZZZ-ZZZZ")
+        stranger = create_student_session("Саша")
+        self.assertNotEqual(stranger["student_id"], first["student_id"])
+        group = create_class("10А")
+        joined = join_class(first["student_id"], group["join_code"])
+        self.assertEqual(joined["name"], "10А")
+        paper = build_class_control(group["id"], "ЕГЭ 14", "старт", 4)
+        self.assertGreaterEqual(len(paper["problem_ids"]), 1)
+        self.assertLessEqual(len(paper["problem_ids"]), 4)
+        self.assertTrue(all(item.startswith("ege14-") for item in paper["problem_ids"]))
+        resume = student_resume(first["student_id"])
+        self.assertEqual(resume["class"]["name"], "10А")
+        self.assertEqual(resume["assigned"]["problem_ids"], paper["problem_ids"])
+
     def test_explanation_is_stored_for_the_teacher(self):
         attempt_id = record_attempt(
             "Masha",
@@ -210,6 +244,12 @@ class StoreClassroomTests(unittest.TestCase):
             columns = {row[1] for row in conn.execute("PRAGMA table_info(attempts)")}
             self.assertIn("explanation_json", columns)
             self.assertIn("client_key", {row[1] for row in conn.execute("PRAGMA table_info(control_sittings)")})
+            self.assertIn("recovery_code", {row[1] for row in conn.execute("PRAGMA table_info(students)")})
+            self.assertTrue(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'teacher_controls'"
+                ).fetchone()
+            )
         finally:
             conn.close()
 

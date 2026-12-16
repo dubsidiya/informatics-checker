@@ -6,7 +6,7 @@
   <meta name="description" content="Журнал сдач проверяльщика решений.">
   <title>Кабинет учителя</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261215q91">
+  <link rel="stylesheet" href="/static/style.css?v=20261216q92">
 </head>
 <body>
   <a class="skip-link" href="#main">К журналу</a>
@@ -44,6 +44,37 @@
         <p id="practice-lock-text" class="muted"></p>
         <button id="practice-lock-toggle" type="button"></button>
       </section>
+      <section class="panel" id="groups-panel">
+        <h2>Группы и контрольная</h2>
+        <p class="muted">Ученик вводит код группы рядом с именем. Контрольная собирается из задач выбранной темы или уровня и не заменяет журнал.</p>
+        <form id="class-form" class="group-form">
+          <label class="name-field">Название группы
+            <input id="class-name" type="text" maxlength="80" required placeholder="10А">
+          </label>
+          <button type="submit">Создать группу</button>
+        </form>
+        <form id="control-form" class="group-form">
+          <label class="name-field">Группа
+            <select id="control-class" aria-label="Группа для контрольной"></select>
+          </label>
+          <label class="name-field">Тема
+            <select id="control-topic" aria-label="Тема контрольной"></select>
+          </label>
+          <label class="name-field">Уровень
+            <select id="control-level" aria-label="Уровень контрольной">
+              <option value="">любой</option>
+              <option value="старт">старт</option>
+              <option value="средне">средне</option>
+              <option value="сложно">сложно</option>
+            </select>
+          </label>
+          <label class="name-field">Задач
+            <input id="control-size" type="number" min="1" max="8" value="6">
+          </label>
+          <button type="submit">Собрать контрольную</button>
+        </form>
+        <div id="groups"></div>
+      </section>
       <div id="stats" class="stats"></div>
       <div id="classroom" class="classroom-strip"></div>
       <div id="analytics" class="classroom-strip"></div>
@@ -57,6 +88,7 @@
           <div class="board-tools">
             <input id="board-search" type="search" placeholder="Ученик или задача" autocomplete="off" aria-label="Поиск по журналу">
             <select id="board-topic" aria-label="Тема"></select>
+            <select id="board-class" aria-label="Группа"><option value="">Все группы</option></select>
             <select id="board-cols" aria-label="Какие задачи">
               <option value="attempted">Сданные</option>
               <option value="all">Все задачи</option>
@@ -81,7 +113,7 @@
     </section>
     </main>
   </div>
-  <script src="/static/theme.js?v=20261215q91"></script>
-  <script src="/static/teacher.js?v=20261215q91"></script>
+  <script src="/static/theme.js?v=20261216q92"></script>
+  <script src="/static/teacher.js?v=20261216q92"></script>
 </body>
 </html>

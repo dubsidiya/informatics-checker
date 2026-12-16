@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 from collections.abc import Callable
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 class MigrationError(RuntimeError):
@@ -324,6 +324,70 @@ def _migration_8(conn: sqlite3.Connection) -> None:
     _add_column(conn, "attempts", "explanation_json TEXT")
 
 
+def _migration_9(conn: sqlite3.Connection) -> None:
+    """Add a personal code, classes, and teacher-built controls.
+
+    Existing students keep their ids and history. The new column is filled
+    for rows that do not have a code yet. Nothing already stored is rewritten.
+    """
+    import secrets
+
+    _add_column(conn, "students", "recovery_code TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_students_recovery ON students(recovery_code)"
+    )
+    alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+    rows = conn.execute(
+        "SELECT id FROM students WHERE recovery_code IS NULL OR recovery_code = ''"
+    ).fetchall()
+    for row in rows:
+        for _ in range(30):
+            code = "".join(secrets.choice(alphabet) for _ in range(8))
+            taken = conn.execute(
+                "SELECT 1 FROM students WHERE recovery_code = ?",
+                (code,),
+            ).fetchone()
+            if taken:
+                continue
+            conn.execute(
+                "UPDATE students SET recovery_code = ? WHERE id = ?",
+                (code, row[0]),
+            )
+            break
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS classes (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            join_code TEXT NOT NULL UNIQUE,
+            created_at REAL NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS class_members (
+            class_id TEXT NOT NULL,
+            student_id TEXT NOT NULL,
+            PRIMARY KEY (class_id, student_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS teacher_controls (
+            id TEXT PRIMARY KEY,
+            class_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            topic TEXT NOT NULL DEFAULT '',
+            level TEXT NOT NULL DEFAULT '',
+            problem_ids TEXT NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """
+    )
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migration_1,
     2: _migration_2,
@@ -333,6 +397,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _migration_6,
     7: _migration_7,
     8: _migration_8,
+    9: _migration_9,
 }
 
 

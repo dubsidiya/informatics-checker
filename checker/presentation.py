@@ -385,8 +385,15 @@ def _fragments() -> dict[str, dict[str, str]]:
     return result
 
 
+def _is_illustration(item: dict[str, str]) -> bool:
+    note = item.get("note") or ""
+    return note.startswith("Так условие") or note.startswith("Начало списка")
+
+
 def open_examples(problem: Problem) -> list[dict[str, str]]:
     """Public input/output samples. Hidden tests are never copied here."""
+    from checker.analog_examples import analogous_example
+
     stored: list[dict[str, str]] = []
     for item in problem.examples:
         if _leaks(problem, item.stdin, item.stdout):
@@ -397,6 +404,12 @@ def open_examples(problem: Problem) -> list[dict[str, str]]:
     if stored:
         return stored[:2]
     extracted = _from_statement(problem)
+    worked = [item for item in extracted if not _is_illustration(item)]
+    if worked:
+        return worked[:2]
+    analog = analogous_example(problem)
+    if analog and not _leaks(problem, analog["stdin"], analog["stdout"]):
+        return [analog]
     if extracted:
         return extracted
     fragment = _fragments().get(problem.id)
