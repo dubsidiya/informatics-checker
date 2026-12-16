@@ -118,52 +118,15 @@ def _get_or_create_student(conn: sqlite3.Connection, name: str) -> str:
     return _insert_student(conn, display, normalised)
 
 
-def _live_session_exists(conn: sqlite3.Connection, student_id: str) -> bool:
-    now = time.time()
-    row = conn.execute(
-        """
-        SELECT 1 FROM student_sessions
-        WHERE student_id = ? AND revoked_at IS NULL AND expires_at > ?
-        LIMIT 1
-        """,
-        (student_id, now),
-    ).fetchone()
-    return row is not None
-
-
 def _student_for_login(conn: sqlite3.Connection, name: str) -> str:
-    """Give each live session its own identity when two pupils share a name.
+    """A name alone always starts a new identity.
 
-    A returning pupil whose previous session has expired reuses that identity.
-    A second pupil who logs in while the first session is still live gets a
-    new row, so their progress does not overwrite the first.
+    An existing history is opened from a new browser only with the personal
+    code. The browser that is already signed in keeps its cookie, and the
+    teacher can read the code from the cabinet if the pupil lost it.
     """
-    display, normalised = _normalise_name(name)
-    rows = conn.execute(
-        """
-        SELECT id FROM students
-        WHERE normalized_name = ?
-        ORDER BY created_at ASC, id ASC
-        """,
-        (normalised,),
-    ).fetchall()
-    ids = [str(row["id"]) for row in rows]
-    if any(_live_session_exists(conn, sid) for sid in ids):
-        return _insert_student(conn, display, normalised)
-    if not ids:
-        return _insert_student(conn, display, normalised)
-    qmarks = ",".join("?" * len(ids))
-    recent = conn.execute(
-        f"""
-        SELECT student_id FROM attempts
-        WHERE student_id IN ({qmarks})
-        ORDER BY ts DESC LIMIT 1
-        """,
-        ids,
-    ).fetchone()
-    if recent and recent["student_id"]:
-        return str(recent["student_id"])
-    return ids[-1]
+    display, _normalised = _normalise_name(name)
+    return _insert_student(conn, display, _normalised)
 
 
 def _dump_explanation(value: object) -> str | None:
@@ -591,6 +554,10 @@ def summarize() -> dict[str, Any]:
             """
         ).fetchall()
         labels = _student_display_labels(conn)
+        codes = {
+            str(item["id"]): _format_code(str(item["recovery_code"] or ""))
+            for item in conn.execute("SELECT id, recovery_code FROM students")
+        }
         total_attempts = len(rows)
     students: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -603,6 +570,7 @@ def summarize() -> dict[str, Any]:
                 "id": sid,
                 "name": name,
                 "display_name": row["student"],
+                "recovery_code": codes.get(sid, ""),
                 "attempts": 0,
                 "solved": 0,
                 "last_ts": 0.0,

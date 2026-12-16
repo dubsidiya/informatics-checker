@@ -490,7 +490,7 @@ function renderGrid() {
       return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
+      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small>${student.recovery_code ? `<small>код ${escapeHtml(student.recovery_code)}</small>` : ""}</th>
       ${cells}
     </tr>`;
   }).join("");

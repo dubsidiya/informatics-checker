@@ -65,9 +65,12 @@ def _salt(problem: Problem, mod: int) -> int:
 
 
 def _ege1(problem: Problem) -> dict[str, str] | None:
-    if "расписан" in _flat(problem).lower():
+    text = _flat(problem).lower()
+    if any(word in text for word in ("расписан", "автобус", "рейс", "отправлен")):
         return _timetable(problem)
-    return _roads(problem)
+    if "кратчайш" in text:
+        return _roads(problem)
+    return None
 
 
 def _roads(problem: Problem) -> dict[str, str]:
@@ -122,6 +125,11 @@ def _implies(left: int, right: int) -> int:
 
 
 def _ege2(problem: Problem) -> dict[str, str] | None:
+    text = _flat(problem).lower()
+    if "сколькими способами" in text or "сколько способов" in text:
+        return None
+    if "столбц" not in text and "переменн" not in text:
+        return None
     formulas = (
         ("(x → y) ∨ z", lambda env: _implies(env["x"], env["y"]) or env["z"]),
         ("(x → y) ∧ ¬z", lambda env: _implies(env["x"], env["y"]) and not env["z"]),
@@ -166,25 +174,15 @@ def _truth_lines(names: tuple[str, ...], func) -> list[str]:
 
 
 def _ege4(problem: Problem) -> dict[str, str] | None:
-    codes = {"К": "0", "Л": "10", "М": "11"}
-    words = ("ЛК", "МК", "КЛ", "ЛМ")
-    for word in words:
-        encoded = "".join(codes[letter] for letter in word)
-        if _prefix_free(list(codes.values())) and not _hits_answer(problem, encoded):
-            listing = " ".join(f"{letter}={code}" for letter, code in codes.items())
-            return _row(f"{listing}\nслово {word}", encoded)
+    """Recovering an unknown code is not the same task as encoding a known table."""
+    del problem
     return None
 
 
-def _prefix_free(codes: list[str]) -> bool:
-    for left in codes:
-        for right in codes:
-            if left != right and left.startswith(right):
-                return False
-    return True
-
-
 def _ege6(problem: Problem) -> dict[str, str] | None:
+    text = _flat(problem).lower()
+    if "черепах" not in text or "точек" not in text:
+        return None
     for side in (4, 5, 6):
         inside = (side - 1) ** 2
         if not _hits_answer(problem, inside):
@@ -200,7 +198,14 @@ def _image_kb(width: int, height: int, colors: int) -> int:
 
 def _ege7(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
-    own = re.search(r"(\d+)\s+на\s+(\d+)\s+пиксел", text)
+    lowered = text.lower()
+    if any(word in lowered for word in ("звук", "вокал", "частот", "канал", "квант")):
+        return None
+    if not re.search(r"\d+\s+на\s+\d+\s+пиксел", lowered):
+        return None
+    if "сколько" not in lowered or "кбайт" not in lowered or "цвет" not in lowered:
+        return None
+    own = re.search(r"(\d+)\s+на\s+(\d+)\s+пиксел", lowered)
     colors = re.search(r"(\d+)\s+цвет", text)
     own_width = int(own.group(1)) if own else None
     own_height = int(own.group(2)) if own else None
@@ -231,6 +236,11 @@ def _word_count(text: str, word: str) -> int:
 
 
 def _ege10(problem: Problem) -> dict[str, str] | None:
+    text = _flat(problem).lower()
+    if "сколько раз" not in text:
+        return None
+    if "слово" not in text and "«" not in text:
+        return None
     samples = (
         ("Портрет висел. Этот портрет старый, а портреты не считаются.", "портрет"),
         ("Татьяна молчала. Татьяна вышла, а Татьяне слово не подходит.", "Татьяна"),
@@ -243,6 +253,18 @@ def _ege10(problem: Problem) -> dict[str, str] | None:
     return None
 
 
+def _ru_noun(count: int, one: str, few: str, many: str) -> str:
+    rest = abs(count) % 100
+    if 11 <= rest <= 14:
+        return many
+    last = rest % 10
+    if last == 1:
+        return one
+    if 2 <= last <= 4:
+        return few
+    return many
+
+
 def _record_bytes(length: int, alphabet: int, copies: int) -> int:
     bits = math.ceil(math.log2(alphabet))
     per = math.ceil(length * bits / 8)
@@ -251,7 +273,12 @@ def _record_bytes(length: int, alphabet: int, copies: int) -> int:
 
 def _ege11(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
-    length = re.search(r"из\s+(\d+)\s+символ", text)
+    lowered = text.lower()
+    if "два поля" in lowered or "пользовател" in lowered:
+        return None
+    if not re.search(r"состоит из\s+\d+\s+символ", lowered) or "алфавите" not in lowered or "байт" not in lowered:
+        return None
+    length = re.search(r"из\s+(\d+)\s+символ", lowered)
     alphabet = re.search(r"алфавите\s+(\d+)\s+символ", text)
     own = (
         int(length.group(1)) if length else None,
@@ -263,8 +290,9 @@ def _ege11(problem: Problem) -> dict[str, str] | None:
         answer = _record_bytes(*item)
         if answer <= 0 or _hits_answer(problem, answer):
             continue
+        noun = _ru_noun(item[0], "символ", "символа", "символов")
         return _row(
-            f"{item[0]} символов, алфавит {item[1]}, записей {item[2]}",
+            f"{item[0]} {noun}, алфавит {item[1]}, записей {item[2]}",
             answer,
         )
     return None
@@ -283,6 +311,9 @@ def _editor_sum(start: str) -> int:
 
 
 def _ege12(problem: Problem) -> dict[str, str] | None:
+    text = _flat(problem).lower()
+    if "заменить" not in text and "нашлось" not in text:
+        return None
     for start in ("1112", "11112", "1122", "111112"):
         answer = _editor_sum(start)
         if answer and not _hits_answer(problem, answer):
@@ -298,16 +329,45 @@ def _ending_bases(number: int, digit: int) -> str:
     return ", ".join(str(base) for base in bases)
 
 
+def _base_digits(number: int, base: int) -> list[int]:
+    if number <= 0:
+        return [0]
+    digits: list[int] = []
+    while number:
+        digits.append(number % base)
+        number //= base
+    return digits
+
+
 def _ege14(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
-    own = re.search(r"числа\s+(\d+)\s+оканчивается на\s+(\d+)", text)
-    pairs = ((13, 3), (17, 2), (23, 5), (31, 4))
-    for number, digit in pairs:
-        if own and (number, digit) == (int(own.group(1)), int(own.group(2))):
-            continue
-        answer = _ending_bases(number, digit)
-        if answer and not _hits_answer(problem, answer):
-            return _row(f"число {number} оканчивается на {digit}", answer)
+    lowered = text.lower()
+    if "оканчивается на" in lowered:
+        own = re.search(r"числа\s+(\d+)\s+оканчивается на\s+(\d+)", lowered)
+        pairs = ((13, 3), (17, 2), (23, 5), (31, 4))
+        for number, digit in pairs:
+            if own and (number, digit) == (int(own.group(1)), int(own.group(2))):
+                continue
+            answer = _ending_bases(number, digit)
+            if answer and not _hits_answer(problem, answer):
+                return _row(f"число {number} оканчивается на {digit}", answer)
+        return None
+    one_base = "основанием" in lowered and "основаниями" not in lowered
+    if one_base and "сколько цифр" in lowered:
+        for number, base, digit in ((42, 6, 0), (216, 6, 0), (64, 8, 0)):
+            answer = str(sum(1 for item in _base_digits(number, base) if item == digit))
+            if answer != "0" and not _hits_answer(problem, answer):
+                return _row(
+                    f"число {number} в основании {base}, сколько цифр {digit}",
+                    answer,
+                )
+        return None
+    if one_base and ("сумму цифр" in lowered or "сумма цифр" in lowered):
+        for number, base in ((42, 6), (216, 6), (64, 8)):
+            answer = str(sum(_base_digits(number, base)))
+            if not _hits_answer(problem, answer):
+                return _row(f"число {number} в основании {base}, сумма цифр", answer)
+        return None
     return None
 
 
@@ -344,8 +404,12 @@ def _divisor_a(left: int, right: int) -> int:
 
 
 def _ege15(problem: Problem) -> dict[str, str] | None:
-    text = _flat(problem).lower()
-    if "дел" in text or "делит" in text:
+    text = _flat(problem)
+    lowered = text.lower()
+    has_div = re.search(r"дел\s*\(", lowered) is not None
+    has_segment = "отрезк" in lowered
+    has_bits = "&" in text
+    if has_div and not has_segment and not has_bits:
         for left, right in ((6, 10), (8, 12), (9, 15), (4, 6)):
             answer = _divisor_a(left, right)
             if answer and not _hits_answer(problem, answer):
@@ -353,6 +417,8 @@ def _ege15(problem: Problem) -> dict[str, str] | None:
                     f"¬ДЕЛ(x, A) → (¬ДЕЛ(x, {left}) ∧ ¬ДЕЛ(x, {right}))",
                     answer,
                 )
+        return None
+    if not has_segment or has_div or has_bits:
         return None
     answer = _segment_length()
     if not answer or _hits_answer(problem, answer):
@@ -409,10 +475,6 @@ def _ege16(problem: Problem) -> dict[str, str] | None:
                 break
             if answer and not _hits_answer(problem, answer):
                 return _row(f"F(1) = {base.group(1)}; F(n) = {expr.group(1)}; F({target})", answer)
-    for target in (5, 6, 4):
-        answer = target * (target + 1) // 2
-        if not _hits_answer(problem, answer):
-            return _row(f"F(1) = 1; F(n) = F(n − 1) + n; F({target})", answer)
     return None
 
 
@@ -437,16 +499,17 @@ def _program_count(start: int, goal: int, adds: tuple[int, ...], muls: tuple[int
 
 def _ege23(problem: Problem) -> dict[str, str] | None:
     text = _flat(problem)
+    lowered = text.lower()
+    if any(word in lowered for word in ("вычти", "вычест", "делен", "подели", "припиш", "чётн", "четн", "букв", "цепоч", "пропуст")):
+        return None
     adds = tuple(dict.fromkeys(int(item) for item in re.findall(r"прибав\w*\s+(\d+)", text, flags=re.IGNORECASE)))
     muls = tuple(dict.fromkeys(int(item) for item in re.findall(r"умнож\w*\s+на\s+(\d+)", text, flags=re.IGNORECASE)))
     ends = re.search(r"число\s+(\d+)\s+преобразу\w*\s+в\s+число\s+(\d+)", text)
     own = (int(ends.group(1)), int(ends.group(2))) if ends else None
-    if not adds and not muls:
-        adds, muls = (1,), (2,)
     adds = tuple(item for item in adds if item > 0)
     muls = tuple(item for item in muls if item > 1)
     if not adds and not muls:
-        adds, muls = (1,), (2,)
+        return None
     goals = (6, 7, 8, 9, 10, 12)
     for goal in goals:
         if own == (1, goal):

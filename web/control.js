@@ -430,7 +430,7 @@ async function ensureSession() {
     const line = document.getElementById("personal-code");
     if (line) {
       line.classList.remove("hidden");
-      line.textContent = `Код для другого устройства: ${data.recovery_code}. Имя без этого кода не откроет этот прогресс, пока сессия здесь ещё жива.`;
+      line.textContent = `Код для другого устройства: ${data.recovery_code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю.`;
     }
   }
   return true;

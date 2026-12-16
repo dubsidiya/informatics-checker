@@ -27,6 +27,7 @@ from checker.store import (
     revoke_student_session,
     start_exam,
     student_progress,
+    student_resume,
     summarize,
     update_exam,
 )
@@ -160,22 +161,32 @@ class StoreClassroomTests(unittest.TestCase):
         self.assertIn("Саша · 1", names)
         self.assertIn("Саша · 2", names)
 
-    def test_returning_pupil_reuses_expired_identity(self):
-        first = create_student_session("Саша")
+    def test_expired_session_name_does_not_open_history_or_code(self):
+        first = create_student_session("Аня")
+        code = first["recovery_code"]
         record_attempt(
-            "Саша",
-            "sum-two",
+            "Аня",
+            "ege1-31",
             "ok",
-            2,
-            2,
+            1,
+            1,
             "ok",
-            "print(1)",
+            "print(17)",
             student_id=first["student_id"],
         )
+        self.assertEqual(student_resume(first["student_id"])["recovery_code"], code)
         revoke_student_session(first["token"])
-        again = create_student_session("Саша")
-        self.assertEqual(again["student_id"], first["student_id"])
-        self.assertIn("sum-two", student_progress("Саша", student_id=again["student_id"])["solved"])
+        again = create_student_session("Аня")
+        self.assertNotEqual(again["student_id"], first["student_id"])
+        self.assertNotEqual(again["recovery_code"], code)
+        self.assertNotIn("ege1-31", student_progress("Аня", student_id=again["student_id"])["solved"])
+        self.assertIn("ege1-31", student_progress("Аня", student_id=first["student_id"])["solved"])
+        back = create_student_session("Аня", recovery_code=code)
+        self.assertEqual(back["student_id"], first["student_id"])
+        self.assertEqual(back["recovery_code"], code)
+        board = summarize()
+        owner = next(item for item in board["students"] if item["id"] == first["student_id"])
+        self.assertEqual(owner["recovery_code"], code)
 
     def test_personal_code_keeps_progress_on_a_second_device(self):
         from checker.store import build_class_control, create_class, join_class, student_resume

@@ -360,7 +360,7 @@ function typedRecoveryCode() {
 function showPersonalCode(code) {
   if (!els.personalCode || !code) return;
   els.personalCode.classList.remove("hidden");
-  els.personalCode.textContent = `Код для другого устройства: ${code}. Имя без этого кода не откроет этот прогресс, пока сессия здесь ещё жива.`;
+  els.personalCode.textContent = `Код для другого устройства: ${code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю.`;
 }
 
 function showAssigned(assigned, group) {
@@ -389,7 +389,11 @@ async function joinTypedClass() {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.detail || "Не удалось войти в группу");
+    if (els.assignedNote) {
+      els.assignedNote.classList.remove("hidden");
+      els.assignedNote.textContent = data.detail || "Такой группы нет. Решение можно проверять и без группы.";
+    }
+    return;
   }
   showAssigned(data.assigned, data.class);
 }
