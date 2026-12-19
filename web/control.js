@@ -406,25 +406,14 @@ function showTask(index) {
 }
 
 async function ensureSession() {
-  const name = els.student.value.trim();
-  if (!name) {
-    setStatus("Сначала напиши имя.");
-    els.student.focus();
-    return false;
+  if (window.studentAccount) await window.studentAccount.ready;
+  if (window.studentAccount && window.studentAccount.loggedIn()) {
+    csrf = window.studentAccount.csrf();
+    return true;
   }
-  const response = await fetch("/api/student/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ student: name }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    setStatus(data.detail || "Не удалось записать имя.");
-    return false;
-  }
-  csrf = data.csrf || readCookie("student_csrf");
-  localStorage.setItem("student", name);
-  return true;
+  setStatus("Сначала войди в аккаунт.");
+  if (window.studentAccount) window.studentAccount.focus();
+  return false;
 }
 
 function showScore(data) {
@@ -811,9 +800,17 @@ fetch("/api/site")
   })
   .catch(() => {});
 
-els.student.value = localStorage.getItem("student") || "";
 csrf = readCookie("student_csrf");
 window.addEventListener("pagehide", flushProgress);
-if (els.student.value && localStorage.getItem(TOKEN_KEY)) {
-  loadVariant(false, false);
-}
+(async () => {
+  if (window.studentAccount) await window.studentAccount.ready;
+  if (window.studentAccount) {
+    window.studentAccount.onChange((next) => {
+      csrf = next.ok ? (next.csrf || readCookie("student_csrf")) : "";
+      if (next.ok && localStorage.getItem(TOKEN_KEY)) loadVariant(false, false);
+    });
+  }
+  if (window.studentAccount && window.studentAccount.loggedIn() && localStorage.getItem(TOKEN_KEY)) {
+    loadVariant(false, false);
+  }
+})();

@@ -12,9 +12,14 @@ from checker.grade import grade_solution
 from checker.models import Explanation, GradeResult, Hint, TestResult
 from checker.problems import all_problems, get_problem, list_summaries
 from checker.store import (
+    StudentAuthError,
+    claim_student,
     clean_student_name,
     export_csv,
+    list_student_accounts,
+    login_student,
     record_attempt,
+    register_student,
     reset_ready,
     student_progress,
     summarize,
@@ -629,6 +634,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(anna["problems"]["sum-two"]["best_attempt_id"], ok_id)
         self.assertEqual(boris["problems"]["sum-two"]["attempt_id"], last_id)
 
+    def test_summary_recent_hides_code(self):
+        record_attempt("Анна", "sum-two", "fail", 1, 5, "нет", "print(1)")
+        last_id = record_attempt("Борис", "sum-two", "ok", 5, 5, "да", "print(2)")
+        data = summarize()
+        self.assertTrue(data["recent"])
+        self.assertEqual(data["recent"][0]["id"], last_id)
+        self.assertEqual(data["recent"][0]["student"], "Борис")
+        self.assertNotIn("code", data["recent"][0])
+
     def test_best_survives_later_fail(self):
         record_attempt("Анна", "sum-two", "fail", 1, 5, "нет", "print(1)")
         ok_id = record_attempt("Анна", "sum-two", "ok", 5, 5, "да", "print(2)")
@@ -648,6 +662,28 @@ class StoreTests(unittest.TestCase):
         csv_text = export_csv()
         self.assertIn("Катя", csv_text)
         self.assertIn("sum-two", csv_text)
+
+    def test_student_password_locks_the_name(self):
+        session = register_student("Мира", "mira-pass")
+        self.assertEqual(session["student"], "Мира")
+        with self.assertRaises(StudentAuthError) as taken:
+            register_student("мира", "other-pass")
+        self.assertEqual(taken.exception.code, "taken")
+        with self.assertRaises(StudentAuthError) as bad:
+            login_student("Мира", "wrong-pass")
+        self.assertEqual(bad.exception.code, "bad_password")
+        again = login_student("Мира", "mira-pass")
+        self.assertEqual(again["student_id"], session["student_id"])
+        record_attempt("Лена", "sum-two", "ok", 2, 2, "ok", "print(1)")
+        with self.assertRaises(StudentAuthError) as claim:
+            login_student("Лена", "lena-pass")
+        self.assertEqual(claim.exception.code, "claim")
+        claimed = claim_student("Лена", "lena-pass")
+        self.assertEqual(claimed["student"], "Лена")
+        accounts = {item["name"]: item for item in list_student_accounts()}
+        self.assertTrue(accounts["Мира"]["has_password"])
+        self.assertTrue(accounts["Лена"]["has_password"])
+        self.assertNotIn("password_hash", accounts["Мира"])
 
 
 class HiddenPayloadTests(unittest.TestCase):

@@ -44,8 +44,14 @@ from checker.problems import get_problem, list_summaries
 from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
-    create_student_session,
+    StudentAuthError,
+    claim_student,
     create_teacher_session,
+    list_student_accounts,
+    login_student,
+    lookup_student_account,
+    register_student,
+    save_student_account,
     export_attempts,
     export_backup_json,
     export_csv,
@@ -201,7 +207,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _control(self, path: str, raw: bytes) -> None:
         session = self._student()
         if not session:
-            self._send_json({"detail": "Напиши своё имя, чтобы учитель увидел работу."}, 401)
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
             return
         if not self._csrf_ok(session["csrf_hash"]):
             self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
@@ -624,7 +630,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _practice_closed(self, path: str) -> bool:
         if practice_open() or self._teacher():
             return False
-        if path in {"/api/topics", "/api/progress", "/api/student/me"}:
+        if path in {"/api/topics", "/api/progress"}:
             return True
         return path == "/api/problems" or path.startswith("/api/problems/")
 
@@ -729,7 +735,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             session = self._student()
             if not session:
-                self._send_json({"detail": "Сначала укажи имя."}, 401, head=method == "HEAD")
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
                 return
             if not _RATE.allow_many([
                 (f"control-file:{session['student_id']}", 60),
@@ -781,7 +787,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             session = self._student()
             if not session:
-                self._send_json({"detail": "Сначала укажи имя."}, 401, head=method == "HEAD")
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
                 return
             self._send_json(student_progress(session["student"], student_id=session["student_id"]), head=method == "HEAD")
             return
@@ -793,6 +799,25 @@ class Handler(SimpleHTTPRequestHandler):
             exam = live_exam(session["student_id"])
             progress = student_progress(session["student"], student_id=session["student_id"])
             self._send_json({"ok": True, "student": session["student"], "exam": exam, "progress": progress}, head=method == "HEAD")
+            return
+        if path == "/api/student/account":
+            name = (query.get("student") or [""])[0]
+            info = lookup_student_account(name) if isinstance(name, str) else None
+            self._send_json(
+                {
+                    "ok": True,
+                    "exists": bool(info),
+                    "has_password": bool(info and info["has_password"]),
+                    "student": info["student"] if info else "",
+                },
+                head=method == "HEAD",
+            )
+            return
+        if path == "/api/teacher/accounts":
+            if not self._teacher():
+                self._send_json({"detail": "Нужен вход учителя"}, 401, head=method == "HEAD")
+                return
+            self._send_json({"ok": True, "accounts": list_student_accounts()}, head=method == "HEAD")
             return
         if path.startswith("/api/problems/") and path.endswith("/file"):
             problem_id = path.removeprefix("/api/problems/").removesuffix("/file").strip("/")
@@ -973,6 +998,10 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/playground": 2_000_000,
             "/api/teacher/login": 8_192,
             "/api/student/session": 8_192,
+            "/api/student/login": 8_192,
+            "/api/student/register": 8_192,
+            "/api/student/claim": 8_192,
+            "/api/teacher/accounts": 8_192,
             "/api/exam": 8_192,
             "/api/control/start": 8_192,
             "/api/control/resume": 8_192,
@@ -1037,17 +1066,39 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
 
-        if path == "/api/student/session":
+        if path in {"/api/student/session", "/api/student/login", "/api/student/register", "/api/student/claim"}:
+            if not _RATE.allow(f"student-auth:{self._client_ip()}", max(self._cfg().rate_limit, 40)):
+                bump("http_429")
+                self._send_json({"detail": "Слишком много попыток входа. Подожди минуту."}, 429)
+                return
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
                 raw_name = payload.get("student", "")
+                raw_password = payload.get("password", "")
             except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
                 self._send_json({"detail": "Некорректный запрос"}, 400)
                 return
             if not isinstance(raw_name, str) or not raw_name.strip():
-                self._send_json({"detail": "Напиши своё имя сверху, чтобы учитель увидел работу."}, 400)
+                self._send_json({"detail": "Напиши имя, как в журнале."}, 400)
                 return
-            session = create_student_session(raw_name, self._cfg().session_hours)
+            if path == "/api/student/session" and not raw_password:
+                self._send_json({"detail": "Войди с паролем."}, 400)
+                return
+            action = {
+                "/api/student/register": register_student,
+                "/api/student/claim": claim_student,
+            }.get(path, login_student)
+            if path != "/api/student/register":
+                if not _RATE.allow(f"student-login:{raw_name.casefold()}", self._cfg().login_limit):
+                    bump("http_429")
+                    self._send_json({"detail": "Слишком много попыток с этим именем. Подожди минуту."}, 429)
+                    return
+            try:
+                session = action(raw_name, raw_password if isinstance(raw_password, str) else "", self._cfg().session_hours)
+            except StudentAuthError as exc:
+                status = 409 if exc.code in {"taken", "claim"} else 403 if exc.code == "bad_password" else 400
+                self._send_json({"detail": exc.detail, "code": exc.code}, status)
+                return
             self._send_json(
                 {"ok": True, "student": session["student"], "csrf": session["csrf"]},
                 cookies=[
@@ -1167,6 +1218,32 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_bytes(body, "application/vnd.sqlite3", "checker.sqlite3")
             return
 
+        if path == "/api/teacher/accounts":
+            teacher = self._teacher()
+            if not teacher:
+                self._send_json({"detail": "Нужен вход учителя"}, 401)
+                return
+            if not self._csrf_ok(teacher["csrf_hash"]):
+                self._send_json({"detail": "Нужен вход учителя"}, 403)
+                return
+            try:
+                payload = json.loads(raw.decode("utf-8") or "{}")
+                raw_name = payload.get("student", "")
+                raw_password = payload.get("password", "")
+            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+                self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            try:
+                saved = save_student_account(
+                    raw_name if isinstance(raw_name, str) else "",
+                    raw_password if isinstance(raw_password, str) else "",
+                )
+            except StudentAuthError as exc:
+                self._send_json({"detail": exc.detail, "code": exc.code}, 400)
+                return
+            self._send_json({"ok": True, **saved, "accounts": list_student_accounts()})
+            return
+
         if path == "/api/teacher/practice":
             teacher = self._teacher()
             if not teacher:
@@ -1199,7 +1276,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             session = self._student()
             if not session:
-                self._send_json({"detail": "Напиши своё имя сверху, чтобы учитель увидел работу."}, 401)
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
                 return
             if not self._csrf_ok(session["csrf_hash"]):
                 self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
@@ -1242,7 +1319,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/solution/view":
             session = self._student()
             if not session:
-                self._send_json({"detail": "Напиши своё имя сверху, чтобы открыть разбор."}, 401)
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
                 return
             if not self._csrf_ok(session["csrf_hash"]):
                 self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
@@ -1302,7 +1379,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         session = self._student()
         if not session:
-            self._send_json({"detail": "Напиши своё имя сверху, чтобы учитель увидел работу."}, 401)
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
             return
         if not self._csrf_ok(session["csrf_hash"]):
             self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)

@@ -293,13 +293,13 @@ class PerimeterApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_csrf_required_for_check(self):
-        status, headers_data = self._json("POST", "/api/student/session", {"student": "Csrf User"})
+        status, headers_data = self._json("POST", "/api/student/register", {"student": "Csrf User", "password": "test-pass"})
         self.assertEqual(status, 200)
         cookie = ""
         # headers not returned; use second request via HTTPConnection in _json without csrf
         conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        payload = json.dumps({"student": "Csrf User"}).encode("utf-8")
-        conn.request("POST", "/api/student/session", body=payload, headers={"Content-Type": "application/json", "Content-Length": str(len(payload))})
+        payload = json.dumps({"student": "Csrf User", "password": "test-pass"}).encode("utf-8")
+        conn.request("POST", "/api/student/login", body=payload, headers={"Content-Type": "application/json", "Content-Length": str(len(payload))})
         response = conn.getresponse()
         raw = json.loads(response.read().decode("utf-8"))
         cookie = ""
@@ -311,9 +311,9 @@ class PerimeterApiTests(unittest.TestCase):
         self.assertEqual(status, 403)
 
     def test_exam_restore_does_not_need_second_start(self):
-        payload = json.dumps({"student": "Exam Restore"}).encode("utf-8")
+        payload = json.dumps({"student": "Exam Restore", "password": "test-pass"}).encode("utf-8")
         conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
-        conn.request("POST", "/api/student/session", body=payload, headers={"Content-Type": "application/json", "Content-Length": str(len(payload))})
+        conn.request("POST", "/api/student/register", body=payload, headers={"Content-Type": "application/json", "Content-Length": str(len(payload))})
         response = conn.getresponse()
         data = json.loads(response.read().decode("utf-8"))
         cookie = ""

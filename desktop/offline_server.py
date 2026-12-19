@@ -18,7 +18,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE if (HERE / "checker" / "control.py").is_file() else HERE.parent
@@ -112,6 +112,7 @@ from checker.control import (  # noqa: E402
 from checker.safety import find_forbidden  # noqa: E402
 from checker.sandbox import run_playground  # noqa: E402
 from checker.http_security import peer_closed  # noqa: E402
+from checker.auth import hash_pin, verify_pin  # noqa: E402
 from checker.mailer import enqueue_report, flush_outbox, report_text  # noqa: E402
 from checker.syntax import explain_syntax, russian_traceback  # noqa: E402
 
@@ -121,7 +122,7 @@ def _state_path() -> Path:
 
 
 def _empty_state() -> dict:
-    return {"sessions": {}, "clients": {}, "papers": {}}
+    return {"sessions": {}, "clients": {}, "papers": {}, "accounts": {}}
 
 
 def _load() -> dict:
@@ -137,6 +138,7 @@ def _load() -> dict:
     data.setdefault("sessions", {})
     data.setdefault("clients", {})
     data.setdefault("papers", {})
+    data.setdefault("accounts", {})
     return data
 
 
@@ -154,8 +156,28 @@ def _student_id(name: str) -> str:
 def _clean_name(raw: object) -> str:
     name = " ".join(str(raw or "").split())
     if not name or len(name) > 80:
-        raise ControlError("Сначала напиши имя.")
+        raise ControlError("Напиши имя, как в журнале.")
     return name
+
+
+def _clean_password(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise ControlError("Пароль от 4 до 72 символов.")
+    password = raw.strip()
+    if not (4 <= len(password) <= 72):
+        raise ControlError("Пароль от 4 до 72 символов.")
+    return password
+
+
+def _account_key(name: str) -> str:
+    return name.casefold()
+
+
+def _open_session(state: dict, name: str) -> tuple[str, str]:
+    token = secrets.token_hex(16)
+    csrf = secrets.token_hex(16)
+    state["sessions"][token] = {"id": _student_id(name), "name": name, "csrf": csrf}
+    return token, csrf
 
 
 def _view(sitting: dict) -> dict:
@@ -496,6 +518,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/site":
             self._json({"practice": False})
             return
+        if path == "/api/student/me":
+            with STATE_LOCK:
+                session = self._session(_load())
+            if not session:
+                self._json({"ok": False})
+                return
+            self._json({"ok": True, "student": session.get("name") or ""})
+            return
+        if path == "/api/student/account":
+            name = " ".join(((parse_qs(urlparse(self.path).query).get("student") or [""])[0]).split())
+            with STATE_LOCK:
+                accounts = _load().get("accounts") or {}
+            encoded = accounts.get(name.casefold()) if name else None
+            self._json({
+                "ok": True,
+                "exists": bool(encoded),
+                "has_password": bool(encoded),
+                "student": name,
+            })
+            return
         if path == "/favicon.svg":
             icon = WEB / "favicon.svg"
             if icon.is_file():
@@ -544,20 +586,49 @@ class Handler(BaseHTTPRequestHandler):
             return
         with STATE_LOCK:
             state = _load()
-            if path == "/api/student/session":
+            if path in {"/api/student/session", "/api/student/login", "/api/student/register", "/api/student/claim"}:
                 name = _clean_name(payload.get("student"))
-                token = secrets.token_hex(16)
-                csrf = secrets.token_hex(16)
-                state["sessions"][token] = {"id": _student_id(name), "name": name, "csrf": csrf}
+                password = _clean_password(payload.get("password"))
+                key = _account_key(name)
+                encoded = (state.get("accounts") or {}).get(key)
+                if path == "/api/student/register":
+                    if encoded:
+                        self._json({"detail": "Такое имя уже занято. Войди со своим паролем.", "code": "taken"}, 409)
+                        return
+                    state["accounts"][key] = hash_pin(password)
+                elif path == "/api/student/claim":
+                    if not encoded:
+                        state["accounts"][key] = hash_pin(password)
+                    else:
+                        self._json({"detail": "У этого имени уже есть пароль. Войди.", "code": "taken"}, 409)
+                        return
+                else:
+                    if not encoded:
+                        self._json({"detail": "Нет такого аккаунта. Сначала зарегистрируйся.", "code": "missing"}, 400)
+                        return
+                    if not verify_pin(password, encoded):
+                        self._json({"detail": "Неверный пароль.", "code": "bad_password"}, 403)
+                        return
+                token, csrf = _open_session(state, name)
                 _save(state)
                 self._json(
                     {"ok": True, "student": name, "csrf": csrf},
                     cookies=[("student", token, True), ("student_csrf", csrf, False)],
                 )
                 return
+            if path == "/api/student/logout":
+                token = self._cookies().get("student", "")
+                if token:
+                    state["sessions"].pop(token, None)
+                    _save(state)
+                self._json(
+                    {"ok": True},
+                    cookies=[("student", "", True), ("student_csrf", "", False)],
+                )
+                return
             session = self._session(state)
             if not session:
-                self._json({"detail": "Сначала укажи имя."}, 401)
+                self._json({"detail": "Сначала войди в аккаунт."}, 401)
                 return
             if not self._csrf_ok(session):
                 self._json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)

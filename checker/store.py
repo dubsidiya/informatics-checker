@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from checker.auth import hash_token, new_token
+from checker.auth import hash_pin, hash_token, new_token, verify_pin
 from checker.config import get_config, reset_config
 from checker.migrations import (
     CURRENT_SCHEMA_VERSION,
@@ -566,7 +566,7 @@ def export_backup_json() -> dict[str, Any]:
         attempts = [dict(row) for row in conn.execute("SELECT * FROM attempts ORDER BY id").fetchall()]
         solution_views = [dict(row) for row in conn.execute("SELECT * FROM solution_views ORDER BY id").fetchall()]
         exams = [dict(row) for row in conn.execute("SELECT * FROM exams ORDER BY id").fetchall()]
-        students = [dict(row) for row in conn.execute("SELECT id, display_name, normalized_name, created_at, legacy FROM students ORDER BY created_at").fetchall()]
+        students = [dict(row) for row in conn.execute("SELECT id, display_name, normalized_name, created_at, legacy, password_hash FROM students ORDER BY created_at").fetchall()]
     return {
         "format": "informatics-checker-backup",
         "version": CURRENT_SCHEMA_VERSION,
@@ -724,6 +724,19 @@ def summarize() -> dict[str, Any]:
         for item in roster
         if not item["last_ts"] or now - item["last_ts"] > 45 * 60
     ]
+    recent = [
+        {
+            "id": row["id"],
+            "ts": row["ts"],
+            "student": row["student"],
+            "problem_id": row["problem_id"],
+            "status": row["status"],
+            "passed": row["passed"],
+            "total": row["total"],
+            "message": row["message"],
+        }
+        for row in reversed(rows[-40:])
+    ]
     return {
         "students": roster,
         "total_attempts": total_attempts,
@@ -735,6 +748,7 @@ def summarize() -> dict[str, Any]:
         "exams": exam_board(),
         "solution_views": list_solution_views(200),
         "controls": control_report(),
+        "recent": recent,
     }
 
 
@@ -1090,18 +1104,70 @@ def live_exam(student_id: str) -> dict[str, Any] | None:
     return _exam_row(fresh) if fresh else None
 
 
-def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
-    clean = clean_student_name(name)
-    if clean == "без имени":
-        raise ValueError("name")
+PASSWORD_MIN = 4
+PASSWORD_MAX = 72
+
+
+class StudentAuthError(ValueError):
+    def __init__(self, code: str, detail: str):
+        self.code = code
+        self.detail = detail
+        super().__init__(detail)
+
+
+def clean_student_password(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise StudentAuthError("password", "Пароль от 4 до 72 символов.")
+    password = raw.strip()
+    if not (PASSWORD_MIN <= len(password) <= PASSWORD_MAX):
+        raise StudentAuthError("password", "Пароль от 4 до 72 символов.")
+    return password
+
+
+def _student_row(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
+    _, normalised = _normalise_name(name)
+    return conn.execute(
+        """
+        SELECT id, display_name, password_hash FROM students
+        WHERE normalized_name = ?
+        ORDER BY legacy ASC, created_at ASC
+        LIMIT 1
+        """,
+        (normalised,),
+    ).fetchone()
+
+
+def _issue_student_session(conn: sqlite3.Connection, sid: str, display: str, hours: int) -> dict[str, Any]:
     token = new_token()
     csrf = new_token()
     session_id = new_token()
     now = time.time()
+    conn.execute(
+        "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
+        (now, sid),
+    )
+    conn.execute(
+        """
+        INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL)
+        """,
+        (session_id, sid, hash_token(token), hash_token(csrf), now, now + hours * 3600),
+    )
+    return {"token": token, "csrf": csrf, "student_id": sid, "student": display, "session_id": session_id}
+
+
+def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        raise ValueError("name")
     init_store()
     with _LOCK:
         conn = _connect()
         sid = _student_for_login(conn, clean)
+        token = new_token()
+        csrf = new_token()
+        session_id = new_token()
+        now = time.time()
         conn.execute(
             """
             INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
@@ -1111,6 +1177,153 @@ def create_student_session(name: str, hours: int = 12) -> dict[str, Any]:
         )
         conn.commit()
     return {"token": token, "csrf": csrf, "student_id": sid, "student": clean, "session_id": session_id}
+
+
+def lookup_student_account(name: str) -> dict[str, Any] | None:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        return None
+    init_store()
+    with _LOCK:
+        row = _student_row(_connect(), clean)
+    if not row:
+        return None
+    return {
+        "student": row["display_name"],
+        "has_password": bool(row["password_hash"]),
+    }
+
+
+def register_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        raise StudentAuthError("name", "Напиши имя, как в журнале.")
+    secret = clean_student_password(password)
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        if _student_row(conn, clean):
+            raise StudentAuthError("taken", "Такое имя уже занято. Войди со своим паролем.")
+        sid = secrets.token_hex(16)
+        _, normalised = _normalise_name(clean)
+        conn.execute(
+            """
+            INSERT INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
+            VALUES (?, ?, ?, ?, 0, ?)
+            """,
+            (sid, clean, normalised, time.time(), hash_pin(secret)),
+        )
+        session = _issue_student_session(conn, sid, clean, hours)
+        conn.commit()
+    return session
+
+
+def login_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        raise StudentAuthError("name", "Напиши имя, как в журнале.")
+    secret = clean_student_password(password)
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = _student_row(conn, clean)
+        if not row:
+            raise StudentAuthError("missing", "Нет такого аккаунта. Сначала зарегистрируйся.")
+        encoded = row["password_hash"] or ""
+        if not encoded:
+            raise StudentAuthError("claim", "У этого имени ещё нет пароля. Задай пароль.")
+        if not verify_pin(secret, encoded):
+            raise StudentAuthError("bad_password", "Неверный пароль.")
+        session = _issue_student_session(conn, str(row["id"]), str(row["display_name"]), hours)
+        conn.commit()
+    return session
+
+
+def claim_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        raise StudentAuthError("name", "Напиши имя, как в журнале.")
+    secret = clean_student_password(password)
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = _student_row(conn, clean)
+        if not row:
+            raise StudentAuthError("missing", "Нет такого аккаунта. Сначала зарегистрируйся.")
+        if row["password_hash"]:
+            raise StudentAuthError("taken", "У этого имени уже есть пароль. Войди.")
+        conn.execute(
+            "UPDATE students SET password_hash = ? WHERE id = ?",
+            (hash_pin(secret), row["id"]),
+        )
+        session = _issue_student_session(conn, str(row["id"]), str(row["display_name"]), hours)
+        conn.commit()
+    return session
+
+
+def save_student_account(name: str, password: str) -> dict[str, Any]:
+    clean = clean_student_name(name)
+    if clean == "без имени":
+        raise StudentAuthError("name", "Напиши имя ученика.")
+    secret = clean_student_password(password)
+    encoded = hash_pin(secret)
+    now = time.time()
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = _student_row(conn, clean)
+        if row:
+            sid = str(row["id"])
+            conn.execute("UPDATE students SET password_hash = ? WHERE id = ?", (encoded, sid))
+            conn.execute(
+                "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
+                (now, sid),
+            )
+            created = False
+            display = str(row["display_name"])
+        else:
+            sid = secrets.token_hex(16)
+            _, normalised = _normalise_name(clean)
+            conn.execute(
+                """
+                INSERT INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
+                VALUES (?, ?, ?, ?, 0, ?)
+                """,
+                (sid, clean, normalised, now, encoded),
+            )
+            created = True
+            display = clean
+        conn.commit()
+    return {"student": display, "created": created, "has_password": True}
+
+
+def list_student_accounts() -> list[dict[str, Any]]:
+    init_store()
+    with _LOCK:
+        rows = _connect().execute(
+            """
+            SELECT
+                st.display_name AS name,
+                st.created_at,
+                st.password_hash IS NOT NULL AND st.password_hash != '' AS has_password,
+                COUNT(a.id) AS attempts,
+                MAX(a.ts) AS last_ts
+            FROM students st
+            LEFT JOIN attempts a ON a.student_id = st.id
+            GROUP BY st.id
+            ORDER BY st.display_name COLLATE NOCASE
+            """
+        ).fetchall()
+    return [
+        {
+            "name": row["name"],
+            "created_at": row["created_at"],
+            "has_password": bool(row["has_password"]),
+            "attempts": int(row["attempts"] or 0),
+            "last_ts": row["last_ts"],
+        }
+        for row in rows
+    ]
 
 
 def get_student_session(token: str) -> dict[str, Any] | None:
@@ -1287,13 +1500,24 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             _, normalised = _normalise_name(display)
             created = float(item.get("created_at") or item.get("created") or time.time())
             legacy = int(item.get("legacy") or 0)
+            password_hash = item.get("password_hash")
+            if password_hash is not None:
+                password_hash = str(password_hash).strip() or None
             conn.execute(
                 """
-                INSERT OR IGNORE INTO students (id, display_name, normalized_name, created_at, legacy)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (sid, display, normalised, created, 1 if legacy else 0),
+                (sid, display, normalised, created, 1 if legacy else 0, password_hash),
             )
+            if password_hash:
+                conn.execute(
+                    """
+                    UPDATE students SET password_hash = ?
+                    WHERE id = ? AND (password_hash IS NULL OR password_hash = '')
+                    """,
+                    (password_hash, sid),
+                )
         for item in attempts:
             if not isinstance(item, dict):
                 skipped += 1

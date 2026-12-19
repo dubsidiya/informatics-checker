@@ -3,6 +3,7 @@ const board = document.getElementById("board");
 const stats = document.getElementById("stats");
 const grid = document.getElementById("grid");
 const attemptBox = document.getElementById("attempt");
+const drawer = document.getElementById("teacher-drawer");
 const logout = document.getElementById("logout");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
@@ -11,21 +12,46 @@ const boardSearch = document.getElementById("board-search");
 const boardTopic = document.getElementById("board-topic");
 const boardCols = document.getElementById("board-cols");
 const boardPeriod = document.getElementById("board-period");
+const boardSort = document.getElementById("board-sort");
 const boardAuto = document.getElementById("board-auto");
 const boardRefresh = document.getElementById("board-refresh");
+const boardUpdated = document.getElementById("board-updated");
 const practiceText = document.getElementById("practice-lock-text");
 const practiceToggle = document.getElementById("practice-lock-toggle");
+const importInput = document.getElementById("board-import");
+const importNote = document.getElementById("import-note");
+
+const EMPTY_SUMMARY = {
+  students: [],
+  total_attempts: 0,
+  total_students: 0,
+  stuck: [],
+  topics: [],
+  hard_tasks: [],
+  inactive: [],
+  exams: { live: [], recent: [] },
+  solution_views: [],
+  controls: { latest: [], live: [] },
+  recent: [],
+};
 
 let teacherCsrf = "";
 let problems = [];
-let summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
+let summary = { ...EMPTY_SUMMARY };
 let solutionViews = [];
 let topicFilter = "все";
 let colMode = "attempted";
 let period = "all";
+let sortMode = "recent";
 let query = "";
+let view = "now";
 let openCell = null;
+let openStudent = "";
+let openStudentId = "";
 let refreshTimer = 0;
+let lastLoadedAt = 0;
+let loadingSummary = false;
+let accountsCache = [];
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -33,6 +59,11 @@ function escapeHtml(value) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function when(ts) {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
 }
 
 function ruPlural(n, one, few, many) {
@@ -43,9 +74,28 @@ function ruPlural(n, one, few, many) {
   return `${value} ${word}`;
 }
 
-function when(ts) {
-  if (!ts) return "—";
-  return new Date(ts * 1000).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+function triesLabel(count) {
+  const n = Number(count) || 0;
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} попытка`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} попытки`;
+  return `${n} попыток`;
+}
+
+function ago(ts) {
+  if (!ts) return "нет сдач";
+  const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (sec < 45) return "только что";
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))} мин назад`;
+  if (sec < 86400) return `${Math.round(sec / 3600)} ч назад`;
+  return when(ts);
+}
+
+function clockLeft(deadline) {
+  const sec = Math.max(0, Math.round((deadline || 0) - Date.now() / 1000));
+  const min = Math.floor(sec / 60);
+  return `${min}:${String(sec % 60).padStart(2, "0")}`;
 }
 
 function periodStart() {
@@ -59,11 +109,7 @@ function periodStart() {
 function inPeriod(ts) {
   if (period === "all") return true;
   if (!ts) return false;
-  const now = Date.now() / 1000;
-  if (period === "lesson") return now - ts <= 45 * 60;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  return ts >= start.getTime() / 1000;
+  return ts >= periodStart();
 }
 
 function readCookie(name) {
@@ -81,20 +127,82 @@ function csrfHeaders(extra) {
   return headers;
 }
 
+function note(text) {
+  if (!importNote) return;
+  importNote.classList.remove("hidden");
+  importNote.textContent = text || "";
+}
+
+function clearNote() {
+  if (!importNote) return;
+  importNote.classList.add("hidden");
+  importNote.textContent = "";
+}
+
+function savePrefs() {
+  try {
+    sessionStorage.setItem("teacher-view", view);
+    sessionStorage.setItem("teacher-period", period);
+    sessionStorage.setItem("teacher-sort", sortMode);
+    sessionStorage.setItem("teacher-cols", colMode);
+    sessionStorage.setItem("teacher-topic", topicFilter);
+    localStorage.setItem("teacher-auto", boardAuto && boardAuto.checked ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
+}
+
+function loadPrefs() {
+  try {
+    view = sessionStorage.getItem("teacher-view") || "now";
+    period = sessionStorage.getItem("teacher-period") || "all";
+    sortMode = sessionStorage.getItem("teacher-sort") || "recent";
+    colMode = sessionStorage.getItem("teacher-cols") || "attempted";
+    topicFilter = sessionStorage.getItem("teacher-topic") || "все";
+    const auto = localStorage.getItem("teacher-auto");
+    if (boardAuto) boardAuto.checked = auto !== "0";
+  } catch {
+    view = "now";
+  }
+  if (!["now", "journal", "controls", "analytics", "accounts", "archive"].includes(view)) view = "now";
+  if (boardPeriod) boardPeriod.value = period;
+  if (boardSort) boardSort.value = sortMode;
+  if (boardCols) boardCols.value = colMode;
+}
+
+function closeDrawer() {
+  openCell = null;
+  openStudent = "";
+  if (drawer) {
+    drawer.classList.add("hidden");
+    drawer.hidden = true;
+  }
+  if (attemptBox) attemptBox.innerHTML = "";
+  document.body.classList.remove("teacher-drawer-open");
+}
+
+function openDrawer() {
+  if (!drawer) return;
+  drawer.classList.remove("hidden");
+  drawer.hidden = false;
+  document.body.classList.add("teacher-drawer-open");
+  if (attemptBox) attemptBox.focus({ preventScroll: true });
+}
+
 function clearTeacherState() {
   teacherCsrf = "";
-  summary = { students: [], total_attempts: 0, total_students: 0, stuck: [], topics: [], hard_tasks: [], inactive: [], exams: { live: [], recent: [] }, solution_views: [], controls: { latest: [], live: [] } };
-  openCell = null;
+  summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
   if (boardSearch) boardSearch.value = "";
-  if (attemptBox) {
-    attemptBox.classList.add("hidden");
-    attemptBox.innerHTML = "";
-  }
+  closeDrawer();
   if (grid) grid.innerHTML = "";
   if (stats) stats.innerHTML = "";
-  const classroom = document.getElementById("classroom");
-  if (classroom) classroom.innerHTML = "";
+  for (const id of ["now", "analytics", "controls-board"]) {
+    const box = document.getElementById(id);
+    if (box) box.innerHTML = "";
+  }
+  if (boardUpdated) boardUpdated.textContent = "";
+  clearNote();
 }
 
 async function api(url, options) {
@@ -118,6 +226,7 @@ async function api(url, options) {
 }
 
 async function boot() {
+  loadPrefs();
   teacherCsrf = readCookie("teacher_csrf");
   try {
     const me = await api("/api/teacher/me");
@@ -144,6 +253,7 @@ function renderPractice(open) {
 function fillTopicFilter() {
   const topics = ["все", ...[...new Set(problems.map((item) => item.topic))]];
   boardTopic.innerHTML = topics.map((topic) => `<option value="${escapeHtml(topic)}">${escapeHtml(topic)}</option>`).join("");
+  if (![...boardTopic.options].some((item) => item.value === topicFilter)) topicFilter = "все";
   boardTopic.value = topicFilter;
 }
 
@@ -162,189 +272,321 @@ async function showBoard() {
   fillTopicFilter();
   const me = await api("/api/teacher/me");
   renderPractice(me.practice !== false);
+  setView(view, false);
   await loadSummary();
+  if (boardAuto && boardAuto.checked) startAuto();
   boardSearch.focus();
 }
 
 async function loadSummary() {
-  summary = await api("/api/teacher/summary");
-  solutionViews = summary.solution_views || [];
-  renderStats();
-  renderGrid();
+  if (loadingSummary) return;
+  loadingSummary = true;
+  try {
+    summary = await api("/api/teacher/summary");
+    solutionViews = summary.solution_views || [];
+    lastLoadedAt = Date.now();
+    renderAll();
+    if (boardUpdated) boardUpdated.textContent = `Обновлено ${when(lastLoadedAt / 1000)}`;
+  } finally {
+    loadingSummary = false;
+  }
+}
+
+function problemById(id) {
+  return problems.find((item) => item.id === id);
+}
+
+function problemTitle(id) {
+  if (id === "control") return "Контрольная";
+  return problemById(id)?.title || id;
+}
+
+function topicProblems() {
+  return topicFilter === "все" ? problems : problems.filter((item) => item.topic === topicFilter);
+}
+
+function cellInSlice(cell) {
+  return cell && inPeriod(cell.ts);
+}
+
+function studentInPeriod(student) {
+  if (period === "all") return true;
+  if (inPeriod(student.last_ts)) return true;
+  return Object.values(student.problems || {}).some((cell) => inPeriod(cell.ts));
+}
+
+function queryText() {
+  return query.trim().toLowerCase();
+}
+
+function nameHits(students) {
+  const q = queryText();
+  if (!q) return [];
+  return students.filter((item) => item.name.toLowerCase().includes(q));
+}
+
+function problemHits() {
+  const q = queryText();
+  if (!q) return [];
+  return problems.filter((problem) => problem.title.toLowerCase().includes(q) || problem.id.toLowerCase().includes(q));
+}
+
+function queryStudentNames() {
+  const names = nameHits(summary.students.filter(studentInPeriod));
+  return names.length ? new Set(names.map((item) => item.name)) : null;
+}
+
+function queryProblemIds() {
+  const hits = problemHits();
+  return hits.length ? new Set(hits.map((item) => item.id)) : null;
+}
+
+function matchesQuery(student, problemId) {
+  const names = queryStudentNames();
+  if (names && !names.has(student)) return false;
+  const ids = queryProblemIds();
+  if (ids && problemId && problemId !== "control" && !ids.has(problemId)) return false;
+  if (!names && !ids && queryText() && student && !student.toLowerCase().includes(queryText())) return false;
+  return true;
 }
 
 function roster() {
-  const q = query.trim().toLowerCase();
-  let students = summary.students.filter((item) => inPeriod(item.last_ts));
-  if (!q) return students;
-  const nameHits = students.filter((item) => item.name.toLowerCase().includes(q));
-  if (nameHits.length) return nameHits;
-  return students;
+  const students = summary.students.filter(studentInPeriod);
+  const names = nameHits(students);
+  if (names.length) return sortStudents(names);
+  return sortStudents(students);
 }
 
-function renderStats() {
-  const students = roster();
-  const attempted = new Set();
-  let solved = 0;
-  const topicIds = topicFilter === "все" ? [] : problems.filter((item) => item.topic === topicFilter).map((item) => item.id);
-  let topicSolved = 0;
-  for (const student of students) {
-    solved += student.solved || 0;
-    for (const id of Object.keys(student.problems || {})) attempted.add(id);
-    if (topicIds.length) {
-      topicSolved += topicIds.filter((id) => student.problems?.[id]?.best_status === "ok").length;
-    }
-  }
-  const topicStat = topicIds.length
-    ? `<article class="stat"><b>${topicSolved}</b><span>сдач по теме</span></article>`
-    : `<article class="stat"><b>${attempted.size} / ${problems.length}</b><span>задач трогали</span></article>`;
-  stats.innerHTML = `
-    <article class="stat"><b>${students.length}</b><span>учеников в срезе</span></article>
-    <article class="stat"><b>${solved}</b><span>сдач задач</span></article>
-    ${topicStat}
-    <article class="stat"><b>${summary.total_attempts}</b><span>${ruPlural(summary.total_attempts, "попытка", "попытки", "попыток").replace(/^\d+\s/, "")} всего</span></article>
-  `;
-  renderAnalytics();
-  renderClassroom();
+function helpCount(student) {
+  return topicProblems().filter((problem) => {
+    const cell = student.problems?.[problem.id];
+    return cellInSlice(cell) && cell.best_status !== "ok";
+  }).length;
 }
 
-function renderAnalytics() {
-  const box = document.getElementById("analytics");
-  if (!box) return;
-  const topics = (summary.topics || []).filter((item) => item.attempts);
-  const inactive = (summary.inactive || []).slice(0, 8);
-  const hardTasks = (summary.hard_tasks || []).slice(0, 8);
-  box.innerHTML = `
-    <article class="classroom-card">
-      <h3>Темы класса</h3>
-      ${topics.length ? `<ul>${topics.slice(0, 8).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
-    </article>
-    <article class="classroom-card">
-      <h3>Самые сложные задачи</h3>
-      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${item.success_rate}% успеха · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
-    </article>
-    <article class="classroom-card">
-      <h3>Нет активности 45+ минут</h3>
-      ${inactive.length ? `<ul>${inactive.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
-    </article>
-  `;
+function sliceSolved(student) {
+  return topicProblems().filter((problem) => {
+    const cell = student.problems?.[problem.id];
+    return cellInSlice(cell) && cell.best_status === "ok";
+  }).length;
 }
 
-function findStudentFrom(event) {
-  const button = event.target.closest("[data-find]");
-  if (!button) return;
-  query = button.dataset.find || "";
-  boardSearch.value = query;
-  renderStats();
-  renderGrid();
-}
-
-function findProblemFrom(event) {
-  const button = event.target.closest("[data-find-problem]");
-  if (!button) return;
-  query = button.dataset.findProblem || "";
-  boardSearch.value = query;
-  boardCols.value = "all";
-  colMode = "all";
-  renderStats();
-  renderGrid();
+function sortStudents(students) {
+  const copy = [...students];
+  copy.sort((a, b) => {
+    if (sortMode === "name") return a.name.localeCompare(b.name, "ru");
+    if (sortMode === "help") return helpCount(b) - helpCount(a) || (b.last_ts || 0) - (a.last_ts || 0);
+    if (sortMode === "solved") return sliceSolved(b) - sliceSolved(a) || b.attempts - a.attempts || a.name.localeCompare(b.name, "ru");
+    return (b.last_ts || 0) - (a.last_ts || 0) || a.name.localeCompare(b.name, "ru");
+  });
+  return copy;
 }
 
 function visibleProblems() {
   const students = roster();
   const attempted = new Set();
   for (const student of students) {
-    for (const id of Object.keys(student.problems || {})) attempted.add(id);
+    for (const [id, cell] of Object.entries(student.problems || {})) {
+      if (cellInSlice(cell) || period === "all") attempted.add(id);
+    }
   }
-  const q = query.trim().toLowerCase();
-  const nameHits = q ? students.filter((item) => item.name.toLowerCase().includes(q)) : [];
-  return problems.filter((problem) => {
-    if (topicFilter !== "все" && problem.topic !== topicFilter) return false;
-    if (colMode === "attempted" && !attempted.has(problem.id)) return false;
+  const names = nameHits(students);
+  const hits = problemHits();
+  return topicProblems().filter((problem) => {
+    if (colMode === "attempted" && !attempted.has(problem.id) && problem.id !== "control") return false;
     if (colMode === "help" && !students.some((student) => {
       const cell = student.problems?.[problem.id];
-      return cell && cell.best_status !== "ok";
+      return cellInSlice(cell) && cell.best_status !== "ok";
     })) return false;
-    if (!q) return true;
-    const titleHit = problem.title.toLowerCase().includes(q) || problem.id.toLowerCase().includes(q);
-    if (titleHit) return true;
-    if (nameHits.length) return true;
+    if (!queryText()) return true;
+    if (hits.some((item) => item.id === problem.id)) return true;
+    if (names.length) return true;
     return false;
   });
 }
 
-function problemTitle(id) {
-  return problems.find((item) => item.id === id)?.title || id;
+function sliceStats() {
+  const students = roster();
+  const attempted = new Set();
+  let solved = 0;
+  let attempts = 0;
+  let help = 0;
+  for (const student of students) {
+    help += helpCount(student) ? 1 : 0;
+    for (const problem of topicProblems()) {
+      const cell = student.problems?.[problem.id];
+      if (!cellInSlice(cell) && period !== "all") continue;
+      if (!cell) continue;
+      if (period !== "all" && !inPeriod(cell.ts)) continue;
+      attempted.add(problem.id);
+      attempts += cell.attempts || 0;
+      if (cell.best_status === "ok") solved += 1;
+    }
+  }
+  return { students: students.length, solved, attempted: attempted.size, attempts, help };
 }
 
-function renderClassroom() {
-  const box = document.getElementById("classroom");
+function renderStats() {
+  const slice = sliceStats();
+  const liveControls = ((summary.controls && summary.controls.live) || []).length;
+  const liveExams = ((summary.exams && summary.exams.live) || []).length;
+  stats.innerHTML = `
+    <article class="stat"><b>${slice.students}</b><span>учеников в срезе</span></article>
+    <article class="stat"><b>${slice.solved}</b><span>сдач задач</span></article>
+    <article class="stat"><b>${slice.help}</b><span>нужна помощь</span></article>
+    <article class="stat"><b>${liveControls + liveExams}</b><span>пишут сейчас</span></article>
+  `;
+}
+
+function topicScore(student) {
+  const solved = sliceSolved(student);
+  const help = helpCount(student);
+  const helpBit = help ? ` · помощь ${help}` : "";
+  return `${solved} сдано${helpBit} · ${ago(student.last_ts)}`;
+}
+
+function setView(next, persist) {
+  view = next;
+  for (const tab of document.querySelectorAll(".teacher-tab")) {
+    const on = tab.dataset.view === view;
+    tab.setAttribute("aria-selected", on ? "true" : "false");
+    tab.classList.toggle("active", on);
+  }
+  for (const panel of document.querySelectorAll(".teacher-view")) {
+    panel.classList.toggle("hidden", panel.id !== `view-${view}`);
+  }
+  const journalOnly = view !== "journal";
+  if (boardCols) boardCols.disabled = journalOnly;
+  if (boardSort) boardSort.disabled = journalOnly;
+  if (view === "accounts") loadAccounts();
+  if (persist !== false) savePrefs();
+}
+
+async function loadAccounts() {
+  const box = document.getElementById("account-list");
   if (!box) return;
-  const live = (summary.exams && summary.exams.live) || [];
-  const recent = (summary.exams && summary.exams.recent) || [];
-  const stuck = (summary.stuck || []).filter((item) => inPeriod(item.ts)).slice(0, 12);
-  const liveHtml = live.length
-    ? `<ul>${live.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`).join("")}</ul>`
-    : `<p class="muted">Сейчас никто не пишет зачёт.</p>`;
-  const stuckHtml = stuck.length
-    ? `<ul>${stuck.map((item) => `<li><button type="button" class="ghost-link" data-find="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ruPlural(item.attempts, "попытка", "попытки", "попыток")}, не сдано</li>`).join("")}</ul>`
-    : `<p class="muted">Нет учеников с тремя и больше неудачами на одной задаче.</p>`;
-  const views = solutionViews.filter((item) => inPeriod(item.ts)).slice(0, 12);
-  const viewsHtml = views.length
-    ? `<ul>${views.map((item) => `<li><b>${escapeHtml(item.student)}</b> · ${escapeHtml(problemTitle(item.problem_id))} · ${when(item.ts)}</li>`).join("")}</ul>`
-    : `<p class="muted">Пока никто не открывал подробное решение.</p>`;
+  try {
+    const data = await api("/api/teacher/accounts");
+    accountsCache = data.accounts || [];
+    renderAccounts(accountsCache);
+  } catch (error) {
+    box.innerHTML = `<p class="banner bad">${escapeHtml(error.message || "Не удалось загрузить аккаунты.")}</p>`;
+  }
+}
+
+function renderAccounts(accounts) {
+  const box = document.getElementById("account-list");
+  if (!box) return;
+  const needle = (query || "").trim().toLocaleLowerCase("ru");
+  const rows = accounts.filter((item) => !needle || String(item.name || "").toLocaleLowerCase("ru").includes(needle));
+  if (!rows.length) {
+    box.innerHTML = `<p class="muted">Пока нет аккаунтов. Ученик может зарегистрироваться сам, или создай вход здесь.</p>`;
+    return;
+  }
+  box.innerHTML = `<table class="board-table"><thead><tr><th>Ученик</th><th>Пароль</th><th>Сдачи</th><th>Новый пароль</th></tr></thead><tbody>${
+    rows.map((item) => `<tr>
+      <td>${escapeHtml(item.name)}</td>
+      <td>${item.has_password ? "задан" : "ещё нет"}</td>
+      <td>${item.attempts || 0}</td>
+      <td>
+        <form class="account-reset" data-account-reset="${escapeHtml(item.name)}">
+          <input type="text" maxlength="72" placeholder="новый пароль" autocomplete="off" aria-label="Новый пароль для ${escapeHtml(item.name)}">
+          <button type="submit" class="ghost-link">${item.has_password ? "Сбросить" : "Задать"}</button>
+        </form>
+      </td>
+    </tr>`).join("")
+  }</tbody></table>`;
+}
+
+async function saveAccount(name, password) {
+  const note = document.getElementById("account-note");
+  const data = await api("/api/teacher/accounts", {
+    method: "POST",
+    body: JSON.stringify({ student: name, password }),
+  });
+  if (note) note.textContent = data.created ? `Аккаунт «${data.student}» создан.` : `Пароль для «${data.student}» обновлён.`;
+  accountsCache = data.accounts || [];
+  renderAccounts(accountsCache);
+}
+
+function renderAll() {
+  renderStats();
+  renderNow();
+  renderGrid();
+  renderControls();
+  renderAnalytics();
+}
+
+function listOrEmpty(items, empty, render) {
+  return items.length ? `<ul>${items.map(render).join("")}</ul>` : `<p class="muted">${empty}</p>`;
+}
+
+function renderNow() {
+  const box = document.getElementById("now");
+  if (!box) return;
+  const liveControls = ((summary.controls && summary.controls.live) || []).filter((item) => matchesQuery(item.student, "control"));
+  const liveExams = ((summary.exams && summary.exams.live) || []).filter((item) => matchesQuery(item.student));
+  const stuck = (summary.stuck || []).filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 12);
+  const recent = (summary.recent || []).filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 16);
+  const views = solutionViews.filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 10);
+  const quietAfter = period === "lesson" ? 15 * 60 : 45 * 60;
+  const quiet = roster()
+    .filter((item) => item.last_ts && Date.now() / 1000 - item.last_ts > quietAfter && matchesQuery(item.name))
+    .slice(0, 10);
+
+  const liveControlHtml = listOrEmpty(
+    liveControls,
+    "Сейчас никто не пишет контрольную.",
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · осталось ${clockLeft(item.deadline)}</li>`,
+  );
+  const liveExamHtml = listOrEmpty(
+    liveExams,
+    "Сейчас никто не пишет зачёт.",
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`,
+  );
+  const stuckHtml = listOrEmpty(
+    stuck,
+    "Нет учеников с тремя и больше неудачами на одной задаче.",
+    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${triesLabel(item.attempts)}</li>`,
+  );
   const recentHtml = recent.length
-    ? `<p class="muted">${recent.slice(0, 6).map((item) => `${escapeHtml(item.student)}: ${item.solved}/${item.total} «${escapeHtml(item.topic)}»`).join(" · ")}</p>`
-    : "";
-  const controls = summary.controls || { latest: [], live: [] };
-  const controlRows = (controls.latest || []).filter((item) => inPeriod(item.ts));
-  const controlLive = controls.live || [];
-  const controlLiveHtml = controlLive.length
-    ? `<p class="muted">Сейчас пишут: ${controlLive.map((item) => escapeHtml(item.student)).join(", ")}</p>`
-    : "";
-  const handed = controlRows.filter((item) => item.status === "ok").length;
-  const controlSummary = controlRows.length
-    ? `<p class="muted">Сдали ${handed} из ${controlRows.length}. В работе рядом с ответом ученика стоит верный.</p>`
-    : "";
-  const controlShown = [...controlRows].sort((a, b) => a.percent - b.percent || a.passed - b.passed);
-  const controlTable = controlShown.length
-    ? `<table class="board-table control-board">
-        <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Процент</th><th>Когда</th></tr></thead>
-        <tbody>${controlShown.map((item) => {
-          const passed = item.status === "ok";
-          return `<tr>
-            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
-            <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
-            <td>${item.passed} из ${item.total}</td>
-            <td>${item.percent}%</td>
-            <td>${when(item.ts)}${item.attempts > 1 ? ` · ${item.attempts} сдачи` : ""}</td>
-          </tr>`;
-        }).join("")}</tbody>
-      </table>`
-    : `<p class="muted">Пока никто не сдавал контрольную.</p>`;
-  const misses = controlDifficulty(controlRows);
-  const missList = misses.length
-    ? `<ul class="control-misses">${misses.slice(0, 12).map((item) => `<li><b>${item.ok} из ${item.total}</b> верно · ${escapeHtml(item.label)}</li>`).join("")}</ul>${misses.length > 12 ? `<p class="muted">Ещё ${misses.length - 12} задач, где были ошибки.</p>` : ""}`
-    : (controlRows.length ? `<p class="muted">В этих работах нет задач с ошибкой.</p>` : "");
+    ? `<ol class="activity-list">${recent.map((item) => {
+      const klass = item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad";
+      const mark = item.status === "ok" ? "сдано" : `${item.passed}/${item.total}`;
+      return `<li class="${klass}"><button type="button" class="ghost-link" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${mark} · ${ago(item.ts)}</li>`;
+    }).join("")}</ol>`
+    : `<p class="muted">В этом срезе ещё нет сдач.</p>`;
+  const viewsHtml = listOrEmpty(
+    views,
+    "Пока никто не открывал подробное решение.",
+    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ago(item.ts)}</li>`,
+  );
+  const quietHtml = listOrEmpty(
+    quiet,
+    period === "all" ? "Все недавно были в журнале." : "В этом срезе никто не затих.",
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button> · ${ago(item.last_ts)}</li>`,
+  );
+
   box.innerHTML = `
-    <article class="classroom-card controls-card">
-      <div class="control-tools">
-        <h3>Контрольные</h3>
-        <button type="button" class="ghost-link" data-export-controls="1">Скачать работы</button>
-      </div>
-      ${controlSummary}
-      ${controlLiveHtml}
-      ${controlTable}
-      ${missList ? `<h3>Где ошиблись</h3>${missList}` : ""}
-    </article>
-    <article class="classroom-card">
-      <h3>Сейчас пишут зачёт</h3>
-      ${liveHtml}
-      ${recentHtml}
-    </article>
-    <article class="classroom-card">
-      <h3>Кто застрял</h3>
+    <article class="classroom-card help-card">
+      <h3>Нужна помощь</h3>
       ${stuckHtml}
+    </article>
+    <article class="classroom-card">
+      <h3>Пишут контрольную</h3>
+      ${liveControlHtml}
+    </article>
+    <article class="classroom-card">
+      <h3>Пишут зачёт</h3>
+      ${liveExamHtml}
+    </article>
+    <article class="classroom-card">
+      <h3>Затихли</h3>
+      ${quietHtml}
+    </article>
+    <article class="classroom-card activity-card">
+      <h3>Последние сдачи</h3>
+      ${recentHtml}
     </article>
     <article class="classroom-card solution-views-card">
       <h3>Кто посмотрел решения</h3>
@@ -370,38 +612,166 @@ function controlDifficulty(rows) {
     .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
 }
 
-function topicScore(student) {
-  if (topicFilter === "все") return `${student.solved} сдано · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
-  const ids = problems.filter((item) => item.topic === topicFilter).map((item) => item.id);
-  const done = ids.filter((id) => student.problems?.[id]?.best_status === "ok").length;
-  return `${done}/${ids.length} по теме · ${ruPlural(student.attempts, "попытка", "попытки", "попыток")} · ${when(student.last_ts)}`;
+function renderControls() {
+  const box = document.getElementById("controls-board");
+  if (!box) return;
+  const controls = summary.controls || { latest: [], live: [] };
+  const controlRows = (controls.latest || []).filter((item) => inPeriod(item.ts) && matchesQuery(item.student, "control"));
+  const controlLive = (controls.live || []).filter((item) => matchesQuery(item.student, "control"));
+  const handed = controlRows.filter((item) => item.status === "ok").length;
+  const shown = [...controlRows].sort((a, b) => a.percent - b.percent || a.passed - b.passed);
+  const liveTable = controlLive.length
+    ? `<table class="board-table control-board">
+        <thead><tr><th>Ученик</th><th>Начал</th><th>Осталось</th></tr></thead>
+        <tbody>${controlLive.map((item) => `<tr>
+          <td><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+          <td>${when(item.started)}</td>
+          <td>${clockLeft(item.deadline)}</td>
+        </tr>`).join("")}</tbody>
+      </table>`
+    : `<p class="muted">Сейчас никто не пишет контрольную.</p>`;
+  const table = shown.length
+    ? `<table class="board-table control-board">
+        <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Процент</th><th>Когда</th></tr></thead>
+        <tbody>${shown.map((item) => {
+          const passed = item.status === "ok";
+          return `<tr>
+            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+            <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
+            <td>${item.passed} из ${item.total}</td>
+            <td>${item.percent}%</td>
+            <td>${when(item.ts)}${item.attempts > 1 ? ` · ${item.attempts} сдачи` : ""}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table>`
+    : `<p class="muted">Пока никто не сдавал контрольную в этом срезе.</p>`;
+  const misses = controlDifficulty(controlRows);
+  const missList = misses.length
+    ? `<ul class="control-misses">${misses.slice(0, 16).map((item) => `<li><b>${item.ok} из ${item.total}</b> верно · ${escapeHtml(item.label)}</li>`).join("")}</ul>${misses.length > 16 ? `<p class="muted">Ещё ${misses.length - 16} задач, где были ошибки.</p>` : ""}`
+    : (controlRows.length ? `<p class="muted">В этих работах нет задач с ошибкой.</p>` : "");
+  box.innerHTML = `
+    <article class="classroom-card controls-card">
+      <div class="control-tools">
+        <h3>Сейчас пишут</h3>
+      </div>
+      ${liveTable}
+    </article>
+    <article class="classroom-card controls-card">
+      <div class="control-tools">
+        <h3>Сданные работы</h3>
+        <button type="button" class="ghost-link" data-export-controls="1">Скачать работы</button>
+      </div>
+      <p class="muted">${controlRows.length ? `Сдали ${handed} из ${controlRows.length}.` : "В этом срезе работ нет."} Рядом с ответом ученика стоит верный.</p>
+      ${table}
+      ${missList ? `<h3>Где ошиблись</h3>${missList}` : ""}
+    </article>
+  `;
+}
+
+function periodTopicStats() {
+  const map = new Map();
+  for (const problem of topicProblems()) {
+    map.set(problem.topic, { topic: problem.topic, attempted: 0, solved: 0, attempts: 0 });
+  }
+  for (const student of roster()) {
+    for (const problem of topicProblems()) {
+      const cell = student.problems?.[problem.id];
+      if (!cell) continue;
+      if (period !== "all" && !inPeriod(cell.ts)) continue;
+      const stat = map.get(problem.topic) || { topic: problem.topic, attempted: 0, solved: 0, attempts: 0 };
+      stat.attempted += 1;
+      stat.attempts += cell.attempts || 0;
+      if (cell.best_status === "ok") stat.solved += 1;
+      map.set(problem.topic, stat);
+    }
+  }
+  return [...map.values()]
+    .filter((item) => item.attempts)
+    .map((item) => ({ ...item, success_rate: item.attempted ? Math.round(item.solved / item.attempted * 100) : 0 }))
+    .sort((a, b) => b.attempts - a.attempts || a.topic.localeCompare(b.topic, "ru"));
+}
+
+function periodHardTasks() {
+  const rows = [];
+  for (const problem of topicProblems()) {
+    let attempts = 0;
+    let fails = 0;
+    let solved = 0;
+    for (const student of roster()) {
+      const cell = student.problems?.[problem.id];
+      if (!cell) continue;
+      if (period !== "all" && !inPeriod(cell.ts)) continue;
+      attempts += cell.attempts || 0;
+      if (cell.best_status === "ok") solved += 1;
+      else fails += cell.attempts || 0;
+    }
+    if (!attempts) continue;
+    rows.push({
+      problem_id: problem.id,
+      title: problem.title,
+      attempts,
+      fails,
+      solved,
+      success_rate: Math.round(solved / Math.max(1, solved + fails) * 100),
+    });
+  }
+  return rows.sort((a, b) => b.fails - a.fails || a.success_rate - b.success_rate || b.attempts - a.attempts).slice(0, 10);
+}
+
+function renderAnalytics() {
+  const box = document.getElementById("analytics");
+  if (!box) return;
+  const topics = periodTopicStats();
+  const hardTasks = periodHardTasks();
+  const quiet = roster()
+    .filter((item) => item.last_ts && Date.now() / 1000 - item.last_ts > 45 * 60)
+    .slice(0, 10);
+  box.innerHTML = `
+    <article class="classroom-card">
+      <h3>Темы класса</h3>
+      ${topics.length ? `<ul>${topics.slice(0, 10).map((item) => `<li><b>${escapeHtml(item.topic)}</b> · ${item.solved}/${item.attempted} сдано · ${item.success_rate}% успеха</li>`).join("")}</ul>` : `<p class="muted">Пока нет данных по темам.</p>`}
+    </article>
+    <article class="classroom-card">
+      <h3>Самые сложные задачи</h3>
+      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${item.success_rate}% успеха · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
+    </article>
+    <article class="classroom-card">
+      <h3>Нет активности 45+ минут</h3>
+      ${quiet.length ? `<ul>${quiet.map((item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
+    </article>
+  `;
 }
 
 function renderGrid() {
+  if (!grid) return;
+  const wrap = grid;
+  const top = wrap.scrollTop;
+  const left = wrap.scrollLeft;
   const rowsData = roster();
   if (!summary.students.length) {
-    grid.innerHTML = `<p class="muted">Пока никто не отправлял решения. Пусть ученики укажут имя и нажмут «Проверить».</p>`;
+    wrap.innerHTML = `<p class="muted">Пока никто не отправлял решения. Пусть ученики укажут имя и нажмут «Проверить».</p>`;
     return;
   }
   if (!rowsData.length) {
-    grid.innerHTML = `<p class="muted">В этом периоде никого нет. Переключи «Всё время», если журнал за сегодня пуст.</p>`;
+    wrap.innerHTML = `<p class="muted">В этом периоде никого нет. Переключи «Всё время», если журнал за сегодня пуст.</p>`;
     return;
   }
   const cols = visibleProblems();
   if (!cols.length) {
-    grid.innerHTML = `<p class="muted">Нет задач в этом фильтре. Переключи «Все задачи» или сбрось поиск.</p>`;
+    wrap.innerHTML = `<p class="muted">Нет задач в этом фильтре. Переключи «Все задачи» или сбрось поиск.</p>`;
     return;
   }
-  const head = cols.map((problem) => `<th title="${escapeHtml(problem.title)}">${escapeHtml(problem.title)}</th>`).join("");
+  const head = cols.map((problem) => `<th title="${escapeHtml(problem.topic)} · ${escapeHtml(problem.title)}"><button type="button" class="col-head" data-find-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)}</button><small>${escapeHtml(problem.topic)}</small></th>`).join("");
   const viewCounts = new Map();
-  for (const item of solutionViews.filter((item) => inPeriod(item.ts))) {
+  for (const item of solutionViews.filter((entry) => inPeriod(entry.ts))) {
     const key = `${item.student}\u0000${item.problem_id}`;
     viewCounts.set(key, (viewCounts.get(key) || 0) + 1);
   }
   const rows = rowsData.map((student) => {
     const cells = cols.map((problem) => {
       const cell = student.problems[problem.id];
-      if (!cell || (colMode === "help" && cell.best_status === "ok")) {
+      const visible = cell && (period === "all" || inPeriod(cell.ts));
+      if (!visible || (colMode === "help" && cell.best_status === "ok")) {
         return `<td class="cell empty">—</td>`;
       }
       const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
@@ -409,25 +779,70 @@ function renderGrid() {
       const attemptId = cell.best_attempt_id || cell.attempt_id;
       const views = viewCounts.get(`${student.name}\u0000${problem.id}`) || 0;
       const viewMark = views ? `<small class="solution-view-mark">решение ×${views}</small>` : "";
-      return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${ruPlural(cell.attempts, "попытка", "попытки", "попыток")}</small>${viewMark}</td>`;
+      return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${triesLabel(cell.attempts)}</small>${viewMark}</td>`;
     }).join("");
     return `<tr>
-      <th class="name-col" tabindex="0" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Нажми, чтобы найти этого ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
+      <th class="name-col" tabindex="0" data-student-card="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Открыть карточку ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
       ${cells}
     </tr>`;
   }).join("");
-  grid.innerHTML = `
+  wrap.innerHTML = `
     <table class="board-table">
       <thead><tr><th>Ученик</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
     </table>
   `;
+  wrap.scrollTop = top;
+  wrap.scrollLeft = left;
+}
+
+function showStudent(name, studentId) {
+  const student = (studentId && summary.students.find((item) => item.id === studentId))
+    || summary.students.find((item) => item.name === name);
+  openStudent = student ? student.name : name;
+  openStudentId = student ? (student.id || "") : (studentId || "");
+  openCell = null;
+  openDrawer();
+  if (!student) {
+    attemptBox.innerHTML = `<div class="teacher-drawer-head"><h2>${escapeHtml(name)}</h2><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button></div><p class="muted">Этого ученика нет в журнале.</p>`;
+    return;
+  }
+  const rows = topicProblems()
+    .map((problem) => ({ problem, cell: student.problems?.[problem.id] }))
+    .filter((item) => item.cell && (period === "all" || inPeriod(item.cell.ts)))
+    .sort((a, b) => (b.cell.ts || 0) - (a.cell.ts || 0));
+  const list = rows.length
+    ? `<ul class="student-task-list">${rows.map(({ problem, cell }) => {
+      const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
+      const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
+      return `<li><button type="button" class="history-item ${klass}" data-id="${cell.best_attempt_id || cell.attempt_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)} · ${label} · ${triesLabel(cell.attempts)}</button></li>`;
+    }).join("")}</ul>`
+    : `<p class="muted">В этом срезе у ученика нет сдач.</p>`;
+  const control = ((summary.controls && summary.controls.latest) || []).find((item) => item.student === name);
+  const controlHtml = control
+    ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}">Контрольная · ${control.passed} из ${control.total}</button></p>`
+    : "";
+  attemptBox.innerHTML = `
+    <div class="teacher-drawer-head">
+      <div>
+        <p class="eyebrow">Ученик</p>
+        <h2>${escapeHtml(student.name)}</h2>
+      </div>
+      <button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>
+    </div>
+    <p class="muted">${student.solved} сдано всего · ${triesLabel(student.attempts)} · ${ago(student.last_ts)}</p>
+    ${controlHtml}
+    <h3>Задачи в срезе</h3>
+    ${list}
+  `;
 }
 
 async function openAttempt(student, problemId, attemptId, studentId) {
   openCell = { student, problemId, attemptId, studentId };
-  attemptBox.classList.remove("hidden");
-  attemptBox.innerHTML = `<p class="muted">Загружаю попытку…</p>`;
+  openStudent = "";
+  openStudentId = "";
+  openDrawer();
+  attemptBox.innerHTML = `<div class="teacher-drawer-head"><h2>Попытка</h2><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button></div><p class="muted">Загружаю попытку…</p>`;
   try {
     const identity = studentId
       ? `student_id=${encodeURIComponent(studentId)}`
@@ -445,7 +860,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       try {
         const parsed = JSON.parse(item.code || "[]");
         review = Array.isArray(parsed) ? parsed : [];
-      } catch (error) {
+      } catch {
         review = [];
       }
     }
@@ -474,13 +889,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     const historyHtml = (history || []).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
       const active = String(entry.id) === currentId ? " active" : "";
-      const code = entry.code
-        ? `<pre class="snippet history-code">${escapeHtml(entry.code)}</pre>`
-        : "";
-      return `<div class="history-item-wrap">
-        <button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>
-        ${code}
-      </div>`;
+      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
     }).join("");
     const exp = item.explanation;
     const explanationHtml = exp && (exp.headline || exp.what || exp.how)
@@ -492,10 +901,20 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         </article>`
       : `<p class="muted">Разбор этой попытки не сохранился — так бывает у старых записей до обновления журнала.</p>`;
     attemptBox.innerHTML = `
-      <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
-        ${escapeHtml(item.student)} · ${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))} · ${escapeHtml(item.message)}
+      <div class="teacher-drawer-head">
+        <div>
+          <p class="eyebrow">${escapeHtml(item.student)}</p>
+          <h2>${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))}</h2>
+        </div>
+        <div class="teacher-drawer-actions">
+          <button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || studentId || "")}">К ученику</button>
+          <button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>
+        </div>
       </div>
-      <p class="muted">${when(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
+      <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
+        ${escapeHtml(item.message)}
+      </div>
+      <p class="muted">${when(item.ts)} · ${ago(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
       ${isControl ? "" : explanationHtml}
       <h3>История попыток</h3>
       <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>
@@ -505,9 +924,8 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
       <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
     `;
-    attemptBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (error) {
-    attemptBox.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div>`;
+    attemptBox.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>`;
   }
 }
 
@@ -539,12 +957,25 @@ function startAuto() {
   stopAuto();
   refreshTimer = setInterval(() => {
     loadSummary().catch((error) => {
-      if (importNote) {
-        importNote.classList.remove("hidden");
-        importNote.textContent = error.message || "Автообновление не удалось.";
-      }
+      note(error.message || "Автообновление не удалось.");
     });
   }, 12000);
+}
+
+function applySearch() {
+  query = boardSearch.value || "";
+  renderAll();
+  if (view === "accounts") renderAccounts(accountsCache);
+}
+
+function findProblem(problemId) {
+  const problem = problemById(problemId);
+  query = problem ? problem.title : problemId;
+  boardSearch.value = query;
+  boardCols.value = "all";
+  colMode = "all";
+  setView("journal");
+  renderAll();
 }
 
 loginForm.addEventListener("submit", doLogin);
@@ -578,35 +1009,112 @@ logout.addEventListener("click", async () => {
   showLogin();
 });
 
-grid.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  const name = event.target.closest("th.name-col[data-student]");
-  if (name) {
-    event.preventDefault();
-    query = name.dataset.student || "";
-    boardSearch.value = query;
-    renderStats();
-    renderGrid();
-    return;
-  }
-  const cell = event.target.closest("td.cell[data-student]");
-  if (!cell) return;
-  event.preventDefault();
-  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
+document.querySelector(".teacher-tabs")?.addEventListener("click", (event) => {
+  const tab = event.target.closest(".teacher-tab[data-view]");
+  if (!tab) return;
+  setView(tab.dataset.view);
 });
 
-grid.addEventListener("click", (event) => {
-  const name = event.target.closest("th.name-col[data-student]");
-  if (name) {
-    query = name.dataset.student || "";
-    boardSearch.value = query;
-    renderStats();
-    renderGrid();
+document.getElementById("account-create")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = (document.getElementById("account-create-name")?.value || "").trim();
+  const password = document.getElementById("account-create-password")?.value || "";
+  try {
+    await saveAccount(name, password);
+    const nameInput = document.getElementById("account-create-name");
+    const passwordInput = document.getElementById("account-create-password");
+    if (nameInput) nameInput.value = "";
+    if (passwordInput) passwordInput.value = "";
+  } catch (error) {
+    const note = document.getElementById("account-note");
+    if (note) note.textContent = error.message || "Не удалось сохранить аккаунт.";
+  }
+});
+
+document.getElementById("account-list")?.addEventListener("submit", async (event) => {
+  const form = event.target.closest("[data-account-reset]");
+  if (!form) return;
+  event.preventDefault();
+  const password = form.querySelector("input")?.value || "";
+  try {
+    await saveAccount(form.dataset.accountReset, password);
+  } catch (error) {
+    const note = document.getElementById("account-note");
+    if (note) note.textContent = error.message || "Не удалось сбросить пароль.";
+  }
+});
+
+if (grid) {
+  grid.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const name = event.target.closest("[data-student-card]");
+    if (name) {
+      event.preventDefault();
+      showStudent(name.dataset.studentCard, name.dataset.studentId);
+      return;
+    }
+    const cell = event.target.closest("td.cell[data-student]");
+    if (!cell) return;
+    event.preventDefault();
+    openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
+  });
+
+  grid.addEventListener("click", (event) => {
+    const problem = event.target.closest("[data-find-problem]");
+    if (problem) {
+      findProblem(problem.dataset.findProblem);
+      return;
+    }
+    const name = event.target.closest("[data-student-card]");
+    if (name) {
+      showStudent(name.dataset.studentCard, name.dataset.studentId);
+      return;
+    }
+    const cell = event.target.closest("td.cell[data-student]");
+    if (!cell) return;
+    openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
+  });
+}
+
+document.addEventListener("click", async (event) => {
+  if (event.target.closest("[data-close-drawer]")) {
+    closeDrawer();
     return;
   }
-  const cell = event.target.closest("td.cell[data-student]");
-  if (!cell) return;
-  openAttempt(cell.dataset.student, cell.dataset.problem, cell.dataset.id, cell.dataset.studentId);
+  const studentCard = event.target.closest("[data-student-card]");
+  if (studentCard && !studentCard.closest("#grid")) {
+    showStudent(studentCard.dataset.studentCard, studentCard.dataset.studentId);
+    return;
+  }
+  const openCellBtn = event.target.closest("[data-open-cell]");
+  if (openCellBtn) {
+    const student = openCellBtn.dataset.openCell;
+    const problemId = openCellBtn.dataset.problem;
+    const cell = summary.students.find((item) => item.name === student)?.problems?.[problemId];
+    openAttempt(student, problemId, cell?.best_attempt_id || cell?.attempt_id || "", openCellBtn.dataset.studentId);
+    return;
+  }
+  const recent = event.target.closest("[data-attempt]");
+  if (recent) {
+    openAttempt(recent.dataset.student, recent.dataset.problem, recent.dataset.attempt, recent.dataset.studentId);
+    return;
+  }
+  const problemBtn = event.target.closest("[data-find-problem]");
+  if (problemBtn && !problemBtn.closest("#grid")) {
+    findProblem(problemBtn.dataset.findProblem);
+    return;
+  }
+  if (event.target.closest("[data-export-controls]")) {
+    const since = Math.floor(periodStart());
+    downloadExport(`/api/teacher/controls.txt?since=${since}`, "controls.txt").catch((error) => {
+      note(error.message || "Не удалось скачать работы.");
+    });
+    return;
+  }
+  const control = event.target.closest("[data-control]");
+  if (control) {
+    openAttempt(control.dataset.student, "control", control.dataset.control, control.dataset.studentId);
+  }
 });
 
 attemptBox.addEventListener("click", async (event) => {
@@ -636,38 +1144,41 @@ attemptBox.addEventListener("click", async (event) => {
   openAttempt(button.dataset.student, button.dataset.problem, button.dataset.id, button.dataset.studentId);
 });
 
-boardSearch.addEventListener("input", () => {
-  query = boardSearch.value || "";
-  renderStats();
-  renderGrid();
-});
+boardSearch.addEventListener("input", applySearch);
 
 boardTopic.addEventListener("change", () => {
   topicFilter = boardTopic.value || "все";
-  renderStats();
-  renderGrid();
+  savePrefs();
+  renderAll();
 });
 
 boardCols.addEventListener("change", () => {
   colMode = boardCols.value || "attempted";
+  savePrefs();
   renderGrid();
 });
 
 boardPeriod.addEventListener("change", () => {
   period = boardPeriod.value || "all";
-  renderStats();
-  renderGrid();
+  savePrefs();
+  renderAll();
 });
+
+if (boardSort) {
+  boardSort.addEventListener("change", () => {
+    sortMode = boardSort.value || "recent";
+    savePrefs();
+    renderAll();
+  });
+}
 
 if (boardAuto) {
   boardAuto.addEventListener("change", () => {
+    savePrefs();
     if (boardAuto.checked) startAuto();
     else stopAuto();
   });
 }
-
-document.addEventListener("click", findStudentFrom);
-document.addEventListener("click", findProblemFrom);
 
 boardRefresh.addEventListener("click", async () => {
   boardRefresh.disabled = true;
@@ -675,43 +1186,29 @@ boardRefresh.addEventListener("click", async () => {
     await loadSummary();
     if (openCell) {
       await openAttempt(openCell.student, openCell.problemId, openCell.attemptId, openCell.studentId);
+    } else if (openStudent) {
+      showStudent(openStudent, openStudentId);
     }
   } catch (error) {
-    grid.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div>`;
+    note(error.message || "Не удалось обновить журнал.");
   } finally {
     boardRefresh.disabled = false;
   }
 });
 
-const classroom = document.getElementById("classroom");
-if (classroom) {
-  classroom.addEventListener("click", (event) => {
-    if (event.target.closest("[data-export-controls]")) {
-      const since = Math.floor(periodStart());
-      downloadExport(`/api/teacher/controls.txt?since=${since}`, "controls.txt").catch((error) => {
-        if (importNote) {
-          importNote.classList.remove("hidden");
-          importNote.textContent = error.message || "Не удалось скачать работы.";
-        }
-      });
-      return;
-    }
-    const control = event.target.closest("[data-control]");
-    if (control) {
-      openAttempt(control.dataset.student, "control", control.dataset.control);
-      return;
-    }
-    const button = event.target.closest("[data-find]");
-    if (!button) return;
-    query = button.dataset.find || "";
-    boardSearch.value = query;
-    renderStats();
-    renderGrid();
-  });
-}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && drawer && !drawer.hidden) {
+    closeDrawer();
+    return;
+  }
+  if (event.key === "/" && board && !board.classList.contains("hidden")) {
+    const tag = (event.target && event.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    event.preventDefault();
+    boardSearch.focus();
+  }
+});
 
-const importInput = document.getElementById("board-import");
-const importNote = document.getElementById("import-note");
 if (importInput) {
   importInput.addEventListener("change", async () => {
     const file = importInput.files && importInput.files[0];
@@ -725,15 +1222,9 @@ if (importInput) {
         body: JSON.stringify({ format, text }),
       });
       await loadSummary();
-      if (importNote) {
-        importNote.classList.remove("hidden");
-        importNote.textContent = `Вернул журнал: добавлено ${result.inserted}, пропущено ${result.skipped}.`;
-      }
+      note(`Вернул журнал: добавлено ${result.inserted}, пропущено ${result.skipped}.`);
     } catch (error) {
-      if (importNote) {
-        importNote.classList.remove("hidden");
-        importNote.textContent = error.message || "Не удалось вернуть журнал.";
-      }
+      note(error.message || "Не удалось вернуть журнал.");
     }
   });
 }
@@ -767,11 +1258,9 @@ function bindExport(id, path, filename) {
   button.addEventListener("click", async () => {
     try {
       await downloadExport(path, filename);
+      note(`Скачан файл ${filename}.`);
     } catch (error) {
-      if (importNote) {
-        importNote.classList.remove("hidden");
-        importNote.textContent = error.message || "Не удалось скачать файл.";
-      }
+      note(error.message || "Не удалось скачать файл.");
     }
   });
 }

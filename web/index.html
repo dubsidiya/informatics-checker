@@ -7,7 +7,7 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261211exp">
+  <link rel="stylesheet" href="/static/style.css?v=20261219acc1">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -23,10 +23,10 @@
         <h1>Проверяльщик решений</h1>
       </div>
       <div class="top-tools">
-        <label class="name-field">
-          <span>Имя ученика</span>
-          <input id="student" type="text" maxlength="80" placeholder="Как подписать работу" autocomplete="name">
-        </label>
+        <div id="account-signed" class="account-signed hidden">
+          <span>Ты вошёл как <strong id="account-name"></strong></span>
+          <button id="account-logout" type="button" class="ghost-link">Выйти</button>
+        </div>
         <a class="ghost-link practice-only" href="/control">Контрольная</a>
         <a class="ghost-link practice-only" href="/playground">Песочница</a>
         <a class="ghost-link practice-only" href="/teacher">Кабинет учителя</a>
@@ -36,10 +36,29 @@
       </div>
     </header>
 
+    <form id="account-form" class="panel account-panel">
+      <h2>Вход ученика</h2>
+      <p id="account-hint" class="muted">Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».</p>
+      <div class="account-fields">
+        <label class="name-field">Имя
+          <input id="student" type="text" maxlength="80" placeholder="Как в журнале" autocomplete="username">
+        </label>
+        <label class="name-field">Пароль
+          <input id="student-password" type="password" maxlength="72" autocomplete="current-password">
+        </label>
+        <label id="account-repeat" class="name-field hidden">Ещё раз
+          <input id="student-password2" type="password" maxlength="72" autocomplete="new-password">
+        </label>
+        <button id="account-submit" type="submit">Войти</button>
+        <button id="account-switch" type="button" class="ghost-link">Нет аккаунта</button>
+      </div>
+      <p id="account-error" class="banner bad hidden" role="alert"></p>
+    </form>
+
     <div id="onboard" class="onboard hidden">
       <div>
         <p class="eyebrow">Как работать на уроке</p>
-        <p>Напиши имя, выбери тему слева и нажми «Проверить». Если ошибка — читай заголовок и «Что сделать».</p>
+        <p>Войди в аккаунт, выбери тему слева и нажми «Проверить». Если ошибка — читай заголовок и «Что сделать».</p>
       </div>
       <button id="onboard-ok" type="button" class="ghost-btn">Понятно</button>
     </div>
@@ -127,32 +146,33 @@
         </details>
       </section>
 
-      <section class="panel editor-wrap">
-        <div class="editor-bar">
-          <h2>Твой код</h2>
-          <div class="editor-actions">
-            <button id="code-reset" type="button" class="ghost-btn practice-only" title="Вернуть заготовку">Заготовка</button>
-            <button id="code-copy" type="button" class="ghost-btn" title="Скопировать код">Копировать</button>
-            <button id="next-task" type="button" class="ghost-btn" title="Следующая нерешённая">Следующая нерешённая</button>
-            <button id="editor-full" type="button" class="ghost-btn" title="На весь экран">На весь экран</button>
-            <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
-            <button id="run" type="button">Проверить</button>
+      <div class="work-column">
+        <section class="panel editor-wrap">
+          <div class="editor-bar">
+            <h2>Твой код</h2>
+            <div class="editor-actions">
+              <button id="code-reset" type="button" class="ghost-btn practice-only" title="Вернуть заготовку">Заготовка</button>
+              <button id="code-copy" type="button" class="ghost-btn" title="Скопировать код">Копировать</button>
+              <button id="next-task" type="button" class="ghost-btn" title="Следующая нерешённая">Следующая нерешённая</button>
+              <button id="editor-full" type="button" class="ghost-btn" title="На весь экран">На весь экран</button>
+              <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
+              <button id="run" type="button">Проверить</button>
+            </div>
           </div>
-        </div>
-        <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-        <div class="editor-status" id="editor-status">
-          <span id="editor-cursor">стр. 1, кол. 1</span>
-          <span id="editor-sig" class="editor-sig"></span>
-          <span class="editor-meta">Python 3 · UTF-8 · отступ 4</span>
-        </div>
-        <details class="editor-keys" id="editor-keys">
-          <summary>Горячие клавиши как в PyCharm</summary>
-          <ul></ul>
-        </details>
-      </section>
+          <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          <div class="editor-status" id="editor-status">
+            <span id="editor-cursor">стр. 1, кол. 1</span>
+            <span id="editor-sig" class="editor-sig"></span>
+            <span class="editor-meta">Python 3 · UTF-8 · отступ 4</span>
+          </div>
+          <details class="editor-keys" id="editor-keys">
+            <summary>Горячие клавиши как в PyCharm</summary>
+            <ul></ul>
+          </details>
+        </section>
+        <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
+      </div>
     </div>
-
-    <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
     </main>
   </div>
   <script src="/vendor/codemirror/lib/codemirror.min.js"></script>
@@ -172,6 +192,7 @@
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/app.js?v=20261211exp"></script>
+  <script src="/static/student-auth.js?v=20261219acc2"></script>
+  <script src="/static/app.js?v=20261219acc1"></script>
 </body>
 </html>

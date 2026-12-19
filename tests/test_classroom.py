@@ -287,8 +287,14 @@ class ClassroomApiTests(unittest.TestCase):
                 return value.split(";", 1)[0]
         return ""
 
-    def _student(self, name):
-        status, headers, data = self._request("POST", "/api/student/session", {"student": name})
+    def _student(self, name, password="test-pass"):
+        status, headers, data = self._request(
+            "POST", "/api/student/register", {"student": name, "password": password}
+        )
+        if status != 200:
+            status, headers, data = self._request(
+                "POST", "/api/student/login", {"student": name, "password": password}
+            )
         self.assertEqual(status, 200)
         return self._cookie(headers, "student"), data["csrf"]
 

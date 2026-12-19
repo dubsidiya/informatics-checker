@@ -259,7 +259,7 @@ class ControlApiTests(unittest.TestCase):
         status, _, page = self._request("GET", "/control")
         self.assertEqual(status, 200)
         self.assertIn("Собрать вариант", page)
-        status, headers, session = self._request("POST", "/api/student/session", {"student": "Контрольная"})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": "Контрольная", "password": "test-pass"})
         self.assertEqual(status, 200)
         cookie = self._cookie(headers, "student")
         csrf = session["csrf"]
@@ -358,7 +358,7 @@ class ControlApiTests(unittest.TestCase):
     def test_timer_does_not_reset_and_finish_sticks(self):
         import time
 
-        status, headers, session = self._request("POST", "/api/student/session", {"student": "Таймер"})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": "Таймер", "password": "test-pass"})
         self.assertEqual(status, 200)
         cookie = self._cookie(headers, "student")
         csrf = session["csrf"]
@@ -395,7 +395,7 @@ class ControlApiTests(unittest.TestCase):
         self.assertGreater(again["deadline"] - again["now"], 3 * 60 * 60 * 1000)
         os.environ["CHECKER_CONTROL_SECONDS"] = "1"
         try:
-            status, headers, short = self._request("POST", "/api/student/session", {"student": "Короткий"})
+            status, headers, short = self._request("POST", "/api/student/register", {"student": "Короткий", "password": "test-pass"})
             self.assertEqual(status, 200)
             short_cookie = self._cookie(headers, "student")
             status, _, fresh = self._request("POST", "/api/control/start", {}, short_cookie, short["csrf"])
@@ -410,14 +410,14 @@ class ControlApiTests(unittest.TestCase):
             os.environ.pop("CHECKER_CONTROL_SECONDS", None)
 
     def test_same_browser_keeps_the_paper_under_a_new_name(self):
-        status, headers, session = self._request("POST", "/api/student/session", {"student": "Первый ученик"})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": "Первый ученик", "password": "test-pass"})
         self.assertEqual(status, 200)
         cookie = self._cookie(headers, "student")
         status, start_headers, first = self._request("POST", "/api/control/start", {}, cookie, session["csrf"])
         self.assertEqual(status, 200)
         client = self._cookie(start_headers, "control_client")
         self.assertTrue(client.startswith("control_client="))
-        status, headers, other = self._request("POST", "/api/student/session", {"student": "Второй ученик"})
+        status, headers, other = self._request("POST", "/api/student/register", {"student": "Второй ученик", "password": "test-pass"})
         self.assertEqual(status, 200)
         renamed = self._cookie(headers, "student") + "; " + client
         status, _, second = self._request(
@@ -445,7 +445,7 @@ class ControlApiTests(unittest.TestCase):
         import sqlite3
         import time
 
-        status, headers, session = self._request("POST", "/api/student/session", {"student": "Опоздавший"})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": "Опоздавший", "password": "test-pass"})
         cookie = self._cookie(headers, "student")
         csrf = session["csrf"]
         status, start_headers, variant = self._request("POST", "/api/control/start", {}, cookie, csrf)

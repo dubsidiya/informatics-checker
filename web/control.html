@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261211exp">
+  <link rel="stylesheet" href="/static/style.css?v=20261219acc1">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -22,10 +22,10 @@
         <h1>Контрольная</h1>
       </div>
       <div class="top-tools">
-        <label class="name-field">
-          <span>Имя ученика</span>
-          <input id="student" type="text" maxlength="80" placeholder="Как подписать работу" autocomplete="name">
-        </label>
+        <div id="account-signed" class="account-signed hidden">
+          <span>Ты вошёл как <strong id="account-name"></strong></span>
+          <button id="account-logout" type="button" class="ghost-link">Выйти</button>
+        </div>
         <a id="tasks-link" class="ghost-link" href="/">К задачам</a>
         <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Переключить тему">
           <span class="icon" aria-hidden="true"></span><span class="label">Тема</span>
@@ -34,6 +34,24 @@
     </header>
 
     <main id="main">
+      <form id="account-form" class="panel account-panel">
+        <h2>Вход ученика</h2>
+        <p id="account-hint" class="muted">Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».</p>
+        <div class="account-fields">
+          <label class="name-field">Имя
+            <input id="student" type="text" maxlength="80" placeholder="Как в журнале" autocomplete="username">
+          </label>
+          <label class="name-field">Пароль
+            <input id="student-password" type="password" maxlength="72" autocomplete="current-password">
+          </label>
+          <label id="account-repeat" class="name-field hidden">Ещё раз
+            <input id="student-password2" type="password" maxlength="72" autocomplete="new-password">
+          </label>
+          <button id="account-submit" type="submit">Войти</button>
+          <button id="account-switch" type="button" class="ghost-link">Нет аккаунта</button>
+        </div>
+        <p id="account-error" class="banner bad hidden" role="alert"></p>
+      </form>
       <section class="panel control-intro">
         <p>Вариант — 10 задач, каждая в своём окне. Код справа можно запускать сколько угодно: это черновик, как в песочнице.</p>
         <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. В зачёт идёт поле ответа, но без кода в редакторе оно не принимается. Сдал — от 80%.</p>
@@ -101,6 +119,7 @@
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
   <script src="/vendor/codemirror/addon/search/search.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/control.js?v=20261209ease"></script>
+  <script src="/static/student-auth.js?v=20261219acc2"></script>
+  <script src="/static/control.js?v=20261219acc1"></script>
 </body>
 </html>

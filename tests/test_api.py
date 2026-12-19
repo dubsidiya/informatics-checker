@@ -70,8 +70,14 @@ class ApiTests(unittest.TestCase):
                 return value.split(";", 1)[0]
         return ""
 
-    def _student(self, name):
-        status, headers, data = self._request("POST", "/api/student/session", {"student": name})
+    def _student(self, name, password="test-pass"):
+        status, headers, data = self._request(
+            "POST", "/api/student/register", {"student": name, "password": password}
+        )
+        if status != 200:
+            status, headers, data = self._request(
+                "POST", "/api/student/login", {"student": name, "password": password}
+            )
         self.assertEqual(status, 200)
         cookie = self._cookie(headers, "student")
         self.assertTrue(cookie)
@@ -106,7 +112,7 @@ class ApiTests(unittest.TestCase):
             {"problem_id": "sum-two", "code": "print(1)"},
         )
         self.assertEqual(status, 401)
-        self.assertIn("\u0438\u043c\u044f", data["detail"].lower())
+        self.assertIn("аккаунт", data["detail"].lower())
 
     def test_check_accepts_correct_sum(self):
         cookie, csrf = self._student("Api User")
@@ -242,6 +248,8 @@ class ApiTests(unittest.TestCase):
         status, _, summary = self._request("GET", "/api/teacher/summary", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertGreaterEqual(summary["total_students"], 1)
+        self.assertTrue(summary.get("recent"))
+        self.assertNotIn("code", summary["recent"][0])
         status, _, body = self._request(
             "POST",
             "/api/teacher/export.csv",
@@ -299,6 +307,45 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(status, 200)
         finally:
             set_practice_open(True)
+
+    def test_student_account_login_and_teacher_reset(self):
+        status, _, data = self._request("POST", "/api/student/session", {"student": "Без пароля"})
+        self.assertEqual(status, 400)
+        status, headers, created = self._request(
+            "POST", "/api/student/register", {"student": "Аккаунт", "password": "alpha"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(created["student"], "Аккаунт")
+        cookie = self._cookie(headers, "student")
+        status, _, me = self._request("GET", "/api/student/me", cookie=cookie)
+        self.assertTrue(me["ok"])
+        status, _, denied = self._request(
+            "POST", "/api/student/login", {"student": "Аккаунт", "password": "wrong"}
+        )
+        self.assertEqual(status, 403)
+        status, headers, login = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        teacher = self._cookie(headers, "teacher")
+        status, _, saved = self._request(
+            "POST",
+            "/api/teacher/accounts",
+            {"student": "Аккаунт", "password": "bravo"},
+            cookie=teacher,
+            csrf=login["csrf"],
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(saved["created"])
+        status, _, me = self._request("GET", "/api/student/me", cookie=cookie)
+        self.assertFalse(me.get("ok"))
+        status, _, again = self._request(
+            "POST", "/api/student/login", {"student": "Аккаунт", "password": "bravo"}
+        )
+        self.assertEqual(status, 200)
+        status, _, accounts = self._request("GET", "/api/teacher/accounts", cookie=teacher)
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["name"] == "Аккаунт" and item["has_password"] for item in accounts["accounts"]))
+        blob = json.dumps(accounts, ensure_ascii=False)
+        self.assertNotIn("password_hash", blob)
+        self.assertNotIn("bravo", blob)
 
 
 if __name__ == "__main__":

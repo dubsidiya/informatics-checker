@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 from collections.abc import Callable
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 class MigrationError(RuntimeError):
@@ -324,6 +324,11 @@ def _migration_8(conn: sqlite3.Connection) -> None:
     _add_column(conn, "attempts", "explanation_json TEXT")
 
 
+def _migration_9(conn: sqlite3.Connection) -> None:
+    """Give each student a password so the journal keeps one name per person."""
+    _add_column(conn, "students", "password_hash TEXT")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migration_1,
     2: _migration_2,
@@ -333,6 +338,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _migration_6,
     7: _migration_7,
     8: _migration_8,
+    9: _migration_9,
 }
 
 

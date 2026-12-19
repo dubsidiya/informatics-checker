@@ -334,23 +334,24 @@ function renderProgress() {
 }
 
 async function ensureSession() {
-  const name = studentName();
-  if (!name) return false;
-  if (sessionName === name && (studentCsrf || readCookie("student_csrf"))) return true;
-  const response = await fetch("/api/student/session", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ student: name }),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.detail || "Не удалось сохранить имя");
+  if (window.studentAccount) await window.studentAccount.ready;
+  if (window.studentAccount && window.studentAccount.loggedIn()) {
+    const current = window.studentAccount.session();
+    sessionName = current.student || "";
+    studentCsrf = window.studentAccount.csrf();
+    if (sessionName) els.student.value = sessionName;
+    return Boolean(sessionName);
   }
-  sessionName = data.student || name;
-  studentCsrf = data.csrf || readCookie("student_csrf");
-  if (data.student) els.student.value = data.student;
-  localStorage.setItem("student", sessionName);
-  return true;
+  const meRes = await fetch("/api/student/me");
+  const me = await meRes.json().catch(() => ({}));
+  if (meRes.ok && me.ok && me.student) {
+    sessionName = me.student;
+    studentCsrf = studentCsrf || readCookie("student_csrf");
+    els.student.value = sessionName;
+    localStorage.setItem("student", sessionName);
+    return true;
+  }
+  return false;
 }
 
 function applyProgress(data) {
@@ -559,9 +560,9 @@ async function startExam() {
   try {
     if (!await ensureSession()) {
       markNameState();
-      els.student.focus();
+      if (window.studentAccount) window.studentAccount.focus();
       setResultOpen(true);
-      els.result.innerHTML = `<div class="banner warn">Напиши имя сверху — учитель увидит, кто пишет зачёт.</div>`;
+      els.result.innerHTML = `<div class="banner warn">Сначала войди в аккаунт — учитель увидит, кто пишет зачёт.</div>`;
       return;
     }
   } catch (error) {
@@ -742,9 +743,7 @@ function renderList() {
 }
 
 async function boot() {
-  els.student.value = localStorage.getItem("student") || "";
   studentCsrf = readCookie("student_csrf");
-  markNameState();
   setupEditor();
   try {
     const [problemRes, topicRes] = await Promise.all([
@@ -761,8 +760,7 @@ async function boot() {
   }
   let me = null;
   try {
-    const meRes = await fetch("/api/student/me");
-    if (meRes.ok) me = await meRes.json();
+    if (window.studentAccount) me = await window.studentAccount.ready;
   } catch {
     me = null;
   }
@@ -770,9 +768,32 @@ async function boot() {
     sessionName = me.student || "";
     els.student.value = sessionName;
     localStorage.setItem("student", sessionName);
-    studentCsrf = studentCsrf || readCookie("student_csrf");
+    studentCsrf = (window.studentAccount && window.studentAccount.csrf()) || studentCsrf || readCookie("student_csrf");
     applyProgress(me.progress || {});
     applyExam(me.exam);
+  }
+  markNameState();
+  if (window.studentAccount) {
+    window.studentAccount.onChange(async (next) => {
+      sessionName = next.ok ? next.student : "";
+      studentCsrf = next.ok ? (next.csrf || readCookie("student_csrf")) : "";
+      els.student.value = sessionName;
+      markNameState();
+      if (next.ok) {
+        await syncProgress();
+        const meRes = await fetch("/api/student/me");
+        const fresh = await meRes.json().catch(() => ({}));
+        if (fresh.ok) {
+          applyProgress(fresh.progress || {});
+          applyExam(fresh.exam);
+        }
+      } else {
+        solvedIds = new Set();
+        problemStats = {};
+        renderList();
+        renderProgress();
+      }
+    });
   }
   renderOnboard();
   if (!examMode) {
@@ -1488,9 +1509,9 @@ async function check() {
   try {
     if (!await ensureSession()) {
       markNameState();
-      els.student.focus();
+      if (window.studentAccount) window.studentAccount.focus();
       setResultOpen(true);
-      els.result.innerHTML = `<div class="banner warn">Напиши своё имя сверху, чтобы учитель увидел работу.</div>`;
+      els.result.innerHTML = `<div class="banner warn">Сначала войди в аккаунт, чтобы учитель увидел работу.</div>`;
       return;
     }
   } catch (error) {
@@ -2008,7 +2029,8 @@ function escapeAttr(value) {
 }
 
 function markNameState() {
-  els.student.classList.toggle("missing", !studentName());
+  const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
+  els.student.classList.toggle("missing", !loggedIn);
 }
 
 els.topics.addEventListener("click", (event) => {
@@ -2033,30 +2055,6 @@ els.levels.addEventListener("click", (event) => {
   renderList();
 });
 
-els.student.addEventListener("input", () => {
-  const prev = localStorage.getItem("student") || "";
-  const now = studentName();
-  if (currentId) {
-    const oldKey = codeKey(currentId, prev || "_");
-    const newKey = codeKey(currentId, now || "_");
-    if (oldKey !== newKey) {
-      localStorage.setItem(newKey, getCode() || localStorage.getItem(oldKey) || "");
-    }
-  }
-  localStorage.setItem("student", now);
-  markNameState();
-  scheduleProgressSync();
-});
-els.student.addEventListener("change", async () => {
-  localStorage.setItem("student", studentName());
-  markNameState();
-  try {
-    if (studentName()) await ensureSession();
-  } catch {
-    /* name shown in check */
-  }
-  syncProgress();
-});
 
 if (els.search) {
   els.search.addEventListener("input", () => {

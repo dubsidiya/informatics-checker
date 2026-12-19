@@ -98,7 +98,7 @@ def main():
     check("topic cards", status == 200 and len(topic_cards) >= 5, str(status))
 
     # Student session + solve.
-    status, cookies, payload = request("POST", "/api/student/session", {"student": "Smoke Student"})
+    status, cookies, payload = request("POST", "/api/student/register", {"student": "Smoke Student", "password": "smoke-pass"})
     check("student session", status == 200 and payload.get("csrf"), str(status))
     student_cookie = cookie_value(cookies, "student")
     student_csrf = payload.get("csrf", "")

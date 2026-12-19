@@ -92,7 +92,7 @@ class ControlClassTests(unittest.TestCase):
 
     def _student(self, index, perfect):
         name = f"Ученик {index:02d}"
-        status, headers, session = self._request("POST", "/api/student/session", {"student": name})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": name, "password": "test-pass"})
         if status != 200:
             return {"index": index, "error": f"session {status} {session}"}
         cookie = self._cookie(headers, "student")
@@ -209,7 +209,7 @@ class ControlClassTests(unittest.TestCase):
         review = json.loads(attempt["code"])
         self.assertTrue(any(item.get("code") == "print(0)\n" for item in review))
 
-        status, headers, session = self._request("POST", "/api/student/session", {"student": "Файл"})
+        status, headers, session = self._request("POST", "/api/student/register", {"student": "Файл", "password": "test-pass"})
         cookie = self._cookie(headers, "student")
         status, _, body = self._request("GET", "/api/control/file/1_3.txt", cookie=cookie)
         self.assertEqual(status, 200)
