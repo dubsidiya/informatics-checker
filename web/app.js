@@ -222,7 +222,8 @@ function starterFor(problem) {
     return `# ${problem.title}\n# Напиши решение с нуля, как на экзамене.\n\n`;
   }
   const tags = problem.tags || [];
-  const name = problem.files && problem.files[0] ? problem.files[0].name : "";
+  const dataFiles = (problem.files || []).filter((file) => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
+  const name = dataFiles[0] ? dataFiles[0].name : "";
   if (tags.includes("ege3") && name) {
     return `# ${problem.title}\nfor line in open('${name}'):\n    fields = line.strip().split(';')\n\n`;
   }
@@ -1421,15 +1422,29 @@ async function openProblem(id, updateHash) {
         `;
       }
     }
-    if (problem.files && problem.files[0]) {
-      const name = problem.files[0].name;
+    if (problem.files && problem.files.length) {
       els.fileBox.classList.remove("hidden");
-      const alias = fileAlias(problem);
-      const same = !alias || alias === name;
-      const how = same
-        ? `<code>open('${escapeHtml(name)}')</code>`
-        : `<code>open('${escapeHtml(name)}')</code> или <code>open('${escapeHtml(alias)}')</code>`;
-      els.fileBox.innerHTML = `К задаче приложен <a href="/api/problems/${encodeURIComponent(problem.id)}/file">${escapeHtml(name)}</a>. ${how} его откроет.`;
+      const images = problem.files.filter((file) => /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
+      const dataFiles = problem.files.filter((file) => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
+      const parts = [];
+      if (images.length) {
+        parts.push(`<div class="file-images">${images.map((file) => {
+          const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
+          return `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="Рисунок к задаче"></a>`;
+        }).join("")}</div>`);
+      }
+      if (dataFiles.length) {
+        const links = dataFiles.map((file) => {
+          const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
+          return `<a href="${href}">${escapeHtml(file.name)}</a>`;
+        }).join(", ");
+        const opens = dataFiles.map((file) => `<code>open('${escapeHtml(file.name)}')</code>`).join(dataFiles.length > 1 ? " и " : "");
+        const word = dataFiles.length > 1 ? "приложены файлы" : "приложен файл";
+        parts.push(`К задаче ${word} ${links}. Открой ${opens}.`);
+      } else if (images.length) {
+        parts.push("Рисунок к задаче открывается по клику.");
+      }
+      els.fileBox.innerHTML = parts.join("");
     } else if (els.fileBox) {
       els.fileBox.classList.add("hidden");
       els.fileBox.innerHTML = "";

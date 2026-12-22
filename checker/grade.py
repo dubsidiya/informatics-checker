@@ -64,10 +64,10 @@ def grade_solution(
     for case in problem.tests:
         files = tuple(problem.files_for(case))
         timeout = 4.0 if files else 1.5
-        if any(tag in problem.tags for tag in ("ege8", "ege16", "ege23", "ege25")):
-            timeout = max(timeout, 3.0)
-        if any(tag in problem.tags for tag in ("ege9", "ege18", "ege24", "ege26", "ege27")):
-            timeout = max(timeout, 4.0)
+        if any(tag in problem.tags for tag in ("ege8", "ege12", "ege14", "ege16", "ege23", "ege25")):
+            timeout = max(timeout, 6.0)
+        if any(tag in problem.tags for tag in ("ege3", "ege9", "ege10", "ege18", "ege22", "ege24", "ege26", "ege27")):
+            timeout = max(timeout, 6.0)
         if deadline is not None:
             timeout = min(timeout, max(0.2, deadline - time.monotonic()))
         requests.append(

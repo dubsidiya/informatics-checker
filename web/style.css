@@ -658,6 +658,15 @@ body.editor-full .CodeMirror {
 }
 .file-box a { color: var(--info); font-weight: 600; }
 .file-box code { font-family: var(--mono); font-size: 13px; }
+.file-images { display: grid; gap: 10px; margin: 0 0 10px; }
+.file-images img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 
 .read-help {
   background: var(--chip);

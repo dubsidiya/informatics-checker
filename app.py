@@ -10,7 +10,7 @@ import traceback
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from checker.access import practice_open, set_practice_open
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
@@ -41,6 +41,11 @@ from checker.syntax import explain_syntax, russian_traceback
 from checker.http_security import RateLimiter, client_ip, origin_allowed, parse_content_length, peer_closed
 from checker.observability import bump, log_event, new_request_id, snapshot
 from checker.problems import get_problem, list_summaries
+
+
+def content_disposition(disposition: str, filename: str) -> str:
+    fallback = filename.encode("ascii", "replace").decode("ascii").replace('"', "")
+    return f"{disposition}; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"
 from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
@@ -709,7 +714,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _route_get(self, method: str) -> None:
         parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
+        path = unquote(parsed.path).rstrip("/") or "/"
         query = parse_qs(parsed.query)
 
         if path == "/api/site":
@@ -749,7 +754,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._status = 200
             self._security_headers()
             self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
+            self.send_header("Content-Disposition", content_disposition("attachment", file_path.name))
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if method != "HEAD":
@@ -819,8 +824,18 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._send_json({"ok": True, "accounts": list_student_accounts()}, head=method == "HEAD")
             return
-        if path.startswith("/api/problems/") and path.endswith("/file"):
-            problem_id = path.removeprefix("/api/problems/").removesuffix("/file").strip("/")
+        if path.startswith("/api/problems/") and (
+            path.endswith("/file") or "/file/" in path
+        ):
+            rest = path.removeprefix("/api/problems/").strip("/")
+            if "/file/" in rest:
+                problem_id, wanted = rest.split("/file/", 1)
+            elif rest.endswith("/file"):
+                problem_id, wanted = rest[: -len("/file")], ""
+            else:
+                problem_id, wanted = rest, ""
+            problem_id = problem_id.strip("/")
+            wanted = Path(wanted).name
             try:
                 problem = get_problem(problem_id)
             except KeyError:
@@ -829,17 +844,40 @@ class Handler(SimpleHTTPRequestHandler):
             if not problem.files:
                 self._send_json({"detail": "К задаче нет файла"}, 404, head=method == "HEAD")
                 return
-            file_path = (ROOT / "data" / problem.files[0]).resolve()
+            chosen = problem.files[0]
+            if wanted:
+                match = next(
+                    (item for item in problem.files if Path(item).name == wanted),
+                    None,
+                )
+                if match is None:
+                    self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
+                    return
+                chosen = match
+            file_path = (ROOT / "data" / chosen).resolve()
             data_root = (ROOT / "data").resolve()
             if data_root not in file_path.parents or not file_path.is_file():
                 self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
                 return
             data = file_path.read_bytes()
+            suffix = file_path.suffix.lower()
+            content_type = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".gif": "image/gif",
+                ".webp": "image/webp",
+                ".svg": "image/svg+xml",
+            }.get(suffix, "text/plain; charset=utf-8")
+            disposition = "inline" if content_type.startswith("image/") else "attachment"
             self.send_response(200)
             self._headers_sent = True
             self._security_headers()
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
+            self.send_header("Content-Type", content_type)
+            self.send_header(
+                "Content-Disposition",
+                content_disposition(disposition, file_path.name),
+            )
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if method != "HEAD":
@@ -974,7 +1012,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _route_post(self) -> None:
         parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
+        path = unquote(parsed.path).rstrip("/") or "/"
         # The offline program posts from a school machine, so it has no browser
         # Origin. The write-only report token is what authorises this route.
         if path == "/api/control/report":
@@ -1534,7 +1572,7 @@ class Handler(SimpleHTTPRequestHandler):
         self._status = 200
         self._security_headers()
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Disposition", content_disposition("attachment", filename))
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
