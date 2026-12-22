@@ -263,14 +263,17 @@ def _annotated_lines(source: str) -> list[dict[str, Any]]:
 
 
 def build_solution(problem: Problem, source: str, *, failed_attempts: int, viewed: bool) -> dict[str, Any]:
+    from checker.presentation import clear_input_format, clear_output_format, guiding_hints
+
     title, steps, complexity = _topic_steps(problem)
+    hints = guiding_hints(problem)
     return {
         "problem_id": problem.id,
         "title": problem.title,
         "archive_ref": problem.archive_ref,
         "overview": f"Эталонный разбор задачи «{problem.title}». Сначала поймём модель, затем пройдём код по шагам.",
-        "input_format": problem.input_format,
-        "output_format": problem.output_format,
+        "input_format": clear_input_format(problem),
+        "output_format": clear_output_format(problem),
         "statement": problem.statement,
         "method": title,
         "steps": steps,
@@ -280,7 +283,7 @@ def build_solution(problem: Problem, source: str, *, failed_attempts: int, viewe
         "why": "Каждая строка решения связана с форматом входа, условием задачи или форматом ответа. Не копируй код механически: проверь, какую величину хранит каждая переменная.",
         "common_mistakes": [
             {"title": item.get("title", "Ошибка"), "detail": item.get("detail", "Сверь этот шаг с условием.")}
-            for item in problem.mistake_hints[:5]
+            for item in hints[:5]
         ],
         "fast_path": problem.fast_path,
         "failed_attempts": failed_attempts,

@@ -18,6 +18,11 @@ const els = {
   showResult: document.getElementById("show-result"),
   result: document.getElementById("result"),
   student: document.getElementById("student"),
+  studentCode: document.getElementById("student-code"),
+  classCode: document.getElementById("class-code"),
+  personalCode: document.getElementById("personal-code"),
+  assignedNote: document.getElementById("assigned-note"),
+  assignedOpen: document.getElementById("assigned-open"),
   full: document.getElementById("editor-full"),
   cursor: document.getElementById("editor-cursor"),
   sig: document.getElementById("editor-sig"),
@@ -42,6 +47,7 @@ const els = {
   coach: document.getElementById("coach"),
   coachTitle: document.getElementById("coach-title"),
   coachWhat: document.getElementById("coach-what"),
+  coachMethod: document.getElementById("coach-method"),
   coachSteps: document.getElementById("coach-steps"),
   coachWatch: document.getElementById("coach-watch"),
   progressCard: document.getElementById("progress-card"),
@@ -85,6 +91,9 @@ let solutionViewsByProblem = {};
 let studentCsrf = "";
 let solvedIds = new Set();
 let sessionName = "";
+let sessionCode = "";
+let assignedOnly = false;
+let assignedIds = new Set();
 let checkController = null;
 let checkGeneration = 0;
 
@@ -281,6 +290,10 @@ function setResultOpen(open) {
   if (els.showResult) els.showResult.classList.toggle("hidden", !open);
 }
 
+function reviewTools() {
+  return `<div class="review-tools"><button type="button" class="ghost-btn" data-collapse-review="1">Свернуть разбор</button></div>`;
+}
+
 function forgetStaleResult() {
   if (!currentId) return;
   const saved = loadResult(currentId);
@@ -341,23 +354,120 @@ function renderProgress() {
   renderExamBar();
 }
 
-async function ensureSession() {
-  const name = studentName();
-  if (!name) return false;
-  if (sessionName === name && (studentCsrf || readCookie("student_csrf"))) return true;
-  const response = await fetch("/api/student/session", {
+function typedRecoveryCode() {
+  return els.studentCode ? els.studentCode.value.trim() : "";
+}
+
+function showPersonalCode(code) {
+  if (!els.personalCode || !code) return;
+  els.personalCode.classList.remove("hidden");
+  els.personalCode.textContent = `Код для другого устройства: ${code}. В другом браузере эту историю открывают имя и этот код. Одно только имя начинает новую пустую историю. Если код потерялся, его можно спросить у учителя: он есть в журнале.`;
+}
+
+function showAssigned(assigned, group) {
+  const ids = assigned && Array.isArray(assigned.problem_ids) ? assigned.problem_ids : [];
+  if (!ids.length) {
+    if (els.assignedNote) els.assignedNote.classList.add("hidden");
+    if (els.assignedOpen) els.assignedOpen.classList.add("hidden");
+    return;
+  }
+  assignedIds = new Set(ids);
+  const groupName = group && group.name ? `Группа «${group.name}». ` : "";
+  if (els.assignedNote) {
+    els.assignedNote.classList.remove("hidden");
+    els.assignedNote.textContent = `${groupName}${assigned.title}: ${ids.length} задач.`;
+  }
+  if (els.assignedOpen) els.assignedOpen.classList.remove("hidden");
+}
+
+async function joinTypedClass() {
+  const code = els.classCode ? els.classCode.value.trim() : "";
+  if (!code) return;
+  const response = await fetch("/api/student/class", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ student: name }),
+    headers: csrfHeaders(),
+    body: JSON.stringify({ code }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (els.assignedNote) {
+      els.assignedNote.classList.remove("hidden");
+      els.assignedNote.textContent = data.detail || "Такой группы нет. Решение можно проверять и без группы.";
+    }
+    return;
+  }
+  showAssigned(data.assigned, data.class);
+}
+
+let ignoredRecoveryCode = "";
+let heldRecoveryCode = "";
+let recoveryHoldUntil = 0;
+
+function noteCode(extra, marker) {
+  if (!els.personalCode) return;
+  els.personalCode.classList.remove("hidden");
+  if (!String(els.personalCode.textContent || "").includes(marker)) {
+    els.personalCode.textContent = `${els.personalCode.textContent || ""}${extra}`.trim();
+  }
+}
+
+function noteRejectedCode() {
+  noteCode(" Введённый код не подошёл. Проверка идёт с текущей историей.", "не подошёл");
+}
+
+function noteRateLimitedCode() {
+  noteCode(" Слишком много попыток с этим кодом. Проверка идёт с текущей историей.", "Слишком много попыток");
+}
+
+async function ensureSession() {
+  const name = studentName();
+  if (!name) return false;
+  const code = typedRecoveryCode();
+  const liveHere = sessionName === name && Boolean(studentCsrf || readCookie("student_csrf"));
+  if (liveHere && code && code === ignoredRecoveryCode) {
+    noteRejectedCode();
+    await joinTypedClass();
+    return true;
+  }
+  if (liveHere && code && code === heldRecoveryCode && Date.now() < recoveryHoldUntil) {
+    noteRateLimitedCode();
+    await joinTypedClass();
+    return true;
+  }
+  if (liveHere && sessionCode === code) {
+    await joinTypedClass();
+    return true;
+  }
+  const response = await fetch("/api/student/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ student: name, code }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (liveHere && (response.status === 403 || response.status === 429)) {
+      if (response.status === 403 && code) ignoredRecoveryCode = code;
+      if (response.status === 429 && code) {
+        heldRecoveryCode = code;
+        recoveryHoldUntil = Date.now() + 60 * 1000;
+        noteRateLimitedCode();
+      } else {
+        noteRejectedCode();
+      }
+      await joinTypedClass();
+      return true;
+    }
     throw new Error(data.detail || "Не удалось сохранить имя");
   }
+  if (code && code === ignoredRecoveryCode) ignoredRecoveryCode = "";
+  if (code && code === heldRecoveryCode) heldRecoveryCode = "";
   sessionName = data.student || name;
+  sessionCode = code;
   studentCsrf = data.csrf || readCookie("student_csrf");
   if (data.student) els.student.value = data.student;
   localStorage.setItem("student", sessionName);
+  showPersonalCode(data.recovery_code);
+  await joinTypedClass();
   return true;
 }
 
@@ -421,6 +531,8 @@ function renderLearningProgress() {
   const items = [...stuck.slice(0, 1), ...recommendations]
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
     .slice(0, 3);
+  const more = document.getElementById("progress-more");
+  if (more) more.open = !window.matchMedia("(max-width: 820px)").matches;
   els.progressRecommendations.innerHTML = items.length
     ? items.map((item) => `<button type="button" class="progress-task" data-progress-task="${escapeAttr(item.id)}">
         <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${problemStats[item.id]?.fails ? ` · ${problemStats[item.id].fails} ошибок` : ""}</small>
@@ -494,6 +606,10 @@ function renderCoach(topic) {
   els.coach.classList.remove("hidden");
   if (els.coachTitle) els.coachTitle.textContent = card.title;
   if (els.coachWhat) els.coachWhat.textContent = card.what;
+  if (els.coachMethod) {
+    els.coachMethod.textContent = card.method || "";
+    els.coachMethod.classList.toggle("hidden", !card.method);
+  }
   if (els.coachSteps) {
     els.coachSteps.innerHTML = (card.steps || []).map((step) => `<li>${escapeHtml(step)}</li>`).join("");
   }
@@ -692,7 +808,8 @@ function filteredProblems() {
       || (item.topic || "").toLowerCase().includes(q);
     const solvedOk = !hideSolved || !solved.has(item.id);
     const errorsOk = !repeatErrorsMode || ((problemStats[item.id]?.fails || 0) > 0 && !solved.has(item.id));
-    return topicOk && levelOk && searchOk && solvedOk && errorsOk;
+    const assignedOk = !assignedOnly || (assignedIds && assignedIds.has(item.id));
+    return topicOk && levelOk && searchOk && solvedOk && errorsOk && assignedOk;
   });
 }
 
@@ -799,6 +916,8 @@ async function boot() {
     studentCsrf = studentCsrf || readCookie("student_csrf");
     applyProgress(me.progress || {});
     applyExam(me.exam);
+    showPersonalCode(me.recovery_code);
+    showAssigned(me.assigned, me.class);
   }
   renderOnboard();
   if (!examMode) {
@@ -1451,18 +1570,23 @@ async function openProblem(id, updateHash) {
       return stdin || stdout;
     });
     if (els.examplesBlock) els.examplesBlock.classList.toggle("hidden", samples.length === 0);
-    els.examples.innerHTML = samples.map((example, index) => `
+    els.examples.innerHTML = samples.map((example, index) => {
+      const stdin = String(example.stdin || "").trim();
+      const note = String(example.note || "").trim();
+      return `
       <div class="example">
         <div>
           <div class="example-tools"><strong>вход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdin">копировать</button></div>
-          ${escapeHtml(example.stdin)}
+          ${escapeHtml(stdin || "ввода нет")}
         </div>
         <div>
           <div class="example-tools"><strong>выход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdout">копировать</button></div>
           ${escapeHtml(example.stdout)}
         </div>
+        ${note ? `<p class="example-note">${escapeHtml(note)}</p>` : ""}
       </div>
-    `).join("");
+    `;
+    }).join("");
     if (problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
@@ -1547,19 +1671,42 @@ async function check() {
   checkController = controller;
   const timeout = setTimeout(() => controller.abort(), CHECK_WAIT_MS);
   try {
-    const response = await fetch("/api/check", {
-      method: "POST",
-      headers: csrfHeaders(),
-      signal: controller.signal,
-      body: JSON.stringify({
-        problem_id: currentId,
-        code: getCode(),
-      }),
-    });
-    const data = await response.json();
+    let response;
+    let data = {};
+    let waitHint = 0;
+    for (let busy = 0; busy < 4; busy += 1) {
+      if (busy) {
+        const waitSeconds = waitHint || busy * 2;
+        els.run.textContent = `Занято, жду ${waitSeconds} с…`;
+        setResultOpen(true);
+        els.result.innerHTML = `<div class="banner warn">Проверяльщик занят другими работами. Повторю проверку через ${waitSeconds} с.</div>`;
+        await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+        if (requestGeneration !== checkGeneration) return;
+      }
+      response = await fetch("/api/check", {
+        method: "POST",
+        headers: csrfHeaders(),
+        signal: controller.signal,
+        body: JSON.stringify({
+          problem_id: currentId,
+          code: getCode(),
+        }),
+      });
+      const raw = await response.text();
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        data = {};
+      }
+      if (response.status !== 503) break;
+      const retryAfter = Number(response.headers.get("Retry-After"));
+      waitHint = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 0;
+    }
     if (requestGeneration !== checkGeneration) return;
     if (!response.ok) {
-      throw new Error(data.detail || "Ошибка проверки");
+      throw new Error(data.detail || (response.status === 503
+        ? "Проверяльщик всё ещё занят. Подожди немного и нажми «Повторить проверку»."
+        : "Ошибка проверки"));
     }
     if (data.status === "ok") {
       markSolved(currentId);
@@ -1599,8 +1746,16 @@ async function check() {
   }
 }
 
+function collapseReviewOnNarrow() {
+  if (!window.matchMedia("(max-width: 820px)").matches) return;
+  els.result.classList.add("result-collapsed");
+  const collapse = els.result.querySelector("[data-collapse-review]");
+  if (collapse) collapse.textContent = "Показать разбор";
+}
+
 function renderResult(data, savedPosition = capturePagePosition()) {
   setResultOpen(true);
+  els.result.classList.remove("result-collapsed");
   const wrap = editor ? editor.getWrapperElement() : els.code;
   wrap.classList.toggle("syntax-mark", data.status === "syntax");
 
@@ -1610,14 +1765,16 @@ function renderResult(data, savedPosition = capturePagePosition()) {
     ? `<button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>`
     : "";
 
+  const body = data.status === "ok"
+    ? `${explain}${examBit}`
+    : `${explain}${examBit}${solutionBit}`;
+  els.result.innerHTML = `${reviewTools()}<div class="review-body">${body}</div>`;
+  collapseReviewOnNarrow();
   if (data.status === "ok") {
-    els.result.innerHTML = `${explain}${examBit}`;
     restorePageScroll(savedPosition);
     renderExamBar();
     return;
   }
-
-  els.result.innerHTML = `${explain}${examBit}${solutionBit}`;
   placeCursor(data);
   restorePageScroll(savedPosition);
 }
@@ -1640,7 +1797,8 @@ function renderSolution(data, options = {}) {
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
   const unlockAfter = Number(data.unlock_after) || SOLUTION_UNLOCK_FAILURES;
   setResultOpen(true);
-  els.result.innerHTML = `
+  els.result.classList.remove("result-collapsed");
+  els.result.innerHTML = `${reviewTools()}<div class="review-body">
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после ${unlockAfter} неудачных попыток</p>
       <h3>${escapeHtml(data.title || "Решение")}</h3>
@@ -1653,8 +1811,9 @@ function renderSolution(data, options = {}) {
       <ul class="solution-mistakes">${mistakes}</ul>
       <div class="solution-fast"><b>Быстрый путь:</b> ${escapeHtml(data.fast_path || "")}</div>
     </article>
-  `;
-  if (options.scroll !== false) scrollResultIntoView();
+  </div>`;
+  collapseReviewOnNarrow();
+  if (options.scroll !== false && !window.matchMedia("(max-width: 820px)").matches) scrollResultIntoView();
 }
 
 // Rendering a large result can change document height.  Do not let the
@@ -2233,7 +2392,27 @@ if (els.repeatErrors) els.repeatErrors.addEventListener("click", () => {
   els.repeatErrors.setAttribute("aria-pressed", String(repeatErrorsMode));
   renderList();
 });
+if (els.assignedOpen) {
+  els.assignedOpen.addEventListener("click", () => {
+    assignedOnly = !assignedOnly;
+    els.assignedOpen.setAttribute("aria-pressed", String(assignedOnly));
+    els.assignedOpen.textContent = assignedOnly ? "Показать все задачи" : "Открыть контрольную группы";
+    renderList();
+    const first = filteredProblems()[0];
+    if (assignedOnly && first) openProblem(first.id, true);
+  });
+}
 els.result.addEventListener("click", (event) => {
+  const collapse = event.target.closest("[data-collapse-review]");
+  if (collapse) {
+    const collapsed = els.result.classList.toggle("result-collapsed");
+    collapse.textContent = collapsed ? "Показать разбор" : "Свернуть разбор";
+    if (collapsed) {
+      const editorBox = document.querySelector(".editor-wrap");
+      if (editorBox) editorBox.scrollIntoView({ block: "start" });
+    }
+    return;
+  }
   if (event.target.closest("[data-show-result]")) {
     scrollResultIntoView();
     return;
@@ -2296,6 +2475,8 @@ boot();
 
 // The automatic explanation is already on the page. The mentor review arrives
 // later: show a finished one immediately, otherwise poll /api/ans/review.
+// After about a minute the checker explanation above is the one to use.
+const ANS_WAIT_MS = 60 * 1000;
 let ansReviewTimer = null;
 function showAnsReview(attemptId, review) {
   if (ansReviewTimer) clearTimeout(ansReviewTimer);
@@ -2313,7 +2494,7 @@ function watchAnsReview(attemptId, problemId) {
   const box = document.createElement("div");
   box.className = "explain-block ans-review";
   box.dataset.attempt = String(attemptId);
-  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь примерно через полминуты.</p>";
+  box.innerHTML = "<span>Разбор наставника</span><p>Наставник читает решение. Если за минуту разбор не придёт, останется объяснение проверяльщика выше: что напечатано и чем это отличается.</p>";
   const old = els.result.querySelector(".ans-review");
   if (old) old.remove();
   els.result.appendChild(box);
@@ -2332,8 +2513,15 @@ function watchAnsReview(attemptId, problemId) {
         if (info.state === "none") { current.remove(); return; }
       }
     } catch (err) { /* try again on the next tick */ }
-    if (Date.now() - started > 8 * 60 * 1000) {
-      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+    if (Date.now() - started > ANS_WAIT_MS) {
+      if (!current.dataset.fallback) {
+        current.dataset.fallback = "1";
+        const card = els.result.querySelector(".explain-card");
+        if (card) card.classList.add("explain-fallback");
+        current.innerHTML = "<span>Объяснение проверяльщика</span><p>Наставник не ответил за минуту. Ориентируйся на разбор выше: там сказано, что напечатала программа, чем вывод отличается и что проверить. Если наставник ответит позже, его разбор появится здесь.</p>";
+      }
+      if (Date.now() - started > 8 * 60 * 1000) return;
+      ansReviewTimer = setTimeout(tick, 15000);
       return;
     }
     ansReviewTimer = setTimeout(tick, 2000);

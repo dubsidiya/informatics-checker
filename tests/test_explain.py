@@ -7,7 +7,7 @@ os.environ.setdefault("CHECKER_ENV", "test")
 os.environ.setdefault("CHECKER_RUNNER", "local")
 
 from checker.grade import grade_solution
-from checker.problems import get_problem
+from checker.problems import all_problems, get_problem
 
 
 class ExplainTests(unittest.TestCase):
@@ -216,6 +216,66 @@ class ConcreteDifferenceTests(unittest.TestCase):
         self.assertNotIn("input() вернул строку", result.explanation.headline)
         self.assertNotIn("input() вернул строку", result.explanation.why)
         self.assertNotIn("input() вернул строку", result.explanation.how)
+
+    def test_multiplication_is_not_called_an_off_by_one(self):
+        result = grade_solution(
+            get_problem("sum-two"),
+            "a, b = map(int, input().split())\nprint(a * b)\n",
+        )
+        blob = _fields(result)
+        self.assertIn("6", result.explanation.headline + result.explanation.why)
+        self.assertIn("5", result.explanation.why)
+        self.assertIn("умнож", blob.lower())
+        self.assertNotIn("Отличие на 1", blob)
+        self.assertNotIn("Замени", result.explanation.how)
+
+    def test_zero_division_is_not_a_passed_example(self):
+        result = grade_solution(get_problem("sum-two"), "print(1/0)\n")
+        self.assertEqual(result.explanation.headline, "Деление на ноль")
+        blob = _fields(result)
+        self.assertIn("ZeroDivisionError", blob)
+        self.assertNotIn("примеры прошли", blob.lower())
+        self.assertNotIn("Примеры проходят", result.explanation.headline)
+
+    def test_ready_made_edit_becomes_a_question(self):
+        from checker.explain import _as_student_step
+
+        repeat = _as_student_step("Допиши `repeat=5`.")
+        self.assertNotIn("Допиши", repeat)
+        self.assertIn("repeat", repeat)
+        self.assertIn("?", repeat)
+        sign = _as_student_step("Замени `or` на `and`.")
+        self.assertNotIn("Замени", sign)
+        self.assertIn("`or`", sign)
+        self.assertIn("`and`", sign)
+        kept = _as_student_step("Между числами стоит минус. Условие просит сложить их или вычесть?")
+        self.assertIn("минус", kept)
+
+    def test_strict_implication_is_not_called_equality(self):
+        from checker.solutions import solution_source
+
+        source = solution_source("ege2-180")
+        self.assertTrue(source)
+        result = grade_solution(get_problem("ege2-180"), source.replace("<=", "<", 1))
+        self.assertNotIn("равенство", result.explanation.headline.lower())
+        self.assertIn("<", result.explanation.why)
+        self.assertNotIn("Замени", result.explanation.how)
+
+    def test_constant_print_names_the_output(self):
+        problem = next(
+            item
+            for item in all_problems()
+            if item.id.startswith("ege")
+            and not item.files
+            and any(hint.get("title") == "Граница отрезка не та" for hint in item.mistake_hints)
+        )
+        result = grade_solution(problem, "print(0)\n")
+        if result.status == "ok":
+            self.skipTest("print(0) happens to be the answer")
+        blob = _fields(result)
+        self.assertIn("0", result.explanation.headline)
+        self.assertNotIn("Граница отрезка не та", blob)
+        self.assertNotIn("Считался не тот набор объектов", blob)
 
 
 if __name__ == "__main__":
