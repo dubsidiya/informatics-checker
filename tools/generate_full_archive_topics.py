@@ -417,7 +417,7 @@ n=int(input());print(math.ceil(math.log2(n)))"""
         elif family == 4:
             values = [(2, 4), (3, 3), (4, 5), (5, 2), (10, 3)]
             cases = [(f"{a} {b}", a ** b) for a, b in values]
-            statement, output = "Даны размер алфавита A и длина слова L. Посчитай число слов с повторами.", "Одно целое число."
+            statement, output = "Даны размер алфавита A и длина слова L. Посчитай, сколько существует слов длины L, если каждый из L символов выбирается из A вариантов и буквы могут повторяться.", "Одно целое число."
             source = """a,l=map(int,input().split());print(a**l)"""
         elif family == 5:
             values = [(8, 12), (16, 5), (2, 30), (7, 9), (10, 10)]
@@ -481,11 +481,11 @@ def build_ege6(ids: set[str]) -> list[tuple[dict, dict]]:
             source = """w,h=map(int,input().split());print(w*h)"""
         elif family == 3:
             values = [(3, 4), (5, 2), (1, 8), (7, 6), (10, 3)]
-            cases = [(f"{w} {h}", 2 * (w + h) - 4) for w, h in values]
+            cases = [(f"{w} {h}", 2 * (w + h)) for w, h in values]
             statement, output = "Черепаха обходит прямоугольник W×H. Сколько целочисленных точек лежит на его границе?", "Одно целое число."
-            source = """w,h=map(int,input().split());print(2*(w+h)-4)"""
+            source = """w,h=map(int,input().split());print(2*(w+h))"""
         elif family == 4:
-            values = [(2, 3), (4, 5), (7, 1), (10, 2), (6, 6)]
+            values = [(2, 3), (4, 5), (7, 2), (10, 2), (6, 6)]
             cases = [(f"{a} {b}", a * b // 2) for a, b in values]
             statement, output = "Черепаха построила прямоугольный треугольник с катетами A и B. Найди площадь. Все значения подобраны для целого ответа.", "Одно целое число."
             source = """a,b=map(int,input().split());print(a*b//2)"""

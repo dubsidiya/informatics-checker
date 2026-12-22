@@ -593,159 +593,159 @@
   },
   {
     "id": "author-ege18-01",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-02",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-03",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-04",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-05",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-06",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-07",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-08",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-09",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-10",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-11",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-12",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-13",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-14",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-15",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-16",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-17",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-18",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-19",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-20",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-21",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-22",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-23",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-24",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-25",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-26",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-27",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-28",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-29",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-30",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-31",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-32",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-33",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-34",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-35",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-36",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-37",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-38",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege18-39",
-    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0: continue\n        vals=[]\n        if i: vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j: vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j: vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals);hi[i][j]=max(x[1]+x[2] for x in vals)\nhi[-1][-1]+=a[-1][-1];lo[-1][-1]+=a[-1][-1]\nprint(hi[-1][-1],lo[-1][-1])\n"
+    "source": "n=int(input())\na=[list(map(int,input().split())) for _ in range(n)]\nlo=[[10**9]*n for _ in range(n)]\nhi=[[-10**9]*n for _ in range(n)]\nlo[0][0]=hi[0][0]=2*a[0][0]\nfor i in range(n):\n    for j in range(n):\n        if i==0 and j==0:\n            continue\n        vals=[]\n        if i:\n            vals.append((lo[i-1][j],hi[i-1][j],a[i][j]))\n        if j:\n            vals.append((lo[i][j-1],hi[i][j-1],a[i][j]))\n        if i and j:\n            vals.append((lo[i-1][j-1],hi[i-1][j-1],2*a[i][j]))\n        lo[i][j]=min(x[0]+x[2] for x in vals)\n        hi[i][j]=max(x[1]+x[2] for x in vals)\nprint(hi[-1][-1], lo[-1][-1])\n"
   },
   {
     "id": "author-ege2-01",
@@ -917,11 +917,11 @@
   },
   {
     "id": "author-ege24-01",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-02",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-03",
@@ -933,11 +933,11 @@
   },
   {
     "id": "author-ege24-05",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-06",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-07",
@@ -949,11 +949,11 @@
   },
   {
     "id": "author-ege24-09",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-10",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-11",
@@ -965,11 +965,11 @@
   },
   {
     "id": "author-ege24-13",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-14",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-15",
@@ -981,11 +981,11 @@
   },
   {
     "id": "author-ege24-17",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-18",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-19",
@@ -997,11 +997,11 @@
   },
   {
     "id": "author-ege24-21",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-22",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-23",
@@ -1013,11 +1013,11 @@
   },
   {
     "id": "author-ege24-25",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-26",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-27",
@@ -1029,11 +1029,11 @@
   },
   {
     "id": "author-ege24-29",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-30",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-31",
@@ -1045,11 +1045,11 @@
   },
   {
     "id": "author-ege24-33",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-34",
-    "source": "s=input().strip()\ncur=best=0\nfor i,ch in enumerate(s):\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='B' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege24-35",
@@ -1061,7 +1061,7 @@
   },
   {
     "id": "author-ege24-37",
-    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur=cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
+    "source": "s=input().strip()\ncur=best=0\nfor ch in s:\n    cur = cur+1 if ch=='A' else 0\n    best=max(best,cur)\nprint(best)\n"
   },
   {
     "id": "author-ege25-01",
@@ -2529,11 +2529,11 @@
   },
   {
     "id": "ege20-petya-second",
-    "source": "from functools import cache\n@cache\ndef game(a, b):\n    if a + b >= 62:\n        return 0\n    moves = [game(a + 2, b), game(a * 2, b), game(a, b + 2), game(a, b * 2)]\n    if 0 in moves:\n        return 1\n    if min(moves) < 0:\n        return -max(x for x in moves if x < 0) + 1\n    return -max(moves)\nprint(min(s for s in range(1, 55) if game(7, s) != -1 and 1 in [game(9, s), game(14, s), game(7, s + 2), game(7, 2 * s)]))\n"
+    "source": "from functools import cache\n@cache\ndef game(a, b):\n    if a + b >= 62:\n        return 0\n    moves = [game(a + 2, b), game(a * 2, b), game(a, b + 2), game(a, b * 2)]\n    if 0 in moves:\n        return 1\n    if min(moves) < 0:\n        return -max(x for x in moves if x < 0) + 1\n    return -max(moves)\nprint(max(s for s in range(1, 55) if game(7, s) == 2))\n"
   },
   {
     "id": "ege21-vanya-second",
-    "source": "from functools import cache\n@cache\ndef game(a, b):\n    if a + b >= 62:\n        return 0\n    moves = [game(a + 2, b), game(a * 2, b), game(a, b + 2), game(a, b * 2)]\n    if 0 in moves:\n        return 1\n    if min(moves) < 0:\n        return -max(x for x in moves if x < 0) + 1\n    return -max(moves)\nprint(min(s for s in range(1, 55) if game(7, s) != -1 and 1 in [game(9, s), game(14, s), game(7, s + 2), game(7, 2 * s)]))\n"
+    "source": "from functools import cache\n@cache\ndef game(a, b):\n    if a + b >= 62:\n        return 0\n    moves = [game(a + 2, b), game(a * 2, b), game(a, b + 2), game(a, b * 2)]\n    if 0 in moves:\n        return 1\n    if min(moves) < 0:\n        return -max(x for x in moves if x < 0) + 1\n    return -max(moves)\nprint(max(s for s in range(1, 55) if game(7, s) == -2))\n"
   },
   {
     "id": "author-games-41",
@@ -2546,5 +2546,57 @@
   {
     "id": "author-games-43",
     "source": "from functools import cache\n@cache\ndef game(s):\n    if s >= 129:\n        return 0\n    moves = [game(s + 1), game(s * 2)]\n    if 0 in moves:\n        return 1\n    if min(moves) < 0:\n        return -max(x for x in moves if x < 0) + 1\n    return -max(moves)\nprint([s for s in range(1, 129) if game(s) == -2][0])\n"
+  },
+  {
+    "id": "ege2-start-implies",
+    "source": "x,y,z=map(int,input().split())\nprint(int((x<=y) and z==1))\n"
+  },
+  {
+    "id": "ege2-start-count",
+    "source": "n=int(input())\nans=0\nfor _ in range(n):\n    x,y,z,w=map(int,input().split())\n    ans += int((x or not y) and (z<=w))\nprint(ans)\n"
+  },
+  {
+    "id": "ege2-hard-fragment",
+    "source": "from itertools import product, permutations\ndef f(x, y, z, w):\n    return (x <= (z == w)) or (not (y <= w))\nrows=[list(map(int, input().split())) for _ in range(3)]\nfor order in permutations('xyzw'):\n    blanks=sum(cell==-1 for row in rows for cell in row[:4])\n    found=False\n    for fill in product((0,1), repeat=blanks):\n        cursor=0\n        concrete=[]\n        good=True\n        for row in rows:\n            cells=[]\n            for cell in row[:4]:\n                if cell==-1:\n                    cells.append(fill[cursor]); cursor+=1\n                else:\n                    cells.append(cell)\n            concrete.append(tuple(cells))\n            if int(bool(f(**dict(zip(order, cells))))) != row[4]:\n                good=False\n                break\n        if good and len(set(concrete))==len(concrete):\n            found=True\n            break\n    if found:\n        print(''.join(order))\n        break\n"
+  },
+  {
+    "id": "ege2-hard-exactly-one",
+    "source": "n=int(input())\nans=0\nfor _ in range(n):\n    x,y,z=map(int,input().split())\n    ans += int((bool(x) and bool(y)) != (y<=z))\nprint(ans)\n"
+  },
+  {
+    "id": "ege7-hard-channel",
+    "source": "import math\nw,h,c,k,speed,seconds=map(int,input().split())\nbits=math.ceil(math.log2(c))\nraw=(k*w*h*bits+7)//8\nchannel=speed*1024*seconds\nfor p in range(101):\n    if (raw*(100-p))//100 <= channel:\n        print(p)\n        break\n"
+  },
+  {
+    "id": "ege7-hard-palette",
+    "source": "import math\nk,c=map(int,input().split())\nbits=math.ceil(math.log2(c))*k\nprint(2**bits)\n"
+  },
+  {
+    "id": "ege11-hard-fields",
+    "source": "import math\na,l1,l2=map(int,input().split())\nbits=math.ceil(math.log2(a))\ndef width(length):\n    return (length*bits+7)//8\nprint(width(l1)+width(l2))\n"
+  },
+  {
+    "id": "ege11-hard-alphabet",
+    "source": "import math\nlength,count,limit=map(int,input().split())\nbest=None\nfor bits in range(1, 24):\n    lo = 2 if bits==1 else 2**(bits-1)+1\n    width=math.ceil(length*bits/8)\n    if count*width > limit:\n        best=lo\n        break\nprint(best)\n"
+  },
+  {
+    "id": "ege15-start-segment",
+    "source": "a,b,p,q=map(int,input().split())\nprint(int(p<=a and b<=q))\n"
+  },
+  {
+    "id": "ege15-start-div",
+    "source": "x,a=map(int,input().split())\nprint(int(a>0 and x%a==0))\n"
+  },
+  {
+    "id": "ege15-hard-length",
+    "source": "p1,p2,q1,q2=map(int,input().split())\nsegs=sorted([(p1,p2),(q1,q2)])\nmerged=[]\nfor a,b in segs:\n    if a>b:\n        continue\n    if not merged or a>merged[-1][1]:\n        merged.append([a,b])\n    else:\n        merged[-1][1]=max(merged[-1][1], b)\nprint(max((b-a for a,b in merged), default=0))\n"
+  },
+  {
+    "id": "ege15-hard-gcd-logic",
+    "source": "import math\nm,n=map(int,input().split())\nprint(math.gcd(m,n))\n"
+  },
+  {
+    "id": "ege25-hard-three-divisors",
+    "source": "import math\na,b=map(int,input().split())\ndef prime(n):\n    if n<2: return False\n    if n%2==0: return n==2\n    d=3\n    while d*d<=n:\n        if n%d==0: return False\n        d+=2\n    return True\nvals=[]\nroot=int(math.isqrt(b))\nfor p in range(2, root+1):\n    square=p*p\n    if a<=square<=b and prime(p):\n        vals.append(square)\nprint(len(vals), max(vals) if vals else 0)\n"
   }
 ]

@@ -493,7 +493,7 @@
   },
   {
     "id": "archive-ege6-04",
-    "source": "w,h=map(int,input().split());print(2*(w+h)-4)\n"
+    "source": "w,h=map(int,input().split());print(2*(w+h))\n"
   },
   {
     "id": "archive-ege6-05",
@@ -525,7 +525,7 @@
   },
   {
     "id": "archive-ege6-12",
-    "source": "w,h=map(int,input().split());print(2*(w+h)-4)\n"
+    "source": "w,h=map(int,input().split());print(2*(w+h))\n"
   },
   {
     "id": "archive-ege6-13",
@@ -557,7 +557,7 @@
   },
   {
     "id": "archive-ege6-20",
-    "source": "w,h=map(int,input().split());print(2*(w+h)-4)\n"
+    "source": "w,h=map(int,input().split());print(2*(w+h))\n"
   },
   {
     "id": "archive-ege6-21",
@@ -589,7 +589,7 @@
   },
   {
     "id": "archive-ege6-28",
-    "source": "w,h=map(int,input().split());print(2*(w+h)-4)\n"
+    "source": "w,h=map(int,input().split());print(2*(w+h))\n"
   },
   {
     "id": "archive-ege6-29",
@@ -621,7 +621,7 @@
   },
   {
     "id": "archive-ege6-36",
-    "source": "w,h=map(int,input().split());print(2*(w+h)-4)\n"
+    "source": "w,h=map(int,input().split());print(2*(w+h))\n"
   },
   {
     "id": "archive-ege6-37",
