@@ -77,14 +77,11 @@ class ExplainTests(unittest.TestCase):
         self.assertNotIn(hidden, payload)
         self.assertNotIn("-587", payload)
 
-    def test_ege5_how_explains_boolean_operators(self):
-        result = grade_solution(
-            get_problem("ege5-exclusive-or"),
-            "a, b = map(int, input().split())\nprint(int(a % 2 == 0 or b % 3 == 0))\n",
-        )
+    def test_ege5_how_explains_algorithm(self):
+        result = grade_solution(get_problem("ege5-282"), "print(1)\n")
         how = (result.explanation.how or "").lower()
-        self.assertTrue("ровно одно" in how or "!=" in how)
-        self.assertTrue("int" in how or "1" in how)
+        self.assertTrue("двоич" in how or "троич" in how or "алгоритм" in how)
+        self.assertNotIn("ровно одно", how)
 
     def test_ege24_how_explains_string_scan(self):
         result = grade_solution(get_problem("ege24-long-c"), "print(4)\n")

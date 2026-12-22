@@ -405,7 +405,6 @@ class MentorPromptTests(unittest.TestCase):
     def test_topic_rules_use_the_statement_and_skip_correct_code(self):
         cases = (
             ("ege2-180", "<=", "=="),
-            ("ege5-logic-table", "!=", "=="),
             ("ege8-10", "product", "permutations"),
             ("ege9-101", "==", "<="),
             ("ege13-15", "<=", "=="),

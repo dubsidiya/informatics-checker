@@ -128,11 +128,17 @@ def enrich_existing(catalog: list[dict[str, Any]]) -> None:
 
 def default_mistakes(item: dict[str, Any]) -> list[dict[str, str]]:
     topic = str(item.get("topic", ""))
-    if topic in {"ЕГЭ 2", "ЕГЭ 5"}:
+    if topic == "ЕГЭ 2":
         return mistakes(
             ("Таблица/условие прочитаны не целиком", "Раздели выражение на маленькие булевы признаки и проверь их независимо.", "condition"),
             ("and и or перепутаны", "«Оба» — and, «хотя бы одно» — or, «ровно одно» — !=.", "condition"),
             ("Пример принят за ответ", "Проверь ещё строку, где ровно один признак меняется.", "constant"),
+        )
+    if topic == "ЕГЭ 5":
+        return mistakes(
+            ("Запись собрана не в той системе", "Сначала построй двоичную или троичную запись без ведущих нулей и без префикса 0b.", "algorithm"),
+            ("Ветка правила перепутана", "Чётность, сумма цифр и остаток от деления на 3 — разные ветки.", "condition"),
+            ("В ответ подставлено готовое число", "Пример показывает ход алгоритма. Ответ — min или max N либо R после перебора.", "constant"),
         )
     if topic in {"ЕГЭ 8", "ЕГЭ 9", "ЕГЭ 13", "ЕГЭ 14", "ЕГЭ 17", "ЕГЭ 25"}:
         return mistakes(
@@ -165,6 +171,8 @@ def default_fast_path(item: dict[str, Any]) -> str:
         return recipes[topic]
     if topic == "ЕГЭ 2":
         return "Перебери 24 порядка столбцов и отбрасывай порядок на первой несовместимой строке."
+    if topic == "ЕГЭ 5":
+        return "Перебери N, для каждого построй R по правилу из условия и оставь минимум или максимум, который спрашивают."
     if topic == "ЕГЭ 15":
         return "Сначала найди точки, где формула может быть ложной, и только потом проверяй кандидата на A."
     if topic == "ЕГЭ 18":
@@ -527,21 +535,8 @@ def gen_ege2(generated: list, ids: set[str], count: int) -> None:
 
 
 def gen_ege5(generated: list, ids: set[str], count: int) -> None:
-    topic = "ЕГЭ 5"
-    for i in range(count):
-        mode=i%5
-        if mode==0:
-            d=3+i%6; source=f"x=int(input())\nprint(int(x>0 and x%{d}==0))"; statement=f"Выведи 1, если X положителен и делится на {d}."; fn=lambda x,d=d:int(x>0 and x%d==0)
-        elif mode==1:
-            source="x=int(input())\nprint(int(10<=x<=30 and x!=20))"; statement="Выведи 1, если X лежит на [10;30], но не равен 20."; fn=lambda x:int(10<=x<=30 and x!=20)
-        elif mode==2:
-            source="x=int(input())\nprint(int((x%2==0)!=(x%3==0)))"; statement="Выведи 1, если ровно одно: X чётен или делится на 3."; fn=lambda x:int((x%2==0)!=(x%3==0))
-        elif mode==3:
-            source="a,b=map(int,input().split())\nprint(int(a>0 or b>0))"; statement="Выведи 1, если хотя бы одно из A и B положительно."; fn=lambda x:int(x[0]>0 or x[1]>0)
-        else:
-            source="x=int(input())\nprint(int(abs(x)%10 in (2,7)))"; statement="Выведи 1, если последняя цифра модуля X равна 2 или 7."; fn=lambda x:int(abs(x)%10 in (2,7))
-        cases = [(str(x),fn(x)) for x in [-21,-10,-1,0,1,2,6,20,27,31]] if mode != 3 else [(f"{a} {b}",fn((a,b))) for a,b in [(-1,-2),(0,3),(4,-1),(2,5),(0,0)]]
-        append(generated,ids,task(problem_id=f"author-ege5-{i+1:02d}",title=f"ЕГЭ 5 · логическое условие {i+1}",topic=topic,index=i,tags=["author_ege5","boolean_condition","single_int_out"],statement=statement,input_format="Одно число X или два числа A B — как указано в условии.",output_format="1 или 0.",cases=cases,source=source,fast_path="Сведи формулировку к одному булеву выражению и проверь отдельно границу и противоположный случай.",mistake_map=mistakes(("«И/или/ровно одно» перепутаны","and — оба, or — хотя бы одно, != — ровно одно.","condition"),("Знак/модуль потерян","Подставь отрицательное число и ноль.","boundary"),("True вместо 1","Напечатай int(условие).","output"))))
+    """ЕГЭ 5 is a fixed list of 30 exam tasks. Do not pad it with logic drills."""
+    del generated, ids, count
 
 
 def gen_ege8(generated: list, ids: set[str], count: int) -> None:

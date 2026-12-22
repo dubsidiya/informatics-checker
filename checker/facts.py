@@ -227,12 +227,10 @@ def has_task_context(problem: Problem) -> bool:
 
 
 def range_error_supported(facts: CodeFacts, problem: Problem, outcome: Outcome | None) -> bool:
-    """Numeric ±1 is not proof of a range bug (0 vs 1 on ЕГЭ 5 is a Boolean miss)."""
+    """Numeric ±1 is not proof of a range bug when both answers are only 0 or 1."""
     if outcome is None or not outcome.off_by_one:
         return False
     tags = set(problem.tags)
-    if "ege5" in tags:
-        return False
     got = (outcome.got or "").strip()
     exp = (outcome.expected or "").strip()
     if {got, exp} <= {"0", "1", "True", "False", "true", "false"}:

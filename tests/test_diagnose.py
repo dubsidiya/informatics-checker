@@ -272,22 +272,10 @@ CASES = [
         ["сочетания", "хотя бы одно"],
     ),
     (
-        "ege5-exclusive-or",
-        "a, b = map(int, input().split())\nprint(int(a % 2 == 0 or b % 3 == 0))\n",
-        ["ровно одно", "or"],
-        ["пары", "сочетания"],
-    ),
-    (
-        "ege5-between",
-        "a, b, x = map(int, input().split())\nprint(int(a < x < b))\n",
-        ["границ", "min"],
-        ["пары", "сочетания"],
-    ),
-    (
-        "ege5-not-all",
-        "x = int(input())\nprint(int(x > 0 and x % 2 == 0 and x % 4 == 0))\n",
-        ["отрицан", "not"],
-        ["пары", "сочетания"],
+        "ege5-282",
+        "print(1)\n",
+        ["перебор", "запис"],
+        ["пары", "сочетания", "ровно одно"],
     ),
     (
         "ege24-long-c",
