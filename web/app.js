@@ -1566,6 +1566,7 @@ async function check() {
     }
     saveResult(currentId, data);
     renderResult(data, checkPagePosition);
+    if (data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     setResultOpen(true);
@@ -2029,6 +2030,48 @@ function ruPlural(n, one, few, many) {
   const n10 = value % 10;
   const word = n10 === 1 && n100 !== 11 ? one : n10 >= 2 && n10 <= 4 && (n100 < 10 || n100 >= 20) ? few : many;
   return `${value} ${word}`;
+}
+
+let ansReviewTimer = null;
+function watchAnsReview(attemptId, problemId) {
+  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  const started = Date.now();
+  const box = document.createElement("div");
+  box.className = "explain-block ans-review";
+  box.dataset.attempt = String(attemptId);
+  box.innerHTML = `<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь через минуту-две.</p>`;
+  const old = els.result.querySelector(".ans-review");
+  if (old) old.remove();
+  els.result.appendChild(box);
+  const tick = async () => {
+    if (problemId !== currentId) return;
+    const current = els.result.querySelector(`.ans-review[data-attempt="${attemptId}"]`);
+    if (!current) return;
+    try {
+      const response = await fetch(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, { cache: "no-store" });
+      if (response.status === 401) {
+        current.remove();
+        return;
+      }
+      if (response.ok) {
+        const info = await response.json();
+        if (info.state === "done" && info.review) {
+          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>`;
+          return;
+        }
+        if (info.state === "none") {
+          current.remove();
+          return;
+        }
+      }
+    } catch (err) { /* повторим позже */ }
+    if (Date.now() - started > 8 * 60 * 1000) {
+      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+      return;
+    }
+    ansReviewTimer = setTimeout(tick, 6000);
+  };
+  ansReviewTimer = setTimeout(tick, 1500);
 }
 
 function escapeHtml(value) {

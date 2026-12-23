@@ -13,11 +13,11 @@ from checker.models import Explanation, GradeResult, Hint, TestResult
 from checker.problems import all_problems, get_problem, list_summaries
 from checker.store import (
     StudentAuthError,
-    claim_student,
     clean_student_name,
     export_csv,
     list_student_accounts,
     login_student,
+    save_student_account,
     record_attempt,
     register_student,
     reset_ready,
@@ -677,9 +677,12 @@ class StoreTests(unittest.TestCase):
         record_attempt("Лена", "sum-two", "ok", 2, 2, "ok", "print(1)")
         with self.assertRaises(StudentAuthError) as claim:
             login_student("Лена", "lena-pass")
-        self.assertEqual(claim.exception.code, "claim")
-        claimed = claim_student("Лена", "lena-pass")
-        self.assertEqual(claimed["student"], "Лена")
+        self.assertEqual(claim.exception.code, "teacher")
+        self.assertIn("учителя", claim.exception.detail.lower())
+        saved = save_student_account("Лена", "lena-pass")
+        self.assertEqual(saved["student"], "Лена")
+        logged = login_student("Лена", "lena-pass")
+        self.assertEqual(logged["student"], "Лена")
         accounts = {item["name"]: item for item in list_student_accounts()}
         self.assertTrue(accounts["Мира"]["has_password"])
         self.assertTrue(accounts["Лена"]["has_password"])
