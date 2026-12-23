@@ -87,6 +87,9 @@ class ApiTests(unittest.TestCase):
         status, _, data = self._request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertTrue(data.get("ok"))
+        self.assertTrue(data.get("version"))
+        self.assertTrue(data.get("deployed_at"))
+        self.assertIn("МСК", data.get("deployed_at_msk", ""))
 
     def test_livez_readyz(self):
         status, _, data = self._request("GET", "/livez")
@@ -94,6 +97,21 @@ class ApiTests(unittest.TestCase):
         status, _, data = self._request("GET", "/readyz")
         self.assertEqual(status, 200)
         self.assertIn("counters", data)
+        self.assertTrue(data.get("version"))
+        self.assertIn("МСК", data.get("deployed_at_msk", ""))
+
+    def test_version_endpoint_and_pages(self):
+        status, _, data = self._request("GET", "/api/version")
+        self.assertEqual(status, 200)
+        self.assertTrue(data.get("version"))
+        self.assertTrue(data.get("deployed_at"))
+        self.assertIn("МСК", data.get("deployed_at_msk", ""))
+        line = f"Версия {data['version']} · выложена {data['deployed_at_msk']}"
+        for path in ("/", "/control", "/teacher"):
+            status, _, page = self._request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertIn(line, page)
+            self.assertNotIn("<!--APP_VERSION-->", page)
 
     def test_problems_catalog(self):
         status, _, data = self._request("GET", "/api/problems")
@@ -277,6 +295,11 @@ class ApiTests(unittest.TestCase):
             status, _, page = self._request("GET", "/control")
             self.assertEqual(status, 200)
             self.assertIn("Контрольная", page)
+            self.assertIn("Версия ", page)
+            self.assertIn("МСК", page)
+            status, _, data = self._request("GET", "/api/version")
+            self.assertEqual(status, 200)
+            self.assertTrue(data.get("version"))
             status, _, data = self._request("GET", "/api/site")
             self.assertEqual(status, 200)
             self.assertFalse(data["practice"])

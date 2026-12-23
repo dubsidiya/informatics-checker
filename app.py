@@ -7,6 +7,7 @@ import shutil
 import threading
 import time
 import traceback
+from html import escape
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -92,6 +93,7 @@ from checker.store import (
     update_exam,
 )
 from checker.topics import list_topic_cards
+from checker.version import version_info, version_line
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -724,13 +726,13 @@ class Handler(SimpleHTTPRequestHandler):
             self._redirect("/control")
             return
         if path == "/":
-            self._send_file(WEB / "index.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "index.html", method)
             return
         if path == "/playground":
             self._send_file(WEB / "playground.html", "text/html; charset=utf-8", method)
             return
         if path == "/control":
-            self._send_file(WEB / "control.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "control.html", method)
             return
         if path.startswith("/api/control/file/"):
             name = path.removeprefix("/api/control/file/").strip("/")
@@ -761,7 +763,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(data)
             return
         if path == "/teacher":
-            self._send_file(WEB / "teacher.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "teacher.html", method)
             return
         if path in {"/favicon.svg", "/favicon.ico"}:
             icon = WEB / "favicon.svg"
@@ -774,7 +776,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path in {"/health", "/api/health", "/readyz"}:
             ok, detail = self._ready()
             payload = {"ok": ok, "detail": detail, "counters": snapshot()}
+            payload.update(version_info())
             self._send_json(payload, 200 if ok else 503, head=method == "HEAD")
+            return
+        if path == "/api/version":
+            self._send_json(version_info(), head=method == "HEAD")
             return
         if self._practice_closed(path):
             self._send_json({"detail": "Сейчас открыта только контрольная."}, 403, head=method == "HEAD")
@@ -1616,6 +1622,20 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_html(self, path: Path, method: str = "GET") -> None:
+        html = path.read_text(encoding="utf-8")
+        html = html.replace("<!--APP_VERSION-->", escape(version_line()))
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self._headers_sent = True
+        self._status = 200
+        self._security_headers()
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(data)
 
     def _send_file(self, path: Path, content_type: str, method: str = "GET") -> None:
         data = path.read_bytes()
