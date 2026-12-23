@@ -1231,7 +1231,7 @@ def login_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
             raise StudentAuthError("missing", "Нет такого аккаунта. Сначала зарегистрируйся.")
         encoded = row["password_hash"] or ""
         if not encoded:
-            raise StudentAuthError("claim", "У этого имени ещё нет пароля. Задай пароль.")
+            raise StudentAuthError("teacher", "У этого имени ещё нет пароля. Попроси учителя задать пароль.")
         if not verify_pin(secret, encoded):
             raise StudentAuthError("bad_password", "Неверный пароль.")
         session = _issue_student_session(conn, str(row["id"]), str(row["display_name"]), hours)
@@ -1243,22 +1243,10 @@ def claim_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
     clean = clean_student_name(name)
     if clean == "без имени":
         raise StudentAuthError("name", "Напиши имя, как в журнале.")
-    secret = clean_student_password(password)
-    init_store()
-    with _LOCK:
-        conn = _connect()
-        row = _student_row(conn, clean)
-        if not row:
-            raise StudentAuthError("missing", "Нет такого аккаунта. Сначала зарегистрируйся.")
-        if row["password_hash"]:
-            raise StudentAuthError("taken", "У этого имени уже есть пароль. Войди.")
-        conn.execute(
-            "UPDATE students SET password_hash = ? WHERE id = ?",
-            (hash_pin(secret), row["id"]),
-        )
-        session = _issue_student_session(conn, str(row["id"]), str(row["display_name"]), hours)
-        conn.commit()
-    return session
+    raise StudentAuthError(
+        "teacher",
+        "Пароль для этого имени задаёт учитель. Попроси учителя выдать пароль.",
+    )
 
 
 def save_student_account(name: str, password: str) -> dict[str, Any]:

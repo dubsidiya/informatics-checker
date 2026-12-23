@@ -1,0 +1,350 @@
+"""Send failed practice attempts to the review assistant and keep its replies.
+
+The checker posts the statement, the child's code and the check result to a
+webhook. The assistant posts its review back to /api/ans/review, and the
+student page reads it from /api/ans/review?attempt_id=...
+Disabled unless ANS_WEBHOOK_URL, ANS_WEBHOOK_SECRET and ANS_REVIEW_TOKEN are set.
+
+Every failed practice attempt is sent to the review assistant. A repeat of
+an already reviewed code and the familiar mistakes are not answered with an
+old saved review or a prepared local text: the child waits for the assistant.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+from checker.store import _LOCK, _connect, init_store
+
+MAX_REVIEW = 6000
+_RETRY_DELAYS = (0, 20, 60, 180)
+
+
+def _env(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def enabled() -> bool:
+    return bool(_env("ANS_WEBHOOK_URL") and _env("ANS_WEBHOOK_SECRET") and _env("ANS_REVIEW_TOKEN"))
+
+
+def review_token_ok(header: str) -> bool:
+    expected = _env("ANS_REVIEW_TOKEN")
+    if not expected or not header.startswith("Bearer "):
+        return False
+    return secrets.compare_digest(header[7:].strip(), expected)
+
+
+def ensure_table() -> None:
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ans_reviews (
+                attempt_id INTEGER PRIMARY KEY,
+                student_id TEXT NOT NULL,
+                problem_id TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending',
+                review TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL,
+                updated REAL NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def normalize_code(code: str) -> str:
+    """Strip trailing spaces per line and normalise newlines for repeat detection."""
+    text = (code or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.rstrip() for line in text.split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def _examples(problem: Any) -> list[dict[str, str]]:
+    out = []
+    for ex in getattr(problem, "examples", []) or []:
+        out.append({
+            "input": str(getattr(ex, "stdin", getattr(ex, "input", "")) or ""),
+            "output": str(getattr(ex, "stdout", getattr(ex, "output", "")) or ""),
+        })
+    return out[:5]
+
+
+def build_payload(attempt_id: int, problem: Any, code: str, result_dict: dict, attempt_no: int) -> dict:
+    tests = []
+    for t in result_dict.get("tests") or []:
+        tests.append({k: t.get(k) for k in ("verdict", "hidden", "stdin", "expected", "got", "error", "error_type", "error_line") if k in t})
+    explanation = result_dict.get("explanation") or {}
+    return {
+        "attempt_id": attempt_id,
+        "attempt_no": attempt_no,
+        "problem_id": problem.id,
+        "title": problem.title,
+        "topic": getattr(problem, "topic", ""),
+        "statement": problem.statement,
+        "input_format": getattr(problem, "input_format", ""),
+        "output_format": getattr(problem, "output_format", ""),
+        "examples": _examples(problem),
+        "files": list(getattr(problem, "files", []) or []),
+        "code": code[:40000],
+        "status": result_dict.get("status"),
+        "message": result_dict.get("message"),
+        "passed": result_dict.get("passed"),
+        "total": result_dict.get("total"),
+        "tests": tests[:12],
+        "checker_explanation": {k: explanation.get(k) for k in ("headline", "what", "why", "how", "mentor") if explanation.get(k)},
+    }
+
+
+def _is_sum_two_subtraction(problem_id: str, code: str, result_dict: dict) -> bool:
+    if problem_id != "sum-two" or result_dict.get("status") != "fail":
+        return False
+    explanation = result_dict.get("explanation") or {}
+    headline = str(explanation.get("headline") or "")
+    if "Вычитание вместо сложения" in headline:
+        return True
+    src = code or ""
+    return " - " in src and "+" not in src.replace("++", "")
+
+
+def _is_join_missing_dot(code: str, result_dict: dict) -> bool:
+    if result_dict.get("status") != "syntax":
+        return False
+    explanation = result_dict.get("explanation") or {}
+    why = str(explanation.get("why") or "")
+    how = str(explanation.get("how") or "")
+    if "точка" in why and "join" in why.lower():
+        return True
+    if "точка" in how and "join" in how.lower():
+        return True
+    compact = (code or "").replace(" ", "")
+    if ".join(" in compact:
+        return False
+    return bool(re.search(r"''*join\(", compact) or re.search(r"'join\(", compact))
+
+
+def familiar_kind(problem_id: str, code: str, result_dict: dict) -> str | None:
+    """Return a stable id for mistakes the checker already explains well."""
+    if _is_sum_two_subtraction(problem_id, code, result_dict):
+        return "sum_two_sub"
+    if _is_join_missing_dot(code, result_dict):
+        return "join_dot"
+    return None
+
+
+def familiar_review_text(kind: str, result_dict: dict | None = None) -> str:
+    """Local mentor text: cause on «ты», no ready-made replacement line."""
+    if kind == "sum_two_sub":
+        return (
+            "В условии нужно найти сумму двух чисел. В твоей программе сейчас "
+            "используется вычитание, поэтому получается другое значение.\n\n"
+            "Посмотри на знак в выражении, которое ты печатаешь: он должен "
+            "соответствовать сложению из условия."
+        )
+    if kind == "join_dot":
+        line = None
+        explanation = (result_dict or {}).get("explanation") or {}
+        how = str(explanation.get("how") or "")
+        match = re.search(r"Строка\s+(\d+)", how)
+        if match:
+            line = match.group(1)
+        where = f"На строке {line} " if line else ""
+        return (
+            f"{where}Python не понял программу: перед join не хватает точки. "
+            "Метод join вызывают у строки-разделителя, а точка как раз связывает "
+            "объект и метод.\n\n"
+            "Найди в коде место с join и проверь, есть ли точка сразу перед этим словом."
+        )
+    return ""
+
+
+_SELF_CHECK_LABEL = re.compile(r"\s*Вопрос для самопроверки\s*:.*\Z", re.DOTALL | re.IGNORECASE)
+
+
+def strip_self_check(review: str) -> str:
+    """Drop the closing self-check question: Влад счёл его лишним."""
+    text = (review or "").strip()
+    text = _SELF_CHECK_LABEL.sub("", text).strip()
+    # A trailing question sentence (e.g. a hypothetical «Если бы в условии…?»).
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    while len(parts) > 1 and parts[-1].rstrip().endswith("?"):
+        parts.pop()
+    return " ".join(parts).strip() or (review or "").strip()
+
+
+
+def find_cached_review(problem_id: str, code: str) -> str | None:
+    """Reuse a finished review for the same problem and normalised code."""
+    ensure_table()
+    norm = normalize_code(code)
+    if not norm:
+        return None
+    with _LOCK:
+        conn = _connect()
+        rows = conn.execute(
+            """
+            SELECT a.code, ar.review
+            FROM attempts a
+            JOIN ans_reviews ar ON ar.attempt_id = a.id
+            WHERE a.problem_id = ?
+              AND a.status != 'ok'
+              AND ar.state = 'done'
+              AND length(ar.review) > 0
+            ORDER BY a.id DESC
+            LIMIT 300
+            """,
+            (problem_id,),
+        ).fetchall()
+    for row in rows:
+        if normalize_code(str(row[0] or "")) == norm:
+            cached = strip_self_check(str(row[1] or ""))
+            return cached or None
+    return None
+
+
+def _save_done_review(attempt_id: int, student_id: str, problem_id: str, review: str) -> None:
+    ensure_table()
+    now = time.time()
+    text = strip_self_check(review or "")[:MAX_REVIEW]
+    with _LOCK:
+        conn = _connect()
+        conn.execute(
+            """
+            INSERT INTO ans_reviews (attempt_id, student_id, problem_id, state, review, created, updated)
+            VALUES (?, ?, ?, 'done', ?, ?, ?)
+            ON CONFLICT(attempt_id) DO UPDATE SET
+                review = excluded.review,
+                state = 'done',
+                updated = excluded.updated
+            """,
+            (attempt_id, student_id or "", problem_id, text, now, now),
+        )
+        conn.commit()
+
+
+def queue_attempt(
+    attempt_id: int,
+    student_id: str,
+    problem: Any,
+    code: str,
+    result_dict: dict,
+    attempt_no: int,
+) -> dict | None:
+    """Queue a webhook review for every failed practice attempt.
+
+    Returns None. The child page polls /api/ans/review until the assistant
+    posts the review. Repeats and familiar mistakes are not answered locally.
+    """
+    if result_dict.get("status") == "ok":
+        return None
+    try:
+        ensure_table()
+        # Повтор того же кода и знакомые ошибки тоже уходят наставнику.
+
+        if not enabled():
+            return None
+
+        now = time.time()
+        with _LOCK:
+            conn = _connect()
+            conn.execute(
+                "INSERT OR IGNORE INTO ans_reviews (attempt_id, student_id, problem_id, state, created, updated) VALUES (?, ?, ?, 'pending', ?, ?)",
+                (attempt_id, student_id or "", problem.id, now, now),
+            )
+            conn.commit()
+        payload = build_payload(attempt_id, problem, code, result_dict, attempt_no)
+        threading.Thread(target=_deliver, args=(attempt_id, payload), daemon=True).start()
+    except Exception as exc:  # never break the check itself
+        print(f"ans_review queue failed: {exc!r}", flush=True)
+    return None
+
+
+def _deliver(attempt_id: int, payload: dict) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    for delay in _RETRY_DELAYS:
+        if delay:
+            time.sleep(delay)
+        req = urllib.request.Request(
+            _env("ANS_WEBHOOK_URL"),
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + _env("ANS_WEBHOOK_SECRET"),
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if 200 <= resp.status < 300:
+                    _set_state(attempt_id, "sent")
+                    return
+        except urllib.error.HTTPError as exc:
+            print(f"ans_review webhook HTTP {exc.code} for attempt {attempt_id}", flush=True)
+        except Exception as exc:
+            print(f"ans_review webhook error for attempt {attempt_id}: {type(exc).__name__}", flush=True)
+    _set_state(attempt_id, "undelivered")
+
+
+def _set_state(attempt_id: int, state: str) -> None:
+    try:
+        with _LOCK:
+            conn = _connect()
+            conn.execute(
+                "UPDATE ans_reviews SET state = ?, updated = ? WHERE attempt_id = ? AND state != 'done'",
+                (state, time.time(), attempt_id),
+            )
+            conn.commit()
+    except Exception:
+        pass
+
+
+def save_review(payload: object) -> tuple[int, dict]:
+    if not isinstance(payload, dict):
+        return 400, {"detail": "Некорректный запрос"}
+    attempt_id = payload.get("attempt_id")
+    review = payload.get("review")
+    if not isinstance(attempt_id, int) or not isinstance(review, str) or not review.strip():
+        return 400, {"detail": "Некорректный запрос"}
+    # Очищаем вопрос самопроверки и для разбора, который присылает ans.
+    review = strip_self_check(review)[:MAX_REVIEW]
+    if not review.strip():
+        return 400, {"detail": "Некорректный запрос"}
+    ensure_table()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT attempt_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)).fetchone()
+        if row is None:
+            return 404, {"detail": "Попытка не найдена"}
+        conn.execute(
+            "UPDATE ans_reviews SET review = ?, state = 'done', updated = ? WHERE attempt_id = ?",
+            (review, time.time(), attempt_id),
+        )
+        conn.commit()
+    return 200, {"ok": True}
+
+
+def read_review(attempt_id: int, student_id: str) -> dict:
+    ensure_table()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT state, review, student_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)
+        ).fetchone()
+    if row is None or str(row[2]) != str(student_id or ""):
+        return {"state": "none"}
+    if row[0] == "done" and row[1]:
+        return {"state": "done", "review": strip_self_check(str(row[1]))}
+    return {"state": row[0]}

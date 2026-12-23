@@ -1128,6 +1128,15 @@ body.exam-on .coach { background: var(--info-bg); }
 }
 .explain-block.mentor.dead-end span { color: var(--bad); }
 .explain-block.mentor.dead-end .mentor-reason b { color: var(--bad); }
+.explain-block.ans-review {
+  margin-top: 12px;
+  background: var(--info-bg);
+  border-left: 3px solid var(--info, #4a7bd0);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.explain-block.ans-review span { color: var(--info); }
+.explain-block.ans-review p { white-space: normal; }
 
 .more-checks { margin-top: 8px; }
 .more-checks summary {

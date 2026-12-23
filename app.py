@@ -35,6 +35,7 @@ from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
 from checker.mailer import ingest_report, report_text, schedule_control_mail
+from checker import ans_review
 from checker.sandbox import run_playground
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
@@ -54,7 +55,6 @@ from checker.store import (
     create_teacher_session,
     list_student_accounts,
     login_student,
-    lookup_student_account,
     register_student,
     save_student_account,
     export_attempts,
@@ -806,17 +806,29 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "student": session["student"], "exam": exam, "progress": progress}, head=method == "HEAD")
             return
         if path == "/api/student/account":
-            name = (query.get("student") or [""])[0]
-            info = lookup_student_account(name) if isinstance(name, str) else None
-            self._send_json(
-                {
-                    "ok": True,
-                    "exists": bool(info),
-                    "has_password": bool(info and info["has_password"]),
-                    "student": info["student"] if info else "",
-                },
-                head=method == "HEAD",
-            )
+            # Do not reveal whether a name exists or already has a password.
+            self._send_json({"ok": True}, head=method == "HEAD")
+            return
+        if path == "/api/ans/review":
+            session = self._student()
+            teacher = self._teacher()
+            if not session and not teacher:
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
+                return
+            try:
+                attempt_id = int((query.get("attempt_id") or ["0"])[0])
+            except ValueError:
+                attempt_id = 0
+            if session:
+                attempt = get_attempt(attempt_id)
+                if not attempt or str(attempt.get("student_id") or "") != str(session["student_id"]):
+                    self._send_json({"state": "none"}, head=method == "HEAD")
+                    return
+                self._send_json(ans_review.read_review(attempt_id, session["student_id"]), head=method == "HEAD")
+                return
+            attempt = get_attempt(attempt_id)
+            student_id = str((attempt or {}).get("student_id") or "")
+            self._send_json(ans_review.read_review(attempt_id, student_id), head=method == "HEAD")
             return
         if path == "/api/teacher/accounts":
             if not self._teacher():
@@ -1010,6 +1022,23 @@ class Handler(SimpleHTTPRequestHandler):
         status, body = ingest_report(self.headers.get("X-Report-Token") or "", payload)
         self._send_json(body, status)
 
+    def _ans_review_post(self) -> None:
+        if not ans_review.review_token_ok(self.headers.get("Authorization") or ""):
+            self._send_json({"detail": "Некорректный запрос"}, 403)
+            return
+        length = parse_content_length(self.headers.get("Content-Length"))
+        if length is None or length > 40_000:
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        status, body = ans_review.save_review(payload)
+        self._send_json(body, status)
+
     def _route_post(self) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path).rstrip("/") or "/"
@@ -1017,6 +1046,9 @@ class Handler(SimpleHTTPRequestHandler):
         # Origin. The write-only report token is what authorises this route.
         if path == "/api/control/report":
             self._control_report()
+            return
+        if path == "/api/ans/review":
+            self._ans_review_post()
             return
         if not self._origin_ok("POST"):
             self._send_json({"detail": "Некорректный запрос"}, 403)
@@ -1134,7 +1166,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 session = action(raw_name, raw_password if isinstance(raw_password, str) else "", self._cfg().session_hours)
             except StudentAuthError as exc:
-                status = 409 if exc.code in {"taken", "claim"} else 403 if exc.code == "bad_password" else 400
+                status = 409 if exc.code in {"taken", "claim", "teacher"} else 403 if exc.code == "bad_password" else 400
                 self._send_json({"detail": exc.detail, "code": exc.code}, status)
                 return
             self._send_json(
@@ -1465,7 +1497,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             payload_out = result.to_dict()
-            record_attempt(
+            attempt_id = record_attempt(
                 student=session["student"],
                 problem_id=problem_id,
                 status=result.status,
@@ -1486,6 +1518,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         bump("grade_ok" if result.status == "ok" else "grade_fail")
         payload_out["student"] = session["student"]
+        if attempt_id is not None:
+            payload_out["attempt_id"] = attempt_id
+            try:
+                ans_review.queue_attempt(
+                    attempt_id, session["student_id"], problem, code, payload_out, tries
+                )
+            except Exception:
+                traceback.print_exc()
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]
         )

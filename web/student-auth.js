@@ -51,11 +51,9 @@
       switchBtn.textContent = mode === "login" ? "Нет аккаунта" : "Уже есть аккаунт";
     }
     if (hint) {
-      hint.textContent = mode === "claim"
-        ? "Это имя уже есть в журнале. Задай пароль, чтобы никто другой не писал под ним."
-        : mode === "register"
-          ? "Имя будет в журнале учителя. Пароль не короче 4 символов."
-          : "Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».";
+      hint.textContent = mode === "register"
+        ? "Имя будет в журнале учителя. Пароль не короче 4 символов."
+        : "Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».";
     }
     passwordInput.autocomplete = registering ? "new-password" : "current-password";
     setError("");
@@ -80,17 +78,7 @@
   }
 
   async function lookup() {
-    const name = (nameInput.value || "").trim();
-    if (!name || session.ok) return;
-    try {
-      const response = await fetch(`/api/student/account?student=${encodeURIComponent(name)}`);
-      const data = await response.json().catch(() => ({}));
-      if (!data.exists) setMode("register");
-      else if (!data.has_password) setMode("claim");
-      else setMode("login");
-    } catch {
-      /* keep the current form */
-    }
+    /* Account existence is not exposed anonymously. */
   }
 
   async function restore() {
@@ -137,7 +125,7 @@
       repeatInput.focus();
       return;
     }
-    const path = mode === "register" ? "/api/student/register" : mode === "claim" ? "/api/student/claim" : "/api/student/login";
+    const path = mode === "register" ? "/api/student/register" : "/api/student/login";
     submit.disabled = true;
     try {
       const response = await fetch(path, {
@@ -147,7 +135,6 @@
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        if (data.code === "claim") setMode("claim");
         if (data.code === "taken" && mode === "register") setMode("login");
         if (data.code === "missing") setMode("register");
         setError(data.detail || "Не удалось войти.");
