@@ -8,5 +8,6 @@ venv/
 *.db-shm
 *.db-wal
 data/attempts.db
+deploy_info.json
 
 secrets/*

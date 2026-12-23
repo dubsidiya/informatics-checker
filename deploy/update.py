@@ -41,6 +41,22 @@ def previous_commit() -> str:
     return result.stdout.strip()
 
 
+def write_release_info() -> None:
+    """Record the live commit and deploy time; production may have no .git."""
+    sha = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=str(APP), capture_output=True, text=True, check=False
+    ).stdout.strip()
+    code = (
+        "from pathlib import Path\n"
+        "from checker.version import write_deploy_info\n"
+        "import sys\n"
+        "write_deploy_info(Path('.'), version=sys.argv[1], commit=sys.argv[1])\n"
+    )
+    python = str(VENV / "bin/python") if (VENV / "bin/python").exists() else sys.executable
+    run(python, "-c", code, sha or "dev")
+    run("chown", "checker:checker", str(APP / "deploy_info.json"), check=False)
+
+
 def release(rollback: bool) -> int:
     if not APP.is_dir():
         print("NO_APP_DIR " + str(APP), file=sys.stderr)
@@ -56,6 +72,7 @@ def release(rollback: bool) -> int:
         run("git", "fetch", "origin")
         run("git", "reset", "--hard", "origin/" + BRANCH)
     run("chown", "-R", "checker:checker", str(APP))
+    write_release_info()
     if (APP / "requirements.txt").exists():
         run(str(VENV / "bin/python"), "-m", "pip", "install", "-q", "-r", "requirements.txt")
     run(str(VENV / "bin/python"), "-m", "compileall", "-q", "checker", "app.py")

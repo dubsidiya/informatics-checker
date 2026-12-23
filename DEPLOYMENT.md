@@ -42,6 +42,24 @@ nginx -t
 systemctl reload nginx
 ```
 
+## Версия на сайте
+
+На страницах `/`, `/control` и `/teacher` видна строка вида `Версия 3b0eafa · выложена 23.12.2026 22:44 МСК`. Те же поля отдаёт `GET /api/version` и `/health`.
+
+На этом сервере нет каталога `.git`: файлы копируют напрямую. Чтобы версия и время выкладки были точными, после копирования запиши в корень приложения файл `deploy_info.json` (он не хранится в git):
+
+```bash
+cd /opt/informatics-checker
+.venv/bin/python - <<'PY'
+from pathlib import Path
+from checker.version import write_deploy_info
+write_deploy_info(Path("/opt/informatics-checker"), version="метка-релиза", commit="")
+PY
+systemctl restart informatics-checker
+```
+
+Вместо файла можно задать `APP_VERSION` и `APP_DEPLOYED_AT` в `/etc/informatics-checker.env`. Если нет ни файла, ни переменных, версия берётся из короткого git SHA (если `.git` есть) или показывается `dev`, а время — по дате изменения `app.py` в часовом поясе Москвы.
+
 ## Обновление из GitHub
 
 Одна команда на сервере от root:
