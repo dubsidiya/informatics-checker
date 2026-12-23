@@ -386,6 +386,34 @@ def latest_attempt(
     return _attempt_payload(row) if row else None
 
 
+def previous_attempt_before(
+    student_id: str,
+    problem_id: str,
+    before_attempt_id: int,
+) -> dict[str, Any] | None:
+    """Return the latest earlier attempt on the same problem, if any."""
+    if not student_id or not problem_id or not before_attempt_id:
+        return None
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            """
+            SELECT id, ts, student, problem_id, status, passed, total, message, code,
+                   student_id, explanation_json, attempt_no
+            FROM attempts
+            WHERE student_id = ? AND problem_id = ? AND id < ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (student_id, problem_id, int(before_attempt_id)),
+        ).fetchone()
+    if not row:
+        return None
+    item = _attempt_payload(row)
+    item["attempt_no"] = int(row["attempt_no"] or 0)
+    return item
+
+
 def student_progress(student: str, student_id: str | None = None) -> dict[str, Any]:
     name = clean_student_name(student)
     if name == "без имени" and student_id is None:

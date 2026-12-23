@@ -1,0 +1,460 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+os.environ["CHECKER_ENV"] = "test"
+os.environ["CHECKER_RUNNER"] = "local"
+os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
+
+from checker.problems import get_problem
+from checker.solutions import solution_source
+from checker.store import failed_attempt_count, record_attempt, register_student, reset_ready
+from checker.tutor import (
+    ask_tutor,
+    build_idea_steps,
+    hint_level_for,
+    local_reply,
+    sanitize_reply,
+)
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+
+
+class HintLadderTests(unittest.TestCase):
+    def test_levels_follow_failed_attempt_count(self):
+        self.assertEqual(hint_level_for(0), 1)
+        self.assertEqual(hint_level_for(1), 2)
+        self.assertEqual(hint_level_for(2), 2)
+        self.assertEqual(hint_level_for(3), 3)
+        self.assertEqual(hint_level_for(4), 3)
+        self.assertEqual(hint_level_for(5), 4)
+        self.assertEqual(hint_level_for(12), 4)
+
+
+class IdeaAndFallbackTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        os.environ["CHECKER_DB"] = self.tmp.name
+        reset_ready()
+        self.problem = get_problem("sum-two")
+        account = register_student("Tutor Unit", "tutor-pass")
+        self.session = {"student": account["student"], "student_id": account["student_id"]}
+
+    def tearDown(self):
+        reset_ready()
+        os.environ.pop("CHECKER_DB", None)
+        Path(self.tmp.name).unlink(missing_ok=True)
+        for extra in (self.tmp.name + "-wal", self.tmp.name + "-shm"):
+            Path(extra).unlink(missing_ok=True)
+
+    def test_idea_steps_do_not_leak_solution(self):
+        steps = build_idea_steps(self.problem)
+        blob = json.dumps(steps, ensure_ascii=False)
+        source = solution_source("sum-two") or ""
+        self.assertGreaterEqual(len(steps), 3)
+        self.assertNotIn(source.strip(), blob)
+        self.assertNotIn("print(a + b)", blob)
+        self.assertTrue(all("title" in step and "text" in step for step in steps))
+
+    def test_fallback_works_without_llm_and_hides_solution(self):
+        source = solution_source("sum-two") or ""
+        with mock.patch("checker.tutor.llm_complete", return_value=None):
+            reply = ask_tutor(
+                self.session,
+                self.problem,
+                {
+                    "question": "С чего начать?",
+                    "code": "a, b = map(int, input().split())\nprint(a - b)\n",
+                    "action": "start",
+                },
+            )
+        self.assertTrue(reply["ok"])
+        self.assertEqual(reply["source"], "local")
+        self.assertEqual(reply["hint_level"], 1)
+        self.assertIn("Направление", reply["hint_title"])
+        self.assertNotIn(source.strip(), reply["reply"])
+        self.assertNotIn("print(a + b)", reply["reply"])
+        self.assertTrue(reply["reply"].strip())
+        self.assertIn("задача", reply["sees_line"].lower())
+
+        with mock.patch("checker.tutor.llm_complete", return_value=source):
+            leaked = ask_tutor(
+                self.session,
+                self.problem,
+                {"question": "Дай идею", "code": "print(1)\n", "action": "idea"},
+            )
+        self.assertEqual(leaked["source"], "local")
+        self.assertNotIn(source.strip(), leaked["reply"])
+
+    def test_free_text_question_changes_the_reply(self):
+        record_attempt(
+            student=self.session["student"],
+            problem_id="sum-two",
+            status="fail",
+            passed=0,
+            total=1,
+            message="неверно",
+            code="print(1)\n",
+            student_id=self.session["student_id"],
+            explanation={
+                "headline": "На этом тесте получается другое число",
+                "what": "На тесте 1 программа напечатала 1, а нужно 5.",
+                "why": "",
+                "how": "",
+            },
+        )
+        with mock.patch("checker.tutor.llm_complete", return_value=None):
+            start = ask_tutor(self.session, self.problem, {"question": "С чего начать?", "code": "print(1)\n", "action": "start"})
+            why = ask_tutor(
+                self.session,
+                self.problem,
+                {"question": "Почему программа печатает не сумму?", "code": "print(1)\n"},
+            )
+        self.assertNotEqual(start["reply"], why["reply"])
+        self.assertIn("почему программа печатает не сумму", why["reply"].lower())
+        self.assertIn("не читает", why["reply"].lower())
+
+    def test_sanitize_rejects_full_solution(self):
+        source = solution_source("sum-two") or ""
+        self.assertEqual(sanitize_reply(source, self.problem, {}), "")
+        leaked = "Вот решение:\n" + source
+        self.assertEqual(sanitize_reply(leaked, self.problem, {}), "")
+
+    def test_local_reply_explains_syntax_and_selection(self):
+        context = {
+            "question": "Объясни ошибку",
+            "action": "explain_error",
+            "selection": "print(a - b)",
+            "code": "a, b = map(int, input().split()\nprint(a - b)\n",
+            "latest": {},
+            "review": "",
+            "result_view": {},
+        }
+        text = local_reply(self.problem, context, 2)
+        self.assertTrue(text)
+        self.assertNotIn(solution_source("sum-two") or "___", text)
+
+    def test_ladder_reads_sqlite_failed_attempts(self):
+        for index in range(5):
+            record_attempt(
+                student=self.session["student"],
+                problem_id="sum-two",
+                status="fail",
+                passed=0,
+                total=1,
+                message="нет",
+                code=f"print({index})\n",
+                student_id=self.session["student_id"],
+            )
+        failed = failed_attempt_count(
+            self.session["student"], "sum-two", student_id=self.session["student_id"]
+        )
+        self.assertEqual(failed, 5)
+        with mock.patch("checker.tutor.llm_complete", return_value=None):
+            reply = ask_tutor(self.session, self.problem, {"question": "Почему не проходит?", "code": "print(1)\n"})
+        self.assertEqual(reply["failed_attempts"], 5)
+        self.assertEqual(reply["hint_level"], 4)
+        self.assertEqual(reply["hint_title"], "Разбор на примере")
+        self.assertNotIn(solution_source("sum-two") or "___", reply["reply"])
+
+
+class TutorApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls.tmp.close()
+        os.environ["CHECKER_DB"] = cls.tmp.name
+        reset_ready()
+        from app import Handler
+
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        reset_ready()
+        os.environ.pop("CHECKER_DB", None)
+        Path(cls.tmp.name).unlink(missing_ok=True)
+        for extra in (cls.tmp.name + "-wal", cls.tmp.name + "-shm"):
+            Path(extra).unlink(missing_ok=True)
+
+    def _request(self, method, path, body=None, headers=None, cookie="", csrf=""):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
+        extra = dict(headers or {})
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            extra.setdefault("Content-Type", "application/json")
+            extra["Content-Length"] = str(len(payload))
+        if cookie:
+            extra["Cookie"] = cookie
+        if csrf:
+            extra["X-CSRF-Token"] = csrf
+        conn.request(method, path, body=payload, headers=extra)
+        response = conn.getresponse()
+        raw = response.read()
+        conn.close()
+        text = raw.decode("utf-8")
+        try:
+            data = json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            data = text
+        return response.status, response.getheaders(), data
+
+    def _cookie(self, headers, name):
+        for key, value in headers:
+            if key.lower() == "set-cookie" and value.startswith(name + "="):
+                return value.split(";", 1)[0]
+        return ""
+
+    def _student(self, name, password="tutor-pass"):
+        status, headers, data = self._request(
+            "POST", "/api/student/register", {"student": name, "password": password}
+        )
+        if status != 200:
+            status, headers, data = self._request(
+                "POST", "/api/student/login", {"student": name, "password": password}
+            )
+        self.assertEqual(status, 200)
+        return self._cookie(headers, "student"), data["csrf"]
+
+    def test_ask_requires_auth_and_csrf(self):
+        status, _, data = self._request(
+            "POST", "/api/tutor/ask", {"problem_id": "sum-two", "question": "С чего начать?"}
+        )
+        self.assertEqual(status, 401)
+        cookie, csrf = self._student("Tutor Auth")
+        status, _, data = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "question": "С чего начать?"},
+            cookie=cookie,
+        )
+        self.assertEqual(status, 403)
+        status, _, data = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "question": "С чего начать?", "code": "print(1)\n"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data.get("reply"))
+        self.assertEqual(data.get("hint_level"), 1)
+        self.assertNotIn("solution", data)
+        source = solution_source("sum-two") or ""
+        self.assertNotIn(source.strip(), json.dumps(data, ensure_ascii=False))
+
+    def test_status_and_idea_require_login(self):
+        status, _, _ = self._request("GET", "/api/tutor/status?problem_id=sum-two")
+        self.assertEqual(status, 401)
+        cookie, _ = self._student("Tutor Status")
+        status, _, data = self._request("GET", "/api/tutor/status?problem_id=sum-two", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(data.get("hint_level"), 1)
+        status, _, idea = self._request("GET", "/api/tutor/idea?problem_id=sum-two", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(idea.get("cover"), "Сначала попробуй сам")
+        blob = json.dumps(idea, ensure_ascii=False)
+        self.assertNotIn((solution_source("sum-two") or "").strip(), blob)
+
+    def test_ladder_progresses_after_failed_checks(self):
+        cookie, csrf = self._student("Tutor Ladder")
+        status, _, before = self._request("GET", "/api/tutor/status?problem_id=sum-two", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(before.get("hint_level"), 1)
+        for _ in range(3):
+            status, _, checked = self._request(
+                "POST",
+                "/api/check",
+                {"problem_id": "sum-two", "code": "print(1)\n"},
+                cookie=cookie,
+                csrf=csrf,
+            )
+            self.assertEqual(status, 200)
+            self.assertNotEqual(checked.get("status"), "ok")
+        status, _, after = self._request("GET", "/api/tutor/status?problem_id=sum-two", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(after.get("failed_attempts"), 3)
+        self.assertEqual(after.get("hint_level"), 3)
+        status, _, asked = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "question": "Почему не проходит?", "code": "print(1)\n"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(asked.get("hint_level"), 3)
+        self.assertIn("последняя проверка", asked.get("sees") or [])
+
+    def test_rate_limit(self):
+        cookie, csrf = self._student("Tutor Rate")
+        last = 200
+        for _ in range(16):
+            last, _, data = self._request(
+                "POST",
+                "/api/tutor/ask",
+                {"problem_id": "sum-two", "question": "Дай идею", "code": ""},
+                cookie=cookie,
+                csrf=csrf,
+            )
+        self.assertEqual(last, 429)
+        self.assertIn("detail", data)
+
+    def test_blocked_during_exam_and_control(self):
+        cookie, csrf = self._student("Tutor Exam")
+        status, _, exam = self._request(
+            "POST", "/api/exam", {"action": "start", "topic": "ввод-вывод"}, cookie=cookie, csrf=csrf
+        )
+        self.assertEqual(status, 200)
+        status, _, denied = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "question": "С чего начать?"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("зачёт", denied.get("detail", "").lower())
+
+        cookie2, csrf2 = self._student("Tutor Control")
+        status, _, variant = self._request(
+            "POST", "/api/control/start", {}, cookie=cookie2, csrf=csrf2
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(variant.get("token"))
+        status, _, denied = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "question": "С чего начать?"},
+            cookie=cookie2,
+            csrf=csrf2,
+        )
+        self.assertEqual(status, 403)
+        status, _, denied = self._request(
+            "GET",
+            "/api/tutor/status?problem_id=sum-two",
+            cookie=cookie2,
+            headers={"Referer": "http://127.0.0.1/control"},
+        )
+        self.assertEqual(status, 403)
+
+    def test_control_page_hides_assistant_markup(self):
+        status, _, page = self._request("GET", "/control")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Помощник", page)
+        self.assertNotIn("idea-steps", page)
+        self.assertNotIn("/api/tutor/ask", page)
+        index = (WEB / "index.html").read_text(encoding="utf-8")
+        app_js = (WEB / "app.js").read_text(encoding="utf-8")
+        style = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn('id="tutor"', index)
+        self.assertIn("Помощник", index)
+        self.assertIn("Идея по шагам", index)
+        self.assertIn("Сначала попробуй сам", index)
+        self.assertIn("Уточнить по этой ошибке", app_js)
+        self.assertIn("Спросить по разбору", app_js)
+        self.assertIn("editor.getSelection", app_js)
+        self.assertIn("sessionStorage", app_js)
+        self.assertIn("renderSafeMarkdown", app_js)
+        self.assertIn(".tutor-panel", style)
+        self.assertNotIn("iframe", index.lower())
+        self.assertNotIn("утенок", index.lower())
+        self.assertNotIn("утка", index.lower())
+
+
+class AnsReviewTutorPayloadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        os.environ["CHECKER_DB"] = self.tmp.name
+        reset_ready()
+
+    def tearDown(self):
+        reset_ready()
+        os.environ.pop("CHECKER_DB", None)
+        Path(self.tmp.name).unlink(missing_ok=True)
+        for extra in (self.tmp.name + "-wal", self.tmp.name + "-shm"):
+            Path(extra).unlink(missing_ok=True)
+
+    def test_payload_includes_hint_level_and_previous_attempt(self):
+        from checker.ans_review import build_payload, review_hint_level
+
+        self.assertEqual(review_hint_level(1), 1)
+        self.assertEqual(review_hint_level(2), 1)
+        self.assertEqual(review_hint_level(3), 2)
+        self.assertEqual(review_hint_level(4), 2)
+        self.assertEqual(review_hint_level(5), 3)
+
+        account = register_student("Prev Student", "tutor-pass")
+        student_id = account["student_id"]
+        first_id = record_attempt(
+            student="Prev Student",
+            problem_id="sum-two",
+            status="fail",
+            passed=0,
+            total=1,
+            message="неверно",
+            code="print(1)\n",
+            student_id=student_id,
+            explanation={"headline": "Нет ввода", "what": "", "why": "", "how": ""},
+        )
+        second_id = record_attempt(
+            student="Prev Student",
+            problem_id="sum-two",
+            status="fail",
+            passed=0,
+            total=1,
+            message="неверно",
+            code="print(2)\n",
+            student_id=student_id,
+            explanation={"headline": "Другое число", "what": "", "why": "", "how": ""},
+        )
+        problem = get_problem("sum-two")
+        payload = build_payload(
+            second_id,
+            problem,
+            "print(2)\n",
+            {"status": "fail", "message": "неверно", "passed": 0, "total": 1, "tests": [], "explanation": {}},
+            2,
+            student_id=student_id,
+        )
+        self.assertEqual(payload["hint_level"], 1)
+        self.assertIn("previous_attempt", payload)
+        previous = payload["previous_attempt"]
+        self.assertEqual(previous["attempt_no"], 1)
+        self.assertEqual(previous["status"], "fail")
+        self.assertIn("Нет ввода", previous["failure_reason"])
+        self.assertIn("код изменён", previous["change_summary"])
+        self.assertTrue(first_id)
+
+        later = build_payload(
+            second_id,
+            problem,
+            "print(2)\n",
+            {"status": "fail", "message": "неверно", "passed": 0, "total": 1, "tests": [], "explanation": {}},
+            5,
+            student_id=student_id,
+        )
+        self.assertEqual(later["hint_level"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -83,14 +83,71 @@ def _examples(problem: Any) -> list[dict[str, str]]:
     return out[:5]
 
 
-def build_payload(attempt_id: int, problem: Any, code: str, result_dict: dict, attempt_no: int) -> dict:
+def review_hint_level(attempt_no: int) -> int:
+    """Mentor depth from the attempt number: 1–2 → 1, 3–4 → 2, 5+ → 3."""
+    number = max(1, int(attempt_no or 1))
+    if number <= 2:
+        return 1
+    if number <= 4:
+        return 2
+    return 3
+
+
+def _brief_change(previous_code: str, current_code: str) -> str:
+    before = normalize_code(previous_code)
+    after = normalize_code(current_code)
+    if before == after:
+        return "код не изменился"
+    before_lines = before.splitlines()
+    after_lines = after.splitlines()
+    changed = 0
+    for left, right in zip(before_lines, after_lines):
+        if left != right:
+            changed += 1
+    changed += abs(len(before_lines) - len(after_lines))
+    return (
+        f"код изменён: было {len(before_lines)} стр., стало {len(after_lines)} стр., "
+        f"отличий около {changed}"
+    )
+
+
+def previous_attempt_summary(student_id: str, problem_id: str, attempt_id: int, current_code: str) -> dict | None:
+    from checker.store import previous_attempt_before
+
+    previous = previous_attempt_before(student_id, problem_id, attempt_id)
+    if not previous:
+        return None
+    explanation = previous.get("explanation") or {}
+    reason = (
+        str(explanation.get("headline") or "").strip()
+        or str(previous.get("message") or "").strip()
+        or str(previous.get("status") or "")
+    )
+    return {
+        "attempt_no": int(previous.get("attempt_no") or 0),
+        "status": previous.get("status"),
+        "verdict": previous.get("status"),
+        "failure_reason": reason[:240],
+        "change_summary": _brief_change(str(previous.get("code") or ""), current_code),
+    }
+
+
+def build_payload(
+    attempt_id: int,
+    problem: Any,
+    code: str,
+    result_dict: dict,
+    attempt_no: int,
+    student_id: str = "",
+) -> dict:
     tests = []
     for t in result_dict.get("tests") or []:
         tests.append({k: t.get(k) for k in ("verdict", "hidden", "stdin", "expected", "got", "error", "error_type", "error_line") if k in t})
     explanation = result_dict.get("explanation") or {}
-    return {
+    payload = {
         "attempt_id": attempt_id,
         "attempt_no": attempt_no,
+        "hint_level": review_hint_level(attempt_no),
         "problem_id": problem.id,
         "title": problem.title,
         "topic": getattr(problem, "topic", ""),
@@ -107,6 +164,10 @@ def build_payload(attempt_id: int, problem: Any, code: str, result_dict: dict, a
         "tests": tests[:12],
         "checker_explanation": {k: explanation.get(k) for k in ("headline", "what", "why", "how", "mentor") if explanation.get(k)},
     }
+    previous = previous_attempt_summary(student_id, problem.id, attempt_id, code) if student_id else None
+    if previous:
+        payload["previous_attempt"] = previous
+    return payload
 
 
 def _is_sum_two_subtraction(problem_id: str, code: str, result_dict: dict) -> bool:
@@ -265,7 +326,7 @@ def queue_attempt(
                 (attempt_id, student_id or "", problem.id, now, now),
             )
             conn.commit()
-        payload = build_payload(attempt_id, problem, code, result_dict, attempt_no)
+        payload = build_payload(attempt_id, problem, code, result_dict, attempt_no, student_id=student_id)
         threading.Thread(target=_deliver, args=(attempt_id, payload), daemon=True).start()
     except Exception as exc:  # never break the check itself
         print(f"ans_review queue failed: {exc!r}", flush=True)

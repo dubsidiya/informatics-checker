@@ -43,6 +43,24 @@ const els = {
   coachWhat: document.getElementById("coach-what"),
   coachSteps: document.getElementById("coach-steps"),
   coachWatch: document.getElementById("coach-watch"),
+  tutor: document.getElementById("tutor"),
+  tutorBody: document.getElementById("tutor-body"),
+  tutorToggle: document.getElementById("tutor-toggle"),
+  tutorOpen: document.getElementById("tutor-open"),
+  tutorSees: document.getElementById("tutor-sees"),
+  tutorDepth: document.getElementById("tutor-depth"),
+  tutorNote: document.getElementById("tutor-note"),
+  tutorChips: document.getElementById("tutor-chips"),
+  tutorHistory: document.getElementById("tutor-history"),
+  tutorForm: document.getElementById("tutor-form"),
+  tutorInput: document.getElementById("tutor-input"),
+  tutorSend: document.getElementById("tutor-send"),
+  tutorSelection: document.getElementById("tutor-selection"),
+  ideaSteps: document.getElementById("idea-steps"),
+  ideaCover: document.getElementById("idea-cover"),
+  ideaReveal: document.getElementById("idea-reveal"),
+  ideaList: document.getElementById("idea-list"),
+  ideaNext: document.getElementById("idea-next"),
   progressCard: document.getElementById("progress-card"),
   progressHeading: document.getElementById("progress-heading"),
   progressSummary: document.getElementById("progress-summary"),
@@ -84,6 +102,11 @@ let solvedIds = new Set();
 let sessionName = "";
 let checkController = null;
 let checkGeneration = 0;
+let lastCheck = null;
+let tutorBusy = false;
+let tutorReviewReady = false;
+let ideaStepsCache = [];
+let ideaShown = 0;
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
 const PYTHON_WORDS = [
@@ -594,6 +617,7 @@ async function startExam() {
   if (next) openProblem(next.id, true);
   renderExamBar();
   renderOnboard();
+  syncAssistVisibility();
 }
 
 function stopExam() {
@@ -614,6 +638,7 @@ function stopExam() {
   renderList();
   renderCoach(topicFilter);
   renderOnboard();
+  syncAssistVisibility();
 }
 
 function skipExamTask() {
@@ -788,11 +813,17 @@ async function boot() {
           applyProgress(fresh.progress || {});
           applyExam(fresh.exam);
         }
+        syncAssistVisibility();
+        if (currentId) {
+          loadIdeaSteps(currentId);
+          refreshTutorChrome();
+        }
       } else {
         solvedIds = new Set();
         problemStats = {};
         renderList();
         renderProgress();
+        syncAssistVisibility();
       }
     });
   }
@@ -1384,6 +1415,8 @@ async function openProblem(id, updateHash) {
   checkGeneration += 1;
   const gen = ++openGen;
   currentId = id;
+  lastCheck = null;
+  tutorReviewReady = false;
   if (!examMode && id) localStorage.setItem("lesson-task", id);
   if (updateHash) {
     history.replaceState(null, "", `#${id}`);
@@ -1506,6 +1539,10 @@ async function openProblem(id, updateHash) {
     } else {
       els.code.classList.remove("syntax-mark");
     }
+    lastCheck = previous && resultMatchesCode(previous) && previous.status !== "solution_viewed" ? previous : null;
+    tutorReviewReady = false;
+    loadIdeaSteps(id);
+    refreshTutorChrome();
   } catch {
     if (gen !== openGen) return;
     els.title.textContent = "Не удалось открыть задачу";
@@ -1565,7 +1602,10 @@ async function check() {
       data.tries = sameErrorTries(data);
     }
     saveResult(currentId, data);
+    lastCheck = data;
+    tutorReviewReady = false;
     renderResult(data, checkPagePosition);
+    refreshTutorChrome();
     if (data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
@@ -1604,7 +1644,10 @@ function renderResult(data, savedPosition = capturePagePosition()) {
     return;
   }
 
-  els.result.innerHTML = `${explain}${examBit}${solutionBit}`;
+  const askBit = assistAllowed() && !data.explanation
+    ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_error">Уточнить по этой ошибке</button></p>`
+    : "";
+  els.result.innerHTML = `${explain}${askBit}${examBit}${solutionBit}`;
   placeCursor(data);
   restorePageScroll(savedPosition);
 }
@@ -1864,6 +1907,7 @@ function explanationCard(data) {
       ${exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
       ${replacedLineBlock(data)}
       ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
+      ${assistAllowed() ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_error">Уточнить по этой ошибке</button></p>` : ""}
     </article>
   `;
 }
@@ -2056,7 +2100,12 @@ function watchAnsReview(attemptId, problemId) {
       if (response.ok) {
         const info = await response.json();
         if (info.state === "done" && info.review) {
-          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>`;
+          tutorReviewReady = true;
+          const ask = assistAllowed()
+            ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`
+            : "";
+          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>${ask}`;
+          refreshTutorChrome();
           return;
         }
         if (info.state === "none") {
@@ -2235,6 +2284,11 @@ els.result.addEventListener("click", (event) => {
     check();
     return;
   }
+  const tutorAsk = event.target.closest("[data-tutor-ask]");
+  if (tutorAsk) {
+    askTutor("", tutorAsk.dataset.tutorAsk);
+    return;
+  }
   const solutionButton = event.target.closest("[data-view-solution]");
   if (solutionButton) {
     viewSolution(solutionButton);
@@ -2285,4 +2339,324 @@ if (els.onboardOk) {
   });
 }
 
+function assistAllowed() {
+  return !examMode && Boolean(els.tutor);
+}
+
+function syncAssistVisibility() {
+  const show = assistAllowed();
+  document.querySelectorAll(".practice-assist").forEach((node) => {
+    node.classList.toggle("hidden", !show);
+  });
+}
+
+function editorSelection() {
+  if (editor && typeof editor.getSelection === "function") {
+    return editor.getSelection() || "";
+  }
+  if (!els.code) return "";
+  const start = els.code.selectionStart || 0;
+  const end = els.code.selectionEnd || 0;
+  if (start === end) return "";
+  return els.code.value.slice(start, end);
+}
+
+function tutorHistoryKey(id) {
+  return `tutor:${sessionName || "_"}:${id || "_"}`;
+}
+
+function loadTutorHistory(id) {
+  try {
+    const raw = sessionStorage.getItem(tutorHistoryKey(id));
+    const data = raw ? JSON.parse(raw) : [];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTutorHistory(id, items) {
+  sessionStorage.setItem(tutorHistoryKey(id), JSON.stringify(items.slice(-24)));
+}
+
+function renderSafeMarkdown(text) {
+  const escaped = escapeHtml(text || "");
+  const blocks = [];
+  const withFences = escaped.replace(/```(?:python)?\n?([\s\S]*?)```/g, (_, code) => {
+    const token = `@@CODE${blocks.length}@@`;
+    blocks.push(`<pre><code>${code}</code></pre>`);
+    return token;
+  });
+  const html = withFences
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .split(/\n{2,}/)
+    .map((part) => `<p>${part.replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  return html.replace(/@@CODE(\d+)@@/g, (_, index) => blocks[Number(index)] || "");
+}
+
+function renderTutorHistory() {
+  if (!els.tutorHistory) return;
+  const items = loadTutorHistory(currentId);
+  els.tutorHistory.innerHTML = items.map((item) => `
+    <article class="tutor-msg ${item.role === "student" ? "student" : "assistant"}">
+      ${renderSafeMarkdown(item.text || "")}
+    </article>
+  `).join("");
+  els.tutorHistory.scrollTop = els.tutorHistory.scrollHeight;
+}
+
+function tutorChipList() {
+  const selection = editorSelection().trim();
+  const status = lastCheck && lastCheck.status;
+  if (tutorReviewReady) {
+    return [
+      ["explain_review", "Поясни разбор проще"],
+      ["next_step", "Следующий шаг"],
+      ["hint", "Дай подсказку"],
+    ];
+  }
+  if (status === "syntax" || (lastCheck && /Error/.test(String(lastCheck.message || "")))) {
+    const chips = [["explain_error", "Объясни ошибку"]];
+    if (selection) chips.push(["selection", "Разбери выделенные строки"]);
+    chips.push(["hint", "Дай подсказку"]);
+    return chips;
+  }
+  if (status && status !== "ok") {
+    return [
+      ["why_fail", "Почему не проходит?"],
+      ["next_step", "Следующий шаг"],
+      ["hint", "Дай подсказку"],
+    ];
+  }
+  return [
+    ["start", "С чего начать?"],
+    ["read", "Разбери условие"],
+    ["idea", "Дай идею"],
+  ];
+}
+
+function renderTutorChips() {
+  if (!els.tutorChips) return;
+  els.tutorChips.innerHTML = tutorChipList().map(([action, label]) => (
+    `<button type="button" data-tutor-chip="${escapeAttr(action)}">${escapeHtml(label)}</button>`
+  )).join("");
+  if (els.tutorSelection) {
+    els.tutorSelection.classList.toggle("hidden", !editorSelection().trim());
+  }
+}
+
+function localSeesLine() {
+  const sees = ["задача"];
+  if ((getCode() || "").trim()) sees.push("код");
+  if (editorSelection().trim()) sees.push("выделенные строки");
+  if (lastCheck) {
+    sees.push("последняя проверка");
+    if (lastCheck.status && lastCheck.status !== "ok") sees.push("ошибка");
+  }
+  if (tutorReviewReady) sees.push("разбор наставника");
+  return `Вижу: ${sees.join(" · ")}`;
+}
+
+async function refreshTutorChrome() {
+  syncAssistVisibility();
+  if (!assistAllowed() || !currentId) return;
+  if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
+  renderTutorChips();
+  renderTutorHistory();
+  const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
+  if (!loggedIn) return;
+  try {
+    const response = await fetch(`/api/tutor/status?problem_id=${encodeURIComponent(currentId)}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (els.tutorDepth) {
+      els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
+    }
+    if (els.tutorNote) els.tutorNote.textContent = data.anti_spoiler || "Подсказываю по шагам, готовый ответ не выдаю";
+    if (els.tutorSees && Array.isArray(data.sees) && data.sees.length) {
+      const sees = data.sees.slice();
+      if (editorSelection().trim() && !sees.includes("выделенные строки")) sees.push("выделенные строки");
+      els.tutorSees.textContent = `Вижу: ${sees.join(" · ")}`;
+    }
+    if (data.review_ready) tutorReviewReady = true;
+    renderTutorChips();
+  } catch {
+    /* badge stays on the last local state */
+  }
+}
+
+function openTutorPanel() {
+  if (!assistAllowed() || !els.tutor) return;
+  els.tutor.classList.remove("hidden");
+  if (els.tutorBody) els.tutorBody.classList.remove("hidden");
+  if (els.tutorToggle) {
+    els.tutorToggle.setAttribute("aria-expanded", "true");
+    els.tutorToggle.textContent = "Свернуть";
+  }
+}
+
+async function askTutor(question, action) {
+  if (!assistAllowed() || !currentId || tutorBusy) return;
+  openTutorPanel();
+  const text = (question || "").trim();
+  if (!text && !action) return;
+  const loggedIn = await ensureSession().catch(() => false);
+  if (!loggedIn) {
+    const items = loadTutorHistory(currentId);
+    items.push({ role: "assistant", text: "Сначала войди в аккаунт — тогда помощник увидит твои проверки." });
+    saveTutorHistory(currentId, items);
+    renderTutorHistory();
+    return;
+  }
+  tutorBusy = true;
+  if (els.tutorSend) els.tutorSend.disabled = true;
+  const history = loadTutorHistory(currentId);
+  history.push({ role: "student", text: text || chipLabel(action) });
+  saveTutorHistory(currentId, history);
+  renderTutorHistory();
+  try {
+    const response = await fetch("/api/tutor/ask", {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({
+        problem_id: currentId,
+        question: text,
+        action: action || "",
+        code: getCode(),
+        selection: editorSelection(),
+        attempt_id: lastCheck && lastCheck.attempt_id ? lastCheck.attempt_id : 0,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    const reply = response.ok
+      ? (data.reply || "Помощник не смог ответить.")
+      : (data.detail || "Помощник сейчас недоступен.");
+    history.push({ role: "assistant", text: reply });
+    saveTutorHistory(currentId, history);
+    if (response.ok) {
+      if (els.tutorDepth) {
+        els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
+      }
+      if (els.tutorSees && data.sees_line) els.tutorSees.textContent = data.sees_line;
+      if (els.tutorNote && data.anti_spoiler) els.tutorNote.textContent = data.anti_spoiler;
+    }
+    renderTutorHistory();
+    renderTutorChips();
+  } catch {
+    history.push({ role: "assistant", text: "Не удалось связаться с помощником. Попробуй ещё раз." });
+    saveTutorHistory(currentId, history);
+    renderTutorHistory();
+  } finally {
+    tutorBusy = false;
+    if (els.tutorSend) els.tutorSend.disabled = false;
+    if (els.tutorInput) els.tutorInput.value = "";
+  }
+}
+
+function chipLabel(action) {
+  const labels = {
+    start: "С чего начать?",
+    read: "Разбери условие",
+    idea: "Дай идею",
+    explain_error: "Объясни ошибку",
+    selection: "Разбери выделенные строки",
+    hint: "Дай подсказку",
+    why_fail: "Почему не проходит?",
+    next_step: "Следующий шаг",
+    explain_review: "Поясни разбор проще",
+    ask_error: "Уточнить по этой ошибке",
+    ask_review: "Спросить по разбору",
+  };
+  return labels[action] || "Подсказка";
+}
+
+function ideaKey(id) {
+  return `idea:${sessionName || "_"}:${id || "_"}`;
+}
+
+async function loadIdeaSteps(id) {
+  ideaStepsCache = [];
+  ideaShown = Number(sessionStorage.getItem(ideaKey(id)) || 0) || 0;
+  renderIdeaSteps();
+  if (!assistAllowed() || !id) return;
+  const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
+  if (!loggedIn) return;
+  try {
+    const response = await fetch(`/api/tutor/idea?problem_id=${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    ideaStepsCache = Array.isArray(data.steps) ? data.steps : [];
+    renderIdeaSteps();
+  } catch {
+    ideaStepsCache = [];
+  }
+}
+
+function renderIdeaSteps() {
+  if (!els.ideaSteps) return;
+  const total = ideaStepsCache.length;
+  const shown = Math.max(0, Math.min(ideaShown, total));
+  if (els.ideaCover) els.ideaCover.classList.toggle("hidden", shown > 0);
+  if (els.ideaList) {
+    els.ideaList.classList.toggle("hidden", shown === 0);
+    els.ideaList.innerHTML = ideaStepsCache.slice(0, shown).map((step) => (
+      `<li><b>${escapeHtml(step.title || "Шаг")}</b><span>${escapeHtml(step.text || "")}</span></li>`
+    )).join("");
+  }
+  if (els.ideaReveal) els.ideaReveal.classList.toggle("hidden", shown > 0);
+  if (els.ideaNext) {
+    els.ideaNext.classList.toggle("hidden", shown === 0 || shown >= total);
+  }
+}
+
+function revealIdeaStep() {
+  if (!ideaStepsCache.length) return;
+  ideaShown = Math.min(ideaStepsCache.length, ideaShown + 1);
+  sessionStorage.setItem(ideaKey(currentId), String(ideaShown));
+  renderIdeaSteps();
+}
+
+function bindTutorUi() {
+  syncAssistVisibility();
+  if (els.tutorToggle) {
+    els.tutorToggle.addEventListener("click", () => {
+      const open = els.tutorBody && !els.tutorBody.classList.contains("hidden");
+      if (els.tutorBody) els.tutorBody.classList.toggle("hidden", open);
+      els.tutorToggle.setAttribute("aria-expanded", String(!open));
+      els.tutorToggle.textContent = open ? "Открыть" : "Свернуть";
+    });
+  }
+  if (els.tutorOpen) {
+    els.tutorOpen.addEventListener("click", () => {
+      openTutorPanel();
+      if (els.tutorInput) els.tutorInput.focus();
+    });
+  }
+  if (els.tutorForm) {
+    els.tutorForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      askTutor(els.tutorInput ? els.tutorInput.value : "", "");
+    });
+  }
+  if (els.tutorChips) {
+    els.tutorChips.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-tutor-chip]");
+      if (!button) return;
+      const action = button.dataset.tutorChip;
+      if (action === "idea") revealIdeaStep();
+      askTutor("", action);
+    });
+  }
+  if (els.ideaReveal) els.ideaReveal.addEventListener("click", revealIdeaStep);
+  if (els.ideaNext) els.ideaNext.addEventListener("click", revealIdeaStep);
+  document.addEventListener("selectionchange", () => {
+    if (!assistAllowed()) return;
+    renderTutorChips();
+    if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
+  });
+}
+
+bindTutorUi();
 boot();
