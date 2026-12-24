@@ -7,12 +7,11 @@
   <title>Контрольная</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224paper">
+  <link rel="stylesheet" href="/static/style.css?v=20261224ide">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
-  <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
-  <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.min.css">
+  <link rel="stylesheet" href="/static/editor.css?v=20261224ide">
 </head>
 <body class="control-page">
   <a class="skip-link" href="#main">К заданиям</a>
@@ -97,9 +96,11 @@
               <button id="run" type="button">Запустить</button>
             </div>
             <p class="muted">Запусти код перед сдачей и перенеси результат в поле ответа. Учитель увидит ответ и программу.</p>
-            <textarea id="code" spellcheck="false" autocomplete="off"></textarea>
+            <div class="editor-wrap">
+              <textarea id="code" spellcheck="false" autocomplete="off"></textarea>
+            </div>
             <label class="control-field">Ввод для input()
-              <textarea id="stdin" class="plain-input" placeholder="Если программа читает input()"></textarea>
+              <textarea id="stdin" aria-label="Ввод для input()" class="plain-input" placeholder="Если программа читает input()"></textarea>
             </label>
             <p id="file-note" class="muted"></p>
             <p id="timer" class="muted">Время: —</p>
@@ -136,10 +137,13 @@
   <script src="/vendor/codemirror/addon/hint/show-hint.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/foldcode.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/foldgutter.min.js"></script>
-  <script src="/vendor/codemirror/addon/dialog/dialog.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-  <script src="/vendor/codemirror/addon/search/search.min.js"></script>
   <script src="/static/student-auth.js?v=20261224studio"></script>
-  <script src="/static/control.js?v=20261224studio"></script>
+  <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
+  <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
+  <script src="/vendor/lezer-python/parser.min.js"></script>
+  <script src="/static/python-tools.js?v=20261224ide"></script>
+  <script src="/static/editor.js?v=20261224ide"></script>
+  <script src="/static/control.js?v=20261224ide"></script>
 </body>
 </html>

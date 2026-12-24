@@ -6,12 +6,11 @@
   <title>Песочница Python</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224paper">
-  <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
+  <link rel="stylesheet" href="/static/style.css?v=20261224ide">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
-  <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.min.css">
+  <link rel="stylesheet" href="/static/editor.css?v=20261224ide">
 </head>
 <body class="playground-page">
   <a class="skip-link" href="#main">К редактору</a>
@@ -39,8 +38,10 @@
           <h2>Песочница Python</h2>
           <button id="run" type="button">Запустить</button>
         </div>
-        <textarea id="code" spellcheck="false">print("Привет")
+        <div class="editor-wrap">
+          <textarea id="code" spellcheck="false">print("Привет")
 </textarea>
+        </div>
         <p class="muted">Можно загрузить текстовый файл до 20 МБ. Программа может работать до 2 минут и использовать до 1 ГБ памяти.</p>
       </section>
       <section class="panel">
@@ -65,9 +66,12 @@
   <script src="/vendor/codemirror/addon/hint/show-hint.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/foldcode.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/foldgutter.min.js"></script>
-  <script src="/vendor/codemirror/addon/dialog/dialog.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-  <script src="/vendor/codemirror/addon/search/search.min.js"></script>
-  <script src="/static/playground.js?v=20261224studio"></script>
+  <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
+  <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
+  <script src="/vendor/lezer-python/parser.min.js"></script>
+  <script src="/static/python-tools.js?v=20261224ide"></script>
+  <script src="/static/editor.js?v=20261224ide"></script>
+  <script src="/static/playground.js?v=20261224ide"></script>
 </body>
 </html>

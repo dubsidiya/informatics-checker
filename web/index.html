@@ -8,12 +8,11 @@
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224paper">
+  <link rel="stylesheet" href="/static/style.css?v=20261224ide">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
-  <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
-  <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.min.css">
+  <link rel="stylesheet" href="/static/editor.css?v=20261224ide">
 </head>
 <body class="index-page">
   <a class="skip-link" href="#main">К задачам</a>
@@ -175,30 +174,17 @@
 
       <div class="work-column">
         <section class="panel editor-wrap">
-          <div class="editor-bar">
-            <h2><span class="sr-only">Твой код</span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#term"/></svg>main.py</h2>
-            <div class="editor-actions">
-              <button type="button" class="icon-btn" id="jump-task" title="К условию" aria-label="К условию"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg></button>
-              <button type="button" id="code-reset" class="icon-btn practice-only" title="Вернуть заготовку" aria-label="Вернуть заготовку"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#reset"/></svg></button>
-              <button type="button" id="code-copy" class="icon-btn" title="Скопировать код" aria-label="Скопировать код"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button>
-              <button type="button" id="editor-full" class="icon-btn" title="На весь экран" aria-label="На весь экран"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#expand"/></svg></button>
-            </div>
+          <div class="editor-actions">
+            <button type="button" class="icon-btn" id="jump-task" title="К условию" aria-label="К условию"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg></button>
+            <button type="button" id="code-reset" class="icon-btn practice-only" title="Вернуть заготовку" aria-label="Вернуть заготовку"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#reset"/></svg></button>
+            <button type="button" id="code-copy" class="icon-btn" title="Скопировать код" aria-label="Скопировать код"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button>
           </div>
           <textarea id="code" aria-label="Редактор Python" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-          <div class="editor-status" id="editor-status">
-            <span id="editor-cursor">стр. 1, кол. 1</span>
-            <span id="editor-sig" class="editor-sig"></span>
-            <span class="editor-meta">Python 3</span>
-          </div>
           <div class="run-bar">
             <button id="tutor-open" type="button" class="ghost-btn practice-assist">Помощник</button>
             <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
             <button id="run" type="button" title="Проверить решение (Ctrl + Enter)">Проверить</button>
           </div>
-          <details class="editor-keys" id="editor-keys">
-            <summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#keyboard"/></svg>Горячие клавиши</summary>
-            <ul></ul>
-          </details>
         </section>
         <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
         <section id="tutor" class="panel tutor-panel practice-assist" aria-labelledby="tutor-title">
@@ -239,13 +225,13 @@
   <script src="/vendor/codemirror/addon/fold/foldcode.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/foldgutter.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/indent-fold.min.js"></script>
-  <script src="/vendor/codemirror/addon/dialog/dialog.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-  <script src="/vendor/codemirror/addon/search/search.min.js"></script>
-  <script src="/vendor/codemirror/addon/search/jump-to-line.min.js"></script>
+  <script src="/static/student-auth.js?v=20261224studio"></script>
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
-  <script src="/static/student-auth.js?v=20261224studio"></script>
-  <script src="/static/app.js?v=20261224studio"></script>
+  <script src="/vendor/lezer-python/parser.min.js"></script>
+  <script src="/static/python-tools.js?v=20261224ide"></script>
+  <script src="/static/editor.js?v=20261224ide"></script>
+  <script src="/static/app.js?v=20261224ide"></script>
 </body>
 </html>

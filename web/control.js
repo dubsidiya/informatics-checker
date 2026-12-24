@@ -20,7 +20,6 @@ const els = {
 };
 
 let tokenKey = "";
-const PY_WORDS = ["False", "None", "True", "and", "as", "assert", "break", "class", "continue", "def", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "abs", "all", "any", "bin", "bool", "dict", "enumerate", "filter", "float", "input", "int", "len", "list", "map", "max", "min", "open", "ord", "pow", "print", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip"];
 
 let csrf = "";
 let token = "";
@@ -234,60 +233,18 @@ function armTimer(data) {
   if (!finished) clockHandle = setInterval(renderClock, 250);
 }
 
-function pythonHint(cm) {
-  const cursor = cm.getCursor();
-  const tokenAt = cm.getTokenAt(cursor);
-  const prefix = (tokenAt.string || "").slice(0, cursor.ch - tokenAt.start);
-  if (!/^[A-Za-z_]\w*$/.test(prefix)) return null;
-  const list = PY_WORDS.filter((word) => word.startsWith(prefix) && word !== prefix);
-  return { list, from: CodeMirror.Pos(cursor.line, tokenAt.start), to: cursor };
-}
-
 function ensureEditor() {
   if (editor) {
     editor.refresh();
     return;
   }
-  editor = CodeMirror.fromTextArea(document.getElementById("code"), {
-    mode: { name: "python", version: 3 },
-    screenReaderLabel: "Редактор Python",
-    theme: "material",
-    lineNumbers: true,
-    indentUnit: 4,
-    tabSize: 4,
-    indentWithTabs: false,
-    lineWrapping: true,
-    matchBrackets: true,
-    autoCloseBrackets: { pairs: "()[]{}''\"\"", explode: "[]{}" },
-    styleActiveLine: true,
-    foldGutter: true,
-    gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"],
-    extraKeys: {
-      "Ctrl-Space": "autocomplete",
-      "Alt-Space": "autocomplete",
-      "Ctrl-/": "toggleComment",
-      "Cmd-/": "toggleComment",
-      "Ctrl-Enter": () => runCode(),
-      "Cmd-Enter": () => runCode(),
-      Tab(cm) {
-        if (cm.somethingSelected()) return cm.execCommand("indentMore");
-        cm.execCommand("insertSoftTab");
-      },
-    },
+  editor = PythonEditor.create(document.getElementById("code"), {
+    files: () => [tasks[current]?.file],
   });
   editor.on("change", () => {
     if (silent || !tasks[current]) return;
     rememberDraft();
     persistProgress();
-  });
-  editor.on("inputRead", (cm, change) => {
-    if (cm.state.completionActive) return;
-    const typed = change.text[0] || "";
-    if (!/[A-Za-z_]/.test(typed)) return;
-    const tokenAt = cm.getTokenAt(cm.getCursor());
-    if ((tokenAt.string || "").length >= 2 && tokenAt.type !== "comment" && tokenAt.type !== "string") {
-      cm.showHint({ completeSingle: false, hint: pythonHint });
-    }
   });
 }
 
@@ -308,8 +265,7 @@ function rememberDraft() {
 function applyDraft(task) {
   const saved = drafts[task.id] || {};
   silent = true;
-  editor.setValue(typeof saved.code === "string" ? saved.code : starter(task));
-  editor.clearHistory();
+  editor.loadDraft(`${token}:${task.id}`, typeof saved.code === "string" ? saved.code : starter(task));
   silent = false;
   els.stdin.value = typeof saved.stdin === "string" ? saved.stdin : "";
   els.output.textContent = "Здесь появится вывод программы.";
@@ -628,7 +584,7 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest("textarea, .CodeMirror")) return;
+  if (target.closest("textarea, .CodeMirror, .editor-wrap")) return;
   if (target.id === "hand-in") return;
   if (!target.closest("#paper")) return;
   if (target.closest("button, a")) return;
@@ -697,6 +653,7 @@ async function runCode() {
     });
     const data = await response.json().catch(() => ({}));
     if (!runStillHere(ticket, taskId)) return;
+    if (editor.getValue() === source) editor.showRunResult(data);
     if (!response.ok || data.ok === false) {
       els.output.textContent = data.detail || "Не удалось запустить программу.";
       return;

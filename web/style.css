@@ -261,87 +261,6 @@ textarea:focus-visible,
 
 .task-count, .muted { color: var(--muted); font-size: 13px; margin: 0; }
 
-.editor-wrap .CodeMirror {
-  flex: 0 0 auto;
-  min-height: 220px;
-  height: 280px;
-  margin-top: 10px;
-  border-radius: 10px 10px 0 0;
-  font-family: var(--mono);
-  font-size: 15px;
-  line-height: 1.55;
-  border: 1px solid #111;
-  clip-path: none !important;
-  cursor: text;
-}
-.CodeMirror-scroll { min-height: 100%; }
-.CodeMirror [contenteditable="true"] {
-  outline: none;
-  caret-color: #ffcb6b;
-}
-.CodeMirror-gutters { border-right: 1px solid #111; }
-.CodeMirror-activeline-background { background: rgba(255, 255, 255, 0.06); }
-.CodeMirror-matchingbracket {
-  background: #80cbc4;
-  color: #000 !important;
-  border-radius: 2px;
-}
-.CodeMirror-nonmatchingbracket { color: #ff5370 !important; }
-.cm-matchhighlight { background: rgba(255, 215, 64, 0.28); }
-.cm-python-error {
-  text-decoration: wavy underline #ff5370;
-  text-decoration-skip-ink: none;
-}
-.CodeMirror-foldgutter-open, .CodeMirror-foldgutter-folded { cursor: pointer; color: #90a4ae; }
-.CodeMirror-foldmarker {
-  background: #37474f;
-  color: #cfd8dc;
-  border-radius: 4px;
-  padding: 0 4px;
-  cursor: pointer;
-}
-
-.CodeMirror-hints {
-  background: #263238;
-  border: 1px solid #546e7a;
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-  font-family: var(--mono);
-  font-size: 13px;
-  max-height: 260px;
-  z-index: 50;
-}
-.CodeMirror-hint {
-  color: #eceff1;
-  padding: 4px 10px;
-}
-.CodeMirror-hint-active {
-  background: #546e7a;
-  color: #fff;
-}
-.CodeMirror-hint.hint-snippet::after,
-.CodeMirror-hint.hint-method::after,
-.CodeMirror-hint.hint-keyword::after,
-.CodeMirror-hint.hint-file::after {
-  float: right;
-  margin-left: 16px;
-  color: #90a4ae;
-  font-size: 11px;
-}
-.CodeMirror-hint.hint-snippet::after { content: "шаблон"; }
-.CodeMirror-hint.hint-method::after { content: "метод"; }
-.CodeMirror-hint.hint-keyword::after { content: "слово"; }
-.CodeMirror-hint.hint-file::after { content: "файл"; }
-
-.CodeMirror-dialog {
-  background: #263238;
-  color: #eceff1;
-  border-bottom: 1px solid #546e7a;
-  font-family: var(--sans);
-}
-.CodeMirror-dialog input { color: #eceff1; font-family: var(--mono); }
-
-.editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .ghost-btn {
   background: transparent;
   color: var(--ink);
@@ -352,70 +271,6 @@ textarea:focus-visible,
   cursor: pointer;
 }
 .ghost-btn:hover { background: var(--chip); }
-
-.editor-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  align-items: center;
-  background: #1b232a;
-  color: #b0bec5;
-  font: 12px var(--mono);
-  padding: 6px 12px;
-  border: 1px solid #111;
-  border-top: 0;
-  border-radius: 0 0 10px 10px;
-}
-.editor-sig { color: #80cbc4; }
-.editor-meta { margin-left: auto; color: #78909c; }
-
-.editor-keys {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-.editor-keys summary { cursor: pointer; user-select: none; }
-.editor-keys ul {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  line-height: 1.7;
-  columns: 2;
-  column-gap: 24px;
-}
-.editor-keys kbd {
-  display: inline-block;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 4px;
-  padding: 0 5px;
-  font: 12px var(--mono);
-  color: var(--ink);
-}
-
-.CodeMirror.syntax-mark { box-shadow: inset 0 0 0 2px var(--bad); }
-
-body.editor-full { overflow: hidden; }
-body.editor-full::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background: rgba(29, 36, 48, 0.45);
-  z-index: 39;
-}
-body.editor-full .editor-wrap {
-  position: fixed;
-  inset: 10px;
-  z-index: 40;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.35);
-}
-body.editor-full .editor-wrap .CodeMirror {
-  flex: 1 1 auto;
-  height: auto !important;
-  min-height: 0;
-}
 
 .account-panel { margin-bottom: 16px; }
 .account-panel h2 { margin-top: 0; }
@@ -809,7 +664,6 @@ body.editor-full .editor-wrap .CodeMirror {
 .exam-start:disabled { opacity: 0.6; cursor: default; }
 body.exam-on .practice-only { display: none !important; }
 body.exam-on .filters { display: none; }
-body.exam-on .editor-keys { display: none; }
 
 body.exam-on .onboard { display: none !important; }
 .coach {
@@ -1048,7 +902,6 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 @media (max-width: 820px) {
   .grid-2 { grid-template-columns: minmax(0, 1fr); }
   .teacher-page .stats { grid-template-columns: repeat(2, 1fr); }
-  .editor-keys ul { columns: 1; }
 }
 
 .task-search-label {
@@ -1080,7 +933,6 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 }
 
 .trace-head { margin-top: 18px; }
-.editor-actions.spacing { margin-bottom: 10px; }
 
 .control-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .control-submit button {
@@ -1131,7 +983,6 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
   gap: 16px;
   align-items: start;
 }
-.control-lab .CodeMirror { height: 38vh; min-height: 260px; }
 .control-lab .plain-input { min-height: 72px; }
 .control-lab .program-output { min-height: 120px; max-height: 240px; }
 .control-nav-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
@@ -1636,9 +1487,7 @@ summary { cursor: pointer; }
   .brief-top { gap: 6px; }
   .level { flex-wrap: wrap; gap: 5px; }
   .control-statement { max-height: none; }
-  .editor-sig { overflow-wrap: anywhere; }
 }
-body.editor-full .editor-keys[open] { max-height: 35vh; overflow-y: auto; }
 .brief-top, .level { display: flex; align-items: center; gap: 10px; }
 .brief-top { justify-content: space-between; margin-bottom: 12px; }
 .brief .level { font-size: 13px; font-weight: 550; color: var(--muted); margin: 0; }
@@ -1682,32 +1531,9 @@ body.editor-full .editor-keys[open] { max-height: 35vh; overflow-y: auto; }
 /* Code workspace */
 .work-column { gap: var(--space); }
 .editor-wrap { padding: 0; }
-.editor-wrap .editor-bar {
-  padding: 10px 14px 10px 19px; background: #292f33; border-bottom: 1px solid #ffffff12;
-  color: #f3f5f4; border-radius: 9px 9px 0 0;
-}
-.editor-wrap .editor-bar h2 { display: flex; align-items: center; gap: 10px; font: 600 14px var(--mono); }
-.editor-wrap .editor-bar h2 .ui-icon { color: #a0d4c3; width: 20px; height: 20px; }
-.editor-actions { gap: 4px; }
-.editor-actions .icon-btn { color: #c6d0ce; }
-.editor-actions .icon-btn:hover:not(:disabled) { background: #3c464a; color: white; }
-.editor-wrap .CodeMirror, .editor-wrap #code {
-  height: clamp(252px, 35vh, 480px); margin: 0; border: 0; border-radius: 0;
-  background: var(--code-bg); color: var(--code-fg); font: 15px/1.72 var(--mono);
-}
-.editor-wrap .CodeMirror-focused { outline-offset: -2px; outline-color: #83c7b2; }
-.editor-wrap .CodeMirror-lines { padding-block: 16px; }
-.editor-wrap .cm-s-material .CodeMirror-gutters { background: var(--code-bg); border: none; padding-left: 7px; }
-.editor-status { background: var(--code-bg); padding: 9px 18px; border-radius: 0; border: 0; color: #afbdbc; }
-.editor-meta { color: #becac8; }
 .run-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 16px; }
 .run-bar #run { margin-left: auto; }
 #tutor-open { min-height: 40px; }
-.editor-keys { border-top: 1px solid var(--line); margin: 0; padding: 11px 18px; }
-.editor-keys summary { display: flex; align-items: center; gap: 9px; }
-.editor-keys summary::after { content: "+"; margin-left: auto; font-size: 17px; }
-.editor-keys[open] summary::after { content: "−"; }
-.editor-keys summary:hover { color: var(--info); }
 #copy-status:not(:empty) { position: fixed; bottom: 26px; z-index: 60; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 10px 18px; border-radius: 10px; box-shadow: 0 5px 25px var(--shadow); }
 #tutor-title { display: flex; align-items: center; gap: 9px; }
 .tutor-head { align-items: center; }
@@ -1750,7 +1576,6 @@ body.editor-full .editor-keys[open] { max-height: 35vh; overflow-y: auto; }
 .control-tab.is-filled { box-shadow: inset 0 -4px 0 #72b89d; }
 .control-status-side { flex-direction: row; align-items: center; gap: 20px; }
 .control-clock { font-size: 22px; color: var(--info); }
-.control-lab .CodeMirror, .sandbox-code .CodeMirror { margin: 15px 0; font: 15px/1.65 var(--mono); border: 1px solid var(--line); border-radius: 7px; }
 .control-lab .editor-bar, .playground .editor-bar { margin-bottom: 12px; flex-wrap: wrap; }
 .control-statement { font-size: 16px; overflow-wrap: anywhere; }
 .control-task a { color: var(--info); }
@@ -1763,12 +1588,6 @@ body.editor-full .editor-keys[open] { max-height: 35vh; overflow-y: auto; }
 .file-upload input { display: block; max-width: 100%; margin-top: 8px; }
 .file-upload input::file-selector-button { padding: 9px 13px; font: 600 13px var(--sans); background: var(--info-bg); color: var(--info); border: none; border-radius: 8px; cursor: pointer; }
 .playground { gap: var(--space); }
-.playground .CodeMirror { height: max(410px, 60vh); }
-.panel .cm-s-material.CodeMirror, .panel .cm-s-material .CodeMirror-gutters { background-color: var(--code-bg); color: var(--code-fg); }
-.panel .cm-s-material .CodeMirror-linenumber { color: #99aaa8; }
-.panel .cm-s-material .CodeMirror-activeline-background { background: #ffffff08; }
-.panel:not(.editor-wrap) .cm-s-material .CodeMirror-lines { padding-block: 12px; }
-.panel .cm-s-material span.cm-comment { color: #a7b9b6; }
 .login-panel { max-width: 440px; margin: clamp(10px,4vh,60px) auto; padding: 30px; }
 .login-panel .muted, #account-hint { font-size: 14px; line-height: 1.5; }
 .teacher-tabs { gap: 6px; border-bottom: 1px solid var(--line); }
@@ -1837,13 +1656,11 @@ body.editor-full .editor-keys[open] { max-height: 35vh; overflow-y: auto; }
   .control-clock { font-size: 20px; }
   .exam-bar, .progress-title { flex-direction: column; align-items: start; gap: 8px; }
   .progress-recommendations { flex-direction: column; }
-  .editor-wrap .CodeMirror { height: 260px; }
   .teacher-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .teacher-status-copy { min-width: 0; }
   .teacher-status-tools { gap: 12px; }
   .teacher-status-tools .quiet-check { width: 100%; }
   .teacher-tab { padding: 11px 2px; font-size: clamp(12px,3.3vw,14px); }
-  .playground .CodeMirror { height: 330px; }
   .stats { gap: 8px; }
   .stat { padding: 12px; font-size: 13px; }
   .name-field input, .filters select, .filters .task-search, .teacher-filters :is(input,select), .plain-input { font-size: 16px; min-height: 44px; }
