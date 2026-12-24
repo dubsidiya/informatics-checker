@@ -403,7 +403,10 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261224bank"', index)
+        # Cache-busting labels can change on each frontend release.
+        self.assertRegex(index, r'<script src="/static/app\.js\?v=[^"\s]+"></script>')
+        self.assertRegex(index, r'<script src="/static/learning-plan\.js\?v=[^"\s]+"></script>')
+        self.assertLess(index.index('/static/learning-plan.js?'), index.index('/static/app.js?'))
         self.assertIn('/static/style.css?v=20261224bank"', index)
         self.assertIn("/api/tutor/status/", app_js)
         self.assertIn("pollTutorReply", app_js)
