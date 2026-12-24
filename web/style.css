@@ -118,6 +118,14 @@ html, body {
   font-family: system-ui, sans-serif;
 }
 
+.app-version {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
 h1, h2, h3 { margin: 0; font-weight: 600; }
 h1 { font-size: clamp(26px, 4vw, 34px); line-height: 1.15; overflow-wrap: anywhere; }
 h2 { font-size: 22px; margin-bottom: 12px; }
@@ -1156,6 +1164,15 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 }
 .explain-block.mentor.dead-end span { color: var(--bad); }
 .explain-block.mentor.dead-end .mentor-reason b { color: var(--bad); }
+.explain-block.ans-review {
+  margin-top: 12px;
+  background: var(--info-bg);
+  border-left: 3px solid var(--info, #4a7bd0);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.explain-block.ans-review span { color: var(--info); }
+.explain-block.ans-review p { white-space: normal; }
 
 .more-checks { margin-top: 8px; }
 .more-checks summary {
@@ -1506,4 +1523,149 @@ body.teacher-drawer-open { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .teacher-drawer-panel { scroll-behavior: auto; }
+}
+
+.practice-assist.hidden,
+body.exam-on .practice-assist { display: none !important; }
+
+.idea-steps {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+.idea-steps h3 { margin: 4px 0 8px; }
+.idea-cover {
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.idea-cover p { margin: 0 0 10px; }
+.idea-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.idea-list li {
+  background: var(--chip);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.idea-list b { display: block; margin-bottom: 4px; }
+.idea-list span { color: var(--muted); }
+
+.tutor-panel { display: flex; flex-direction: column; gap: 10px; }
+.tutor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+.tutor-head h2 { margin: 0; }
+.tutor-sees { margin: 0; color: var(--muted); font-size: 13px; }
+.tutor-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.tutor-depth {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--info-bg);
+  color: var(--info);
+  font: 600 12px var(--sans);
+}
+.tutor-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
+}
+.tutor-msg {
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+.tutor-msg.student { background: var(--chip); }
+.tutor-msg.assistant { background: var(--info-bg); }
+.tutor-msg.pending { opacity: 0.78; }
+.tutor-msg.fresh { animation: tutor-reply-in 0.45s ease; }
+.tutor-chips button:disabled { opacity: 0.62; cursor: wait; }
+.tutor-chips button.busy,
+.tutor-chips button.active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+.tutor-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+.tutor-loading.hidden { display: none; }
+.tutor-loading p { margin: 0; color: var(--muted); font-size: 13px; }
+.tutor-loading-track {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--chip);
+}
+.tutor-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--info);
+  animation: tutor-loading-slide 1s ease-in-out infinite;
+}
+@keyframes tutor-loading-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+@keyframes tutor-reply-in {
+  from { opacity: 0.25; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutor-loading-bar,
+  .tutor-msg.fresh { animation: none; }
+  .tutor-loading-bar { width: 100%; transform: none; }
+}
+.tutor-msg p { margin: 0; }
+.tutor-msg p + p, .tutor-msg pre { margin-top: 8px; }
+.tutor-msg code, .tutor-msg pre {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.tutor-msg pre {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+.tutor-inline {
+  margin-top: 8px;
+}
+.tutor-inline button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: 600 13px var(--sans);
+  cursor: pointer;
 }

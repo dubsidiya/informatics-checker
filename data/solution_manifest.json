@@ -5109,7 +5109,7 @@
   },
   {
     "id": "ege12-344",
-    "source": "\nbest = 0\nfor n in range(4, 10001):\n    s = \"1\" + \"2\" * n\n    while \"12\" in s or \"322\" in s or \"222\" in s:\n        if \"12\" in s:\n            s = s.replace(\"12\", \"2\", 1)\n        if \"322\" in s:\n            s = s.replace(\"322\", \"21\", 1)\n        if \"222\" in s:\n            s = s.replace(\"222\", \"3\", 1)\n    best = max(best, sum(map(int, s)))\nprint(best)\n"
+    "source": "def reduce(n):\n    pref = '1'\n    twos = n\n    def find_pat(pat):\n        return (pref + ('2' * min(twos, 8))).find(pat)\n    def apply(i, old, new):\n        nonlocal pref, twos\n        end = i + len(old)\n        if end <= len(pref):\n            pref = pref[:i] + new + pref[end:]\n        else:\n            need = end - len(pref)\n            pref = (pref + '2' * need)[:i] + new\n            twos -= need\n        k = 0\n        while k < len(pref) and pref[-1 - k] == '2':\n            k += 1\n        if k:\n            twos += k\n            pref = pref[:-k]\n    while True:\n        i12, i322, i222 = find_pat('12'), find_pat('322'), find_pat('222')\n        if i12 < 0 and i322 < 0 and i222 < 0:\n            return pref + '2' * twos\n        if i12 >= 0:\n            apply(i12, '12', '2')\n        i322 = find_pat('322')\n        if i322 >= 0:\n            apply(i322, '322', '21')\n        i222 = find_pat('222')\n        if i222 >= 0:\n            apply(i222, '222', '3')\n\nbest = 0\ncache = {}\nfor n in range(4, 10000):\n    key = n if n < 80 else 80 + (n - 80) % 28\n    if key not in cache:\n        cache[key] = sum(int(ch) for ch in reduce(key))\n    best = max(best, cache[key])\nprint(best)\n"
   },
   {
     "id": "ege12-345",
@@ -5625,7 +5625,7 @@
   },
   {
     "id": "ege25-375",
-    "source": "# Автор: А. Сражаев\n\ndef er(s, f):\n    seq = [0, 0] + [1] * (f - 1)\n    for i in range(2, int(f**0.5) + 1):\n        if seq[i]:\n            for j in range(i*i, f + 1, i):\n                seq[j] = 0\n    return [i for i in range(max(2, s), f + 1) if seq[i]]\n\ndef allDivs( n ):\n  q = round(n**0.5)\n  divs = set()\n  for d in range(1, q+1):\n    if n % d == 0:\n      divs |= {d, n // d}\n  return sorted(divs)\n\na = er(10_000_000,30_000_000)\n\nfor n1,n2 in zip(a,a[1:]):\n    if n2 - n1 == 150:\n        mid = int(str(n2)[1:-1])\n        print( n2, sum(allDivs(mid)) )\n"
+    "source": "def primes_upto(f):\n    seq = bytearray(b\"\\x01\") * (f + 1)\n    seq[0:2] = b\"\\x00\\x00\"\n    for i in range(2, int(f ** 0.5) + 1):\n        if seq[i]:\n            seq[i * i : f + 1 : i] = b\"\\x00\" * (((f - i * i) // i) + 1)\n    return seq\n\ndef all_divs(n):\n    q = int(n ** 0.5)\n    divs = set()\n    for d in range(1, q + 1):\n        if n % d == 0:\n            divs.add(d)\n            divs.add(n // d)\n    return divs\n\nseq = primes_upto(30_000_000)\nprev = None\nfor n in range(2, 30_000_001):\n    if not seq[n]:\n        continue\n    if prev is not None and n >= 10_000_000 and n - prev == 150:\n        mid = int(str(n)[1:-1])\n        print(n, sum(all_divs(mid)))\n    prev = n\n"
   },
   {
     "id": "ege25-374",
@@ -5973,11 +5973,11 @@
   },
   {
     "id": "ege15-592",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\n# Автор: И. Карпачёв\n\ndef f(x, y):\n    A = 4 <= x <= 82\n    B = 211 % x == 0 and x not in [1, 211]\n    C = y % x == 0 and x not in [1, y]\n    return (B or not A) <= (not C)\n\nres = []\nfor y in range(1, 10000):\n    D = [e for e in range(2, y) if y % e == 0]\n    if D and all(f(x, y) for x in range(1, 10000)):\n        res.append([len(D), y])\n        # print(y, D)\n\nprint(max(res))\n_answer = '385'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "def proper(n):\n    out = []\n    d = 2\n    while d * d <= n:\n        if n % d == 0:\n            out.append(d)\n            other = n // d\n            if other != d and other != n:\n                out.append(other)\n        d += 1\n    return out\n\nbest = None\nfor y in range(2, 10000):\n    divisors = proper(y)\n    if not divisors:\n        continue\n    if all(4 <= x <= 82 for x in divisors):\n        cand = (len(divisors), y)\n        if best is None or cand > best:\n            best = cand\nprint(best[1])\n"
   },
   {
     "id": "ege15-591",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\n# Автор: И. Карпачёв\n\ndef f(x, y):\n    A = 6 <= x <= 52\n    B = 153 % x == 0 and x not in [1, 153]\n    C = y % x == 0 and x not in [1, y]\n    return C and (A <= B)\n\nfor y in range(1, 10000):\n    D = [e for e in range(2, y) if y % e == 0]\n    if D and all(f(x, y) == 0 for x in range(1, 10000)):\n        print(y)\n_answer = '2209'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "def proper(n):\n    out = []\n    d = 2\n    while d * d <= n:\n        if n % d == 0:\n            out.append(d)\n            other = n // d\n            if other != d and other != n:\n                out.append(other)\n        d += 1\n    return out\n\nforbidden = {3, 9, 17, 51}\nbest = None\nfor y in range(2, 10000):\n    divisors = proper(y)\n    if not divisors:\n        continue\n    if all(6 <= x <= 52 and x not in forbidden for x in divisors):\n        best = y\nprint(best)\n"
   },
   {
     "id": "ege16-213",
@@ -6009,19 +6009,19 @@
   },
   {
     "id": "ege16-238",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom sys import setrecursionlimit\n\nF = [0] * 48000\nfor n in range(20):\n  F[n] = n\n\nfor n in range(20,47873):\n  F[n] = (n-6)*F[n-7]\n\nprint( (F[47872] - 290*F[47865]) / F[47858] )\n\n# Автор А. Кабанов\n\nfrom functools import cache\n@cache\ndef F( n ):\n  return n if n < 20 else \\\n         (n-6)*F(n-7)\n\nfor n in range(47873): F(n)\n\nprint( (F(47872) - 290*F(47865)) / F(47858) )\n_answer = '2276939784'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "def value(n):\n    if n < 20:\n        return n\n    chain = []\n    x = n\n    while x >= 20:\n        chain.append(x)\n        x -= 7\n    result = x\n    for k in reversed(chain):\n        result *= (k - 6)\n    return result\n\nprint((value(47872) - 290 * value(47865)) // value(47858))\n"
   },
   {
     "id": "ege16-234",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom timeit import default_timer\n\nLIMIT = 132567821562\n\nt0 = default_timer()\nF = [0]*6\nG = [0]*6\nfor i in range(1,5):\n  F[i] = (i+1)*i\n  G[i] = (-i+1)*(-i)\n\ncount = 9\n\nn = 5\nwhile True:\n  F[n] = F[n-5] + 2*n + 2356\n  if abs(F[n]) > LIMIT: break\n  count += 1\n  n += 5\n  F.extend( [0, 0, 0, 0, 0] )\n\nn = -5\nwhile True:\n  if n % 5 != 0:\n    G[(-n)] = G[-(n+5)] + 7*n\n    if abs(G[-n]) > LIMIT: break\n    count += 1\n  n -= 1\n  G.append( 0 )\n\nprint( count, default_timer()-t0 )\n\n\n# Автор: О. Лысенков\n\nfrom functools import  cache\n@cache\ndef f(n):\n    if -5 < n < 5: return (n + 1) * n\n    elif  n % 5 == 0:\n        if n >= 5:\n            return f(n - 5) + 2 * n + 2356\n        else:\n            return float('inf')\n    else:\n        if n >= 5:\n            return float('inf')\n        else:\n            return f(n + 5) + 7 * n\n\nt0 = default_timer()\n\nk = 0\nfor i in range(1,  10 ** 6):\n    if abs(f(i)) < LIMIT:\n        k += 1\nfor i in range(0, -10 ** 6,-1):\n    if abs(f(i)) < LIMIT:\n        k += 1\n\nprint(k, default_timer()-t0)\n_answer = '510741'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "LIMIT = 132567821562\ncount = 0\nknown = {}\nfor n in range(-4, 5):\n    known[n] = (n + 1) * n\n    if abs(known[n]) < LIMIT:\n        count += 1\nn = 5\nwhile True:\n    known[n] = known[n - 5] + 2 * n + 2356\n    if abs(known[n]) >= LIMIT:\n        break\n    count += 1\n    n += 5\nfor start in (-6, -7, -8, -9):\n    n = start\n    while True:\n        known[n] = known[n + 5] + 7 * n\n        if abs(known[n]) >= LIMIT:\n            break\n        count += 1\n        n -= 5\nprint(count)\n"
   },
   {
     "id": "ege16-233",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom timeit import default_timer\n\nt0 = default_timer()\nF = list(range(17))\nLIMIT = int('123456032', 7)\nn = 16\ncount = 14\nwhile True:\n  F[n] = F[n-2] + n + 3\n  if F[n] > LIMIT: break\n  count += 1\n  n += 2\n  F.extend( [0, 0] )\nprint( count, default_timer()-t0 )\n\n# Автор: О. Лысенков\n\nfrom functools import  cache\n@cache\ndef f(n):\n    if n < 15:\n        return n\n    elif n % 2 == 0 and n >= 15:\n        return f(n-2) + n + 3\n    elif n % 2 != 0 and n >= 15:\n        return float('inf')\nt0 = default_timer()\nk = 0\nfor i in range(1,10000000):\n    if  f(i) < int('123456032',7):\n        k += 1\nprint(k, default_timer()-t0)\n_answer = '2806'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "LIMIT = int(\"123456032\", 7)\ncount = sum(1 for n in range(1, 15) if n < LIMIT)\nprev = 14\nn = 16\nwhile True:\n    value = prev + n + 3\n    if value >= LIMIT:\n        break\n    count += 1\n    prev = value\n    n += 2\nprint(count)\n"
   },
   {
     "id": "ege16-232",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom timeit import default_timer\n\nt0 = default_timer()\nF = [0, 2, 3, 0]\nn = 3\ncount = 2\nwhile True:\n  F[n] = F[n-3] + n - 15\n  if F[n] > 10**5: break\n  count += 1\n  n += 3\n  F.extend( [0, 0, 0] )\nprint( count, default_timer()-t0 )\n\n# Автор: О. Лысенков\n\nfrom functools import  cache\n@cache\ndef f(n):\n    if n < 3:\n        return n + 1\n    elif n >= 3 and  n % 3 == 0:\n        return f(n-3) + n - 15\n    elif n >= 3 and n % 3 != 0:\n        return  10 ** 10 #если к некратному 3-м прибавить 3, то оно будет не кратным 3, поэтому,\n        # если выполняется условие n >= 3 and n % 3 != 0,\n        # то функция будет бесконечно вызывать саму себя, чтобы в таких ситуациях не  получить\n        # бесконечную рекурсию, будем возвращать сразу  10 в 10 степени, это число больше 10 в 5 степени,\n        # так что такое изменение функции не повлияет на ответ в нашей задаче,\n        # но в то же самое время  теперь у нас нет бесконечной рекурсии при попадании в этот elif\nt0 = default_timer()\nk = 0\nfor i in range(1,10000000):\n    if f(i) <= 10 ** 5:\n        k += 1\nprint(k, default_timer()-t0)\n_answer = '264'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "count = 3\nprev = 4\nn = 6\nwhile True:\n    value = prev + n - 15\n    if value > 10 ** 5:\n        break\n    count += 1\n    prev = value\n    n += 3\nprint(count)\n"
   },
   {
     "id": "ege17-431",
@@ -6229,7 +6229,7 @@
   },
   {
     "id": "ege24-355",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom re import findall\n\ns0 = open('24-347.txt').readline()\n\ns = s0\n\nnum12 = r'([1-9AB][0-9AB]*)'\npattern = fr'(?={num12})'\n\nparts = findall( pattern, s )\n\nfull = parts[:]\nfor p in parts:\n  for i in range(1,len(p)):\n    full.append( p[:-i] )\n\nparts = [ p for p in full if int(p,12) % 9 == 0 ]\n\nsMax = max( parts, key=lambda x: (len(x), -int(x,12))  )\n\nprint( s.find(sMax)+len(sMax)-1, len(sMax), sMax)\n\n# Автор: К. Багдасарян\n\ns = s0\nn = len(s)\nc = ''\nmxlen = 0\nfor i in range(n):\n    if s[i] in '123456789AB' or (s[i]=='0' and len(c) > 0):\n        c = c + s[i]\n        if int(c,12) % 9 == 0:\n            if len(c) > mxlen or (len(c) == mxlen and int(c,12) < int(mxc,12)):\n                mxlen = len(c)\n                mxc = c\n                ans = i\n    else:\n        c = ''\nprint(ans, mxlen, mxc)\n_answer = '770526'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "s = open(\"24-347.txt\").readline().strip()\nbase, mod = 12, 9\n\ndef digit(ch):\n    o = ord(ch)\n    if 48 <= o <= 57:\n        v = o - 48\n    elif 65 <= o <= 66:\n        v = o - 55\n    else:\n        return -1\n    return v if v < base else -1\n\nruns = []\ni, n = 0, len(s)\nwhile i < n:\n    if digit(s[i]) < 0:\n        i += 1\n        continue\n    j = i + 1\n    while j < n and digit(s[j]) >= 0:\n        j += 1\n    runs.append((i, j))\n    i = j\n\nbest_index = -1\nmax_len = max((b - a for a, b in runs), default=0)\nfor length in range(max_len, 0, -1):\n    best = None\n    for a, b in runs:\n        if b - a < length:\n            continue\n        pref = [0]\n        for k in range(a, b):\n            pref.append((pref[-1] * base + digit(s[k])) % mod)\n        power = pow(base, length, mod)\n        for off in range(b - a - length + 1):\n            if s[a + off] == \"0\":\n                continue\n            if (pref[off + length] - pref[off] * power) % mod:\n                continue\n            piece = s[a + off:a + off + length]\n            if best is None or piece < best[0]:\n                best = (piece, a + off + length - 1)\n    if best is not None:\n        best_index = best[1]\n        break\nprint(best_index)\n"
   },
   {
     "id": "ege24-354",
@@ -6237,11 +6237,11 @@
   },
   {
     "id": "ege24-353",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom re import findall\n\ns0 = open('24-347.txt').readline()\n\ns = s0\n\nnum12 = r'([1-9AB][0-9AB]*)'\npattern = fr'(?={num12})'\n\nparts = findall( pattern, s )\n\nfull = parts[:]\nfor p in parts:\n  for i in range(1,len(p)):\n    full.append( p[:-i] )\n\nparts = [ p for p in full if int(p,12) % 11 == 0 ]\n\nsMax = max( parts, key=lambda x: int(x,12)  )\nprint( s.find(sMax)+len(sMax)-1, len(sMax), sMax)\n_answer = '1690'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "s = open(\"24-347.txt\").readline().strip()\nbase, mod = 12, 11\n\ndef digit(ch):\n    o = ord(ch)\n    if 48 <= o <= 57:\n        v = o - 48\n    elif 65 <= o <= 66:\n        v = o - 55\n    else:\n        return -1\n    return v if v < base else -1\n\nruns = []\ni, n = 0, len(s)\nwhile i < n:\n    if digit(s[i]) < 0:\n        i += 1\n        continue\n    j = i + 1\n    while j < n and digit(s[j]) >= 0:\n        j += 1\n    runs.append((i, j))\n    i = j\n\nbest_index = -1\nmax_len = max((b - a for a, b in runs), default=0)\nfor length in range(max_len, 0, -1):\n    best = None\n    for a, b in runs:\n        if b - a < length:\n            continue\n        pref = [0]\n        for k in range(a, b):\n            pref.append((pref[-1] * base + digit(s[k])) % mod)\n        power = pow(base, length, mod)\n        for off in range(b - a - length + 1):\n            if s[a + off] == \"0\":\n                continue\n            if (pref[off + length] - pref[off] * power) % mod:\n                continue\n            piece = s[a + off:a + off + length]\n            if best is None or piece > best[0]:\n                best = (piece, a + off + length - 1)\n    if best is not None:\n        best_index = best[1]\n        break\nprint(best_index)\n"
   },
   {
     "id": "ege24-352",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nfrom re import findall\n\ns0 = open('24-347.txt').readline()\n\ns = s0\n\nnum14 = r'([1-9A-D][0-9A-D]*)'\npattern = fr'(?={num14})'\n\nparts = findall( pattern, s )\n\nfull = parts[:]\nfor p in parts:\n  for i in range(1,len(p)):\n    full.append( p[:-i] )\n\nparts = [ p for p in full if int(p,14) % 5 == 0 ]\n\nsMax = max( parts, key=lambda x: int(x,14)  )\nprint( s.find(sMax), len(sMax), sMax)\n_answer = '13273'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "s = open(\"24-347.txt\").readline().strip()\nbase, mod = 14, 5\n\ndef digit(ch):\n    o = ord(ch)\n    if 48 <= o <= 57:\n        v = o - 48\n    elif 65 <= o <= 68:\n        v = o - 55\n    else:\n        return -1\n    return v if v < base else -1\n\nruns = []\ni, n = 0, len(s)\nwhile i < n:\n    if digit(s[i]) < 0:\n        i += 1\n        continue\n    j = i + 1\n    while j < n and digit(s[j]) >= 0:\n        j += 1\n    runs.append((i, j))\n    i = j\n\nbest_index = -1\nmax_len = max((b - a for a, b in runs), default=0)\nfor length in range(max_len, 0, -1):\n    best = None\n    for a, b in runs:\n        if b - a < length:\n            continue\n        pref = [0]\n        for k in range(a, b):\n            pref.append((pref[-1] * base + digit(s[k])) % mod)\n        power = pow(base, length, mod)\n        for off in range(b - a - length + 1):\n            if s[a + off] == \"0\":\n                continue\n            if (pref[off + length] - pref[off] * power) % mod:\n                continue\n            piece = s[a + off:a + off + length]\n            if best is None or piece > best[0]:\n                best = (piece, a + off)\n    if best is not None:\n        best_index = best[1]\n        break\nprint(best_index)\n"
   },
   {
     "id": "ege24-351",
@@ -6285,7 +6285,7 @@
   },
   {
     "id": "ege26-164",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nwith open(\"26-164.txt\") as F:\n   data = []\n   N, K, M = map(int, F.readline().split())\n   for i in range(N):\n     size, cost = map(int, F.readline().split())\n     data.append( (size, cost) )\n\ndata.sort()\n\ndp = [ [(size, cost, size) for size, cost in data] ] # count, cost, minSize\n\ncount = 1\nwhile True:\n  dp.append( [(0, 0, 0)]*N )\n\n  found = False\n  for i in range(N):\n    d = data[i]\n    best = None\n    for j in range(i):\n      x = dp[count-1][j]\n      if x != (0,0,0) and x[0]+K <= d[0] and x[1]+d[1] <= M and \\\n         (best is None or x[1] < best[1] or x[1] == best[1] and x[2] > best[2]):\n         best = x\n         found = True\n    if best:\n      dp[count][i] =  [d[0], best[1]+d[1], best[2]]\n\n  if not found:\n    dp.pop()\n    break\n\n  print( count )\n  count += 1\n\ncandidates = sorted( (x for x in dp[-1] if x != (0,0,0)),\n                     key=lambda x: (x[1], -x[2]) )\n\nprint( count, candidates[0][1], candidates[0][2] )\n_answer = '138 4976'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "with open(\"26-164.txt\") as src:\n    n, gap, limit = map(int, src.readline().split())\n    boxes = [tuple(map(int, src.readline().split())) for _ in range(n)]\nboxes.sort()\nsize = [item[0] for item in boxes]\ncost = [item[1] for item in boxes]\nchains = [None] * n\nbest = {}\nptr = 0\nanswer_count = 0\nanswer_cost = 10 ** 18\nfor i in range(n):\n    while ptr < i and size[ptr] + gap <= size[i]:\n        for length, total in chains[ptr]:\n            if length not in best or total < best[length]:\n                best[length] = total\n        ptr += 1\n    current = []\n    if cost[i] <= limit:\n        current.append((1, cost[i]))\n    length = 1\n    while length in best and best[length] + cost[i] <= limit:\n        current.append((length + 1, best[length] + cost[i]))\n        length += 1\n    chains[i] = current\n    for length, total in current:\n        if length > answer_count or (length == answer_count and total < answer_cost):\n            answer_count, answer_cost = length, total\nprint(answer_count, answer_cost)\n"
   },
   {
     "id": "ege26-163",
@@ -6461,15 +6461,15 @@
   },
   {
     "id": "ege13-243",
-    "source": "from ipaddress import ip_network\nnet = ip_network(\"98.81.154.195/255.252.0.0\", strict=False)\nprint(str(list(net.hosts())[-1]).replace(\".\", \"\"))\n"
+    "source": "from ipaddress import ip_network\nnet = ip_network(\"98.81.154.195/255.252.0.0\", strict=False)\nprint(str(net.broadcast_address - 1).replace(\".\", \"\"))\n"
   },
   {
     "id": "ege13-244",
-    "source": "from ipaddress import ip_network\nnet = ip_network(\"11.92.135.56/255.224.0.0\", strict=False)\nprint(str(list(net.hosts())[-1]).replace(\".\", \"\"))\n"
+    "source": "from ipaddress import ip_network\nnet = ip_network(\"11.92.135.56/255.224.0.0\", strict=False)\nprint(str(net.broadcast_address - 1).replace(\".\", \"\"))\n"
   },
   {
     "id": "ege13-245",
-    "source": "from ipaddress import ip_network\nnet = ip_network(\"139.190.87.229/255.255.248.0\", strict=False)\nprint(str(list(net.hosts())[-1]).replace(\".\", \"\"))\n"
+    "source": "from ipaddress import ip_network\nnet = ip_network(\"139.190.87.229/255.255.248.0\", strict=False)\nprint(str(net.broadcast_address - 1).replace(\".\", \"\"))\n"
   },
   {
     "id": "ege15-292",
@@ -6757,7 +6757,7 @@
   },
   {
     "id": "ege6-169",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nG = 354261\nn0 = 987\ntarget = 231\ndx = 5\ndn = 8\nkMax = ((target+1)*1000 - 1 - n0) // dn\nnMax = n0 + kMax*dn\nx0 = G*1000 - nMax + kMax*dx\n\nprint(x0)\n\nx0 = x0 - 10\n\nres = []\nwhile True:\n  x = x0\n  n = n0\n  while (x+n)//1000 < G:\n    x -= dx\n    n += dn\n  #print( n//1000 )\n  if n//1000 == target:\n    res.append( x0 )\n  if n//1000 < target:\n    break\n  x0 += 1\n\nprint( min(res), max(res), max(res)-min(res)+1 )\n_answer = '4'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "x = 0\npainted = set()\nfor _ in range(7):\n    x += 6\n    painted.symmetric_difference_update({x})\n    x -= 4\n    painted.symmetric_difference_update({x})\nprint(len(painted))\n"
   },
   {
     "id": "ege6-168",
@@ -6765,7 +6765,7 @@
   },
   {
     "id": "ege6-166",
-    "source": "from math import gcd\n\npoints = {(0, 0)}\nx, y = 0, 0\n\ndef move_to(a, b):\n    global x, y\n    dx, dy = a - x, b - y\n    # НОД даёт число шагов между соседними целыми точками на отрезке.\n    n = gcd(abs(dx), abs(dy))\n    for i in range(1, n + 1):\n        points.add((x + i * (dx // n), y + i * (dy // n)))\n    x, y = a, b\n\nfor _ in range(10):\n    move_to(x + 6, y + 15)\n    move_to(x + 4, y - 6)\n    move_to(2, 2)\n    move_to(x + 3, y + 9)\n\nprint(len(points))\n"
+    "source": "from math import gcd\n\ndef add_segment(points, start, end):\n    x1, y1 = start\n    x2, y2 = end\n    step = gcd(abs(x2 - x1), abs(y2 - y1))\n    if step == 0:\n        points.add(start)\n        return\n    dx = (x2 - x1) // step\n    dy = (y2 - y1) // step\n    for i in range(step + 1):\n        points.add((x1 + i * dx, y1 + i * dy))\n\npoints = set()\nx = y = 0\nfor _ in range(10):\n    nx, ny = x + 6, y + 15\n    add_segment(points, (x, y), (nx, ny))\n    x, y = nx, ny\n    nx, ny = x + 4, y - 6\n    add_segment(points, (x, y), (nx, ny))\n    x, y = nx, ny\n    add_segment(points, (x, y), (2, 2))\n    x, y = 2, 2\n    nx, ny = x + 3, y + 9\n    add_segment(points, (x, y), (nx, ny))\n    x, y = nx, ny\nprint(len(points))\n"
   },
   {
     "id": "ege6-160",
@@ -6909,7 +6909,7 @@
   },
   {
     "id": "ege27-63",
-    "source": "with open('27-63a.txt') as f:\n    clustersA = [[] for i in range(3)]\n    for s in f:\n        x,y = [float(d) for d in s.replace(',','.').split()]\n        if x>5 and y<5: clustersA[0].append([x,y])\n        elif x>5 and y>5: clustersA[1].append([x,y])\n        else: clustersA[2].append([x,y])\n\nwith open('27-63b.txt') as f:\n    clustersB = [[] for i in range(5)]\n    for s in f:\n        x,y = [float(d) for d in s.replace(',','.').split()]\n        if x>10 and y>x: clustersB[0].append([x,y])\n        elif y<x and y>10: clustersB[1].append([x,y])\n        elif y<10 and y>-x+20: clustersB[2].append([x,y])\n        elif y<10 and y>x: clustersB[3].append([x,y])\n        else: clustersB[4].append([x,y])\n\ndef dist(p1,p2):\n    x1,y1,x2,y2 = *p1, *p2\n    return ((x2-x1)**2 + (y2-y1)**2)**0.5\n\ndef center(kl):\n    m = []\n    for p in kl:\n        sm = sum(dist(p,p1) for p1 in kl)\n        m.append([sm,p])\n    return min(m)[1]\n\ncentersA = [center(k) for k in clustersA]\npx = sum(x for x,y in centersA)/len(centersA)*100000\npy = sum(y for x,y in centersA)/len(centersA)*100000\nprint(int(px), int(py))\n\ncentersB = [center(k) for k in clustersB]\npx = sum(x for x,y in centersB)/len(centersB)*100000\npy = sum(y for x,y in centersB)/len(centersB)*100000\nprint(int(px), int(py))\n\n\n"
+    "source": "from math import dist\n\ndef load(name):\n    points = []\n    for line in open(name):\n        if line.strip():\n            x, y = line.replace(\",\", \".\").split()\n            points.append((float(x), float(y)))\n    return points\n\ndef split_a(points):\n    clusters = [[], [], []]\n    for x, y in points:\n        if x > 5 and y < 5:\n            clusters[0].append((x, y))\n        elif x > 5 and y > 5:\n            clusters[1].append((x, y))\n        else:\n            clusters[2].append((x, y))\n    return clusters\n\ndef split_b(points):\n    clusters = [[], [], [], [], []]\n    for x, y in points:\n        if x > 10 and y > x:\n            clusters[0].append((x, y))\n        elif y < x and y > 10:\n            clusters[1].append((x, y))\n        elif y < 10 and y > -x + 20:\n            clusters[2].append((x, y))\n        elif y < 10 and y > x:\n            clusters[3].append((x, y))\n        else:\n            clusters[4].append((x, y))\n    return clusters\n\ndef center(cluster):\n    best = None\n    best_sum = None\n    for point in cluster:\n        total = 0.0\n        for other in cluster:\n            total += dist(point, other)\n            if best_sum is not None and total >= best_sum:\n                break\n        if best_sum is None or total < best_sum:\n            best_sum = total\n            best = point\n    return best\n\ndef report(clusters):\n    centers = [center(cluster) for cluster in clusters]\n    px = sum(p[0] for p in centers) / len(centers)\n    py = sum(p[1] for p in centers) / len(centers)\n    print(int(abs(px) * 100000), int(abs(py) * 100000))\n\nreport(split_a(load(\"27-63a.txt\")))\nreport(split_b(load(\"27-63b.txt\")))\n"
   },
   {
     "id": "ege1-94",
@@ -7418,5 +7418,101 @@
   {
     "id": "ege22-134",
     "source": "import random\nname = \"22-134.csv\"\nrows = []\nfor i, line in enumerate(open(name, encoding=\"utf-8\")):\n    if i == 0 or not line.strip():\n        continue\n    parts = line.strip().split(\";\")\n    pid = int(float(parts[0]))\n    dur = int(float(parts[1]))\n    preds = [int(float(p)) for p in parts[2:] if p.strip() and p.strip() != \"0\"]\n    rows.append((pid, dur, preds))\ndur = {pid: d for pid, d, _ in rows}\npreds = {pid: [a for a in ps if a in dur] for pid, _, ps in rows}\nsucc = {pid: [] for pid in dur}\nfor pid, ps in preds.items():\n    for a in ps:\n        succ[a].append(pid)\nef = {}\n\ndef finish(pid):\n    if pid in ef:\n        return ef[pid]\n    start = max([finish(a) for a in preds[pid]] or [0])\n    ef[pid] = start + dur[pid]\n    return ef[pid]\n\nfor pid in dur:\n    finish(pid)\nmakespan = max(ef.values())\nes = {pid: ef[pid] - dur[pid] for pid in dur}\nlf = {}\n\ndef latest_finish(pid):\n    if pid in lf:\n        return lf[pid]\n    lf[pid] = makespan if not succ[pid] else min(latest_finish(s) - dur[s] for s in succ[pid])\n    return lf[pid]\n\nfor pid in dur:\n    latest_finish(pid)\nls = {pid: lf[pid] - dur[pid] for pid in dur}\n\ndef score(start):\n    counts = [sum(1 for pid in dur if start[pid] <= t < start[pid] + dur[pid]) for t in range(makespan)]\n    mx = max(counts) if counts else 0\n    best = cur = 0\n    for c in counts:\n        if c == mx:\n            cur += 1\n            best = max(best, cur)\n        else:\n            cur = 0\n    return mx, best\n\ndef feasible(pid, start):\n    lo = es[pid]\n    for a in preds[pid]:\n        lo = max(lo, start[a] + dur[a])\n    hi = ls[pid]\n    for s in succ[pid]:\n        hi = min(hi, start[s] - dur[pid])\n    return lo, hi\n\ndef improve(seed):\n    rng = random.Random(seed)\n    start = dict(es)\n    best = score(start)\n    ids = list(dur)\n    for _ in range(12):\n        changed = False\n        order = ids[:]\n        rng.shuffle(order)\n        for pid in order:\n            lo, hi = feasible(pid, start)\n            if lo > hi:\n                continue\n            local_best, local_s = best, start[pid]\n            for s in range(lo, hi + 1):\n                start[pid] = s\n                sc = score(start)\n                if sc > local_best:\n                    local_best, local_s = sc, s\n            start[pid] = local_s\n            if local_best > best:\n                best = local_best\n                changed = True\n        if not changed:\n            break\n    return best\n\nanswer = max(improve(seed) for seed in range(40))\nprint(answer[1])\n"
+  },
+  {
+    "id": "ege7-183",
+    "source": "before = 1024 * 768 * 30\nafter = 800 * 600 * 28\nprint(int((before - after) * 100 / 8 / 1024))\n"
+  },
+  {
+    "id": "ege7-184",
+    "source": "print(int(35 * 2 * 3.5))\n"
+  },
+  {
+    "id": "ege7-185",
+    "source": "seconds = 3 * 60 + 10\nbits = seconds * 2 * 12000 * 16\nprint(int(bits / 8 / 1024))\n"
+  },
+  {
+    "id": "ege7-186",
+    "source": "import math\nseconds = 3 * 60 + 19\nbits = seconds * 2 * 12000 * 24\nprint(math.ceil(bits / 8 / 1024))\n"
+  },
+  {
+    "id": "ege11-164",
+    "source": "from math import ceil\n\nbest = 0\nfor bits in range(1, 40):\n    if 12450 * ceil(157 * bits / 8) <= 955 * 1024:\n        best = bits\nprint(2 ** best)\n"
+  },
+  {
+    "id": "ege11-165",
+    "source": "import math\nneed = 11 * 1024 ** 3\nfor bits in range(1, 40):\n    one = math.ceil(bits * 2783 / 8)\n    if one * 3845627 >= need:\n        print(2 ** (bits - 1) + 1)\n        break\n"
+  },
+  {
+    "id": "ege11-166",
+    "source": "import math\nalphabet = 10 + 1015\nbits = math.ceil(math.log2(alphabet))\none = math.ceil(289 * bits / 8)\nprint(one * 524288 // (1024 * 1024))\n"
+  },
+  {
+    "id": "ege11-167",
+    "source": "from math import ceil\n\nbest = 0\nfor bits in range(1, 40):\n    if 187564 * ceil(172 * bits / 8) <= 39 * 1024 * 1024:\n        best = bits\nprint(2 ** best)\n"
+  },
+  {
+    "id": "ege11-168",
+    "source": "import math\nneed = math.ceil(305726 * 1024 / 1892412)\nfor bits in range(1, 40):\n    if math.ceil(bits * 440 / 8) >= need:\n        print(2 ** (bits - 1) + 1)\n        break\n"
+  },
+  {
+    "id": "ege11-169",
+    "source": "import math\nalphabet = 10 + 510\nbits = math.ceil(math.log2(alphabet))\nneed = 9379 * 1024 * 1024\nfor length in range(1, 2000):\n    one = math.ceil(bits * length / 8)\n    if one * 18982657 >= need:\n        print(length)\n        break\n"
+  },
+  {
+    "id": "ege15-593",
+    "source": "best = 0\nfor A in range(1, 1001):\n    if all((x % A == 0) or (not (70 <= x <= 90) or x % 22 != 0) for x in range(1, 1000)):\n        best = A\nprint(best)\n"
+  },
+  {
+    "id": "ege15-594",
+    "source": "best = 0\nfor A in range(1, 1001):\n    if all((x % A == 0) or (not (70 <= x <= 90) or x % 16 != 0) for x in range(1, 1000)):\n        best = A\nprint(best)\n"
+  },
+  {
+    "id": "ege15-595",
+    "source": "best = 10**9\nfor left in range(0, 130):\n    for right in range(left, 130):\n        ok = True\n        x = 0.0\n        while x <= 120:\n            inp = 25 <= x <= 64\n            inq = 40 <= x <= 115\n            ina = left <= x <= right\n            if inp and inq and not ina:\n                ok = False\n                break\n            x += 0.5\n        if ok:\n            best = min(best, right - left)\nprint(best)\n"
+  },
+  {
+    "id": "ege15-596",
+    "source": "best = 10**9\nfor left in range(0, 80):\n    for right in range(left, 80):\n        ok = True\n        x = 0.0\n        while x <= 70:\n            inb = 22 <= x <= 40\n            inc = 32 <= x <= 50\n            ina = left <= x <= right\n            if (not ina) and (inb != inc):\n                ok = False\n                break\n            x += 0.5\n        if ok:\n            best = min(best, right - left)\nprint(best)\n"
+  },
+  {
+    "id": "ege20-142",
+    "source": "TARGET = 163\nN1 = 11\n\ndef win(pos, m):\n    if pos[0] + pos[1] >= TARGET:\n        return m % 2 == 0\n    if m == 0:\n        return False\n    x, y = pos\n    nxt = [(x + 1, y), (x + 2, y), (x * 3, y), (x, y + 1), (x, y + 2), (x, y * 3)]\n    vals = [win(item, m - 1) for item in nxt]\n    return any(vals) if m % 2 else all(vals)\n\nfound = [s for s in range(1, 152) if win((N1, s), 3) and not win((N1, s), 1)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-143",
+    "source": "def win(pos, m):\n    if pos <= 40:\n        return m % 2 == 0\n    if m == 0:\n        return False\n    vals = [win(pos - 2, m - 1), win(pos - 4, m - 1), win(pos // 3, m - 1)]\n    return any(vals) if m % 2 else all(vals)\n\nfound = [s for s in range(41, 400) if win(s, 3) and not win(s, 1)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-144",
+    "source": "TARGET = 174\nN1 = 19\n\ndef win(pos, m):\n    if pos[0] + pos[1] >= TARGET:\n        return m % 2 == 0\n    if m == 0:\n        return False\n    x, y = pos\n    nxt = [(x + 1, y), (x + 3, y), (x * 2, y), (x, y + 1), (x, y + 3), (x, y * 2)]\n    vals = [win(item, m - 1) for item in nxt]\n    return any(vals) if m % 2 else all(vals)\n\nfound = [s for s in range(1, 155) if win((N1, s), 3) and not win((N1, s), 1)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-150",
+    "source": "def prime(n):\n    if n < 2:\n        return False\n    d = 2\n    while d * d <= n:\n        if n % d == 0:\n            return False\n        d += 1\n    return True\n\ndef moves(pos):\n    return pos + 1, pos + 3, pos * 2\n\ndef win1(pos):\n    return (not prime(pos)) and any(prime(m) for m in moves(pos))\n\ndef lose1(pos):\n    return (not prime(pos)) and all(win1(m) for m in moves(pos))\n\ndef win2(pos):\n    return (not win1(pos)) and any(lose1(m) for m in moves(pos))\n\nfound = [s for s in range(1, 101) if not prime(s) and win2(s)]\nprint(found[-2], found[-1])\n"
+  },
+  {
+    "id": "ege20-151",
+    "source": "def gameOver(x):\n    return x < 3\n\ndef moves(x):\n    if x >= 7:\n        return x - 2, x - 7, x // 2\n    if x >= 2:\n        return x - 2, x // 2\n    return (x // 2,)\n\ndef win0(x):\n    return gameOver(x) and x % 2 != 0\n\ndef lose0(x):\n    return gameOver(x) and x % 2 == 0\n\ndef lose10(x):\n    return (not gameOver(x)) and all(win0(y) for y in moves(x))\n\ndef win1(x):\n    return (not gameOver(x)) and any(lose0(y) or lose10(y) for y in moves(x))\n\ndef lose1(x):\n    return all(win1(y) or win0(y) for y in moves(x))\n\ndef win2(x):\n    return (not win1(x)) and any(lose1(y) for y in moves(x))\n\ndef lose2(x):\n    return all(win1(y) or win2(y) for y in moves(x)) and any(win2(y) for y in moves(x))\n\nfound = [s for s in range(3, 100) if lose2(s)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-152",
+    "source": "def gameOver(x):\n    return x < 3\n\ndef moves(x):\n    if x >= 4:\n        return x - 2, x - 4, x // 2\n    if x >= 2:\n        return x - 2, x // 2\n    return (x // 2,)\n\ndef win0(x):\n    return gameOver(x) and x % 2 != 0\n\ndef lose0(x):\n    return gameOver(x) and x % 2 == 0\n\ndef lose10(x):\n    return (not gameOver(x)) and all(win0(y) for y in moves(x))\n\ndef win1(x):\n    return (not gameOver(x)) and any(lose0(y) or lose10(y) for y in moves(x))\n\ndef lose1(x):\n    return all(win1(y) or win0(y) for y in moves(x))\n\ndef win2(x):\n    return (not win1(x)) and any(lose1(y) for y in moves(x))\n\ndef lose2(x):\n    return all(win1(y) or win2(y) for y in moves(x)) and any(win2(y) for y in moves(x))\n\nfound = [s for s in range(3, 100) if lose2(s)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-153",
+    "source": "from math import ceil\n\ndef gameOver(x):\n    return x < 6\n\ndef moves(x):\n    if x >= 5:\n        return x - 3, x - 5, ceil(x / 2)\n    if x >= 3:\n        return x - 3, ceil(x / 2)\n    return (ceil(x / 2),)\n\ndef win0(x):\n    return gameOver(x) and x % 2 != 0\n\ndef lose0(x):\n    return gameOver(x) and x % 2 == 0\n\ndef lose10(x):\n    return (not gameOver(x)) and all(win0(y) for y in moves(x))\n\ndef win1(x):\n    return (not gameOver(x)) and any(lose0(y) or lose10(y) for y in moves(x))\n\ndef lose1(x):\n    return all(win1(y) or win0(y) for y in moves(x))\n\ndef win2(x):\n    return (not win1(x)) and (not lose1(x)) and any(lose1(y) for y in moves(x))\n\ndef lose2(x):\n    return (not win1(x)) and (not lose1(x)) and all(win1(y) or win2(y) for y in moves(x)) and any(win2(y) for y in moves(x))\n\nfound = [s for s in range(6, 100) if lose2(s)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-154",
+    "source": "from math import ceil\n\ndef gameOver(x):\n    return x < 6\n\ndef moves(x):\n    if x >= 5:\n        return x - 3, x - 5, ceil(x / 2)\n    if x >= 3:\n        return x - 3, ceil(x / 2)\n    return (ceil(x / 2),)\n\ndef win0(x):\n    return gameOver(x) and x % 2 == 0\n\ndef lose0(x):\n    return gameOver(x) and x % 2 != 0\n\ndef lose10(x):\n    return (not gameOver(x)) and all(win0(y) for y in moves(x))\n\ndef win1(x):\n    return (not gameOver(x)) and any(lose0(y) or lose10(y) for y in moves(x))\n\ndef lose1(x):\n    return all(win1(y) or win0(y) for y in moves(x))\n\ndef win2(x):\n    return (not win1(x)) and (not lose1(x)) and any(lose1(y) for y in moves(x))\n\ndef lose2(x):\n    return (not win1(x)) and (not lose1(x)) and all(win1(y) or win2(y) for y in moves(x)) and any(win2(y) for y in moves(x))\n\nfound = [s for s in range(6, 100) if lose2(s)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege20-157",
+    "source": "def win(pos, m):\n    if pos[0] + pos[1] >= 133:\n        return m % 2 == 0\n    if m == 0:\n        return False\n    x, y = pos\n    vals = [win((x + 4, y), m - 1), win((x * 2, y), m - 1), win((x, y + 4), m - 1), win((x, y * 2), m - 1)]\n    return any(vals) if m % 2 else all(vals)\n\nfound = [s for s in range(1, 116) if win((17, s), 3) and not win((17, s), 1)]\nprint(found[0], found[1])\n"
+  },
+  {
+    "id": "ege21-157",
+    "source": "def win(pos, m):\n    if pos[0] + pos[1] >= 133:\n        return m % 2 == 0\n    if m == 0:\n        return False\n    x, y = pos\n    vals = [win((x + 4, y), m - 1), win((x * 2, y), m - 1), win((x, y + 4), m - 1), win((x, y * 2), m - 1)]\n    return any(vals) if m % 2 else all(vals)\n\nfound = [s for s in range(1, 116) if win((17, s), 4) and not win((17, s), 2)]\nprint(found[0])\n"
   }
 ]

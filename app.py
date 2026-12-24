@@ -6,6 +6,7 @@ import shutil
 import threading
 import time
 import traceback
+from html import escape
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +35,9 @@ from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
 from checker.mailer import ingest_report, report_text, schedule_control_mail
+from checker import ans_review
+from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
+from checker.tutor_live import read_tutor_request, save_tutor_reply
 from checker.sandbox import run_playground
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
@@ -53,7 +57,6 @@ from checker.store import (
     create_teacher_session,
     list_student_accounts,
     login_student,
-    lookup_student_account,
     register_student,
     save_student_account,
     export_attempts,
@@ -90,6 +93,7 @@ from checker.store import (
     update_exam,
 )
 from checker.topics import list_topic_cards
+from checker.version import version_info, version_line
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -666,13 +670,13 @@ class Handler(SimpleHTTPRequestHandler):
             self._redirect("/control")
             return
         if path == "/":
-            self._send_file(WEB / "index.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "index.html", method)
             return
         if path == "/playground":
             self._send_file(WEB / "playground.html", "text/html; charset=utf-8", method)
             return
         if path == "/control":
-            self._send_file(WEB / "control.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "control.html", method)
             return
         if path.startswith("/api/control/file/"):
             name = path.removeprefix("/api/control/file/").strip("/")
@@ -703,7 +707,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(data)
             return
         if path == "/teacher":
-            self._send_file(WEB / "teacher.html", "text/html; charset=utf-8", method)
+            self._send_html(WEB / "teacher.html", method)
             return
         if path in {"/favicon.svg", "/favicon.ico"}:
             icon = WEB / "favicon.svg"
@@ -716,7 +720,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path in {"/health", "/api/health", "/readyz"}:
             ok, detail = self._ready()
             payload = {"ok": ok, "detail": detail, "counters": snapshot()}
+            payload.update(version_info())
             self._send_json(payload, 200 if ok else 503, head=method == "HEAD")
+            return
+        if path == "/api/version":
+            self._send_json(version_info(), head=method == "HEAD")
             return
         if self._practice_closed(path):
             self._send_json({"detail": "Сейчас открыта только контрольная."}, 403, head=method == "HEAD")
@@ -748,17 +756,35 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "student": session["student"], "student_id": session["student_id"], "exam": exam, "progress": progress}, head=method == "HEAD")
             return
         if path == "/api/student/account":
-            name = (query.get("student") or [""])[0]
-            info = lookup_student_account(name) if isinstance(name, str) else None
-            self._send_json(
-                {
-                    "ok": True,
-                    "exists": bool(info),
-                    "has_password": bool(info and info["has_password"]),
-                    "student": info["student"] if info else "",
-                },
-                head=method == "HEAD",
-            )
+            # Do not reveal whether a name exists or already has a password.
+            self._send_json({"ok": True}, head=method == "HEAD")
+            return
+        if path in {"/api/tutor/status", "/api/tutor/idea"}:
+            self._tutor_get(path, query, method)
+            return
+        if path.startswith("/api/tutor/status/"):
+            self._tutor_request_status(path, method)
+            return
+        if path == "/api/ans/review":
+            session = self._student()
+            teacher = self._teacher()
+            if not session and not teacher:
+                self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
+                return
+            try:
+                attempt_id = int((query.get("attempt_id") or ["0"])[0])
+            except ValueError:
+                attempt_id = 0
+            if session:
+                attempt = get_attempt(attempt_id)
+                if not attempt or str(attempt.get("student_id") or "") != str(session["student_id"]):
+                    self._send_json({"state": "none"}, head=method == "HEAD")
+                    return
+                self._send_json(ans_review.read_review(attempt_id, session["student_id"]), head=method == "HEAD")
+                return
+            attempt = get_attempt(attempt_id)
+            student_id = str((attempt or {}).get("student_id") or "")
+            self._send_json(ans_review.read_review(attempt_id, student_id), head=method == "HEAD")
             return
         if path == "/api/teacher/accounts":
             if not self._teacher():
@@ -952,6 +978,40 @@ class Handler(SimpleHTTPRequestHandler):
         status, body = ingest_report(self.headers.get("X-Report-Token") or "", payload)
         self._send_json(body, status)
 
+    def _ans_review_post(self) -> None:
+        if not ans_review.review_token_ok(self.headers.get("Authorization") or ""):
+            self._send_json({"detail": "Некорректный запрос"}, 403)
+            return
+        length = parse_content_length(self.headers.get("Content-Length"))
+        if length is None or length > 40_000:
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        status, body = ans_review.save_review(payload)
+        self._send_json(body, status)
+
+    def _ans_tutor_reply_post(self) -> None:
+        if not ans_review.review_token_ok(self.headers.get("Authorization") or ""):
+            self._send_json({"detail": "Некорректный запрос"}, 403)
+            return
+        length = parse_content_length(self.headers.get("Content-Length"))
+        if length is None or length > 40_000:
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        status, body = save_tutor_reply(payload)
+        self._send_json(body, status)
+
     def _route_post(self) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path).rstrip("/") or "/"
@@ -959,6 +1019,12 @@ class Handler(SimpleHTTPRequestHandler):
         # Origin. The write-only report token is what authorises this route.
         if path == "/api/control/report":
             self._control_report()
+            return
+        if path == "/api/ans/review":
+            self._ans_review_post()
+            return
+        if path == "/api/ans/tutor-reply":
+            self._ans_tutor_reply_post()
             return
         if not self._origin_ok("POST"):
             self._send_json({"detail": "Некорректный запрос"}, 403)
@@ -989,6 +1055,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/control/progress": 300_000,
             "/api/control/report": 400_000,
             "/api/solution/view": 8_192,
+            "/api/tutor/ask": 96_000,
             "/api/teacher/practice": 8_192,
         }.get(path, 8_192)
         if length > max_len:
@@ -1076,7 +1143,7 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 session = action(raw_name, raw_password if isinstance(raw_password, str) else "", self._cfg().session_hours)
             except StudentAuthError as exc:
-                status = 409 if exc.code in {"taken", "claim"} else 403 if exc.code == "bad_password" else 400
+                status = 409 if exc.code in {"taken", "claim", "teacher"} else 403 if exc.code == "bad_password" else 400
                 self._send_json({"detail": exc.detail, "code": exc.code}, status)
                 return
             self._send_json(
@@ -1245,7 +1312,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "practice": practice_open()})
             return
 
-        if path in {"/api/check", "/api/exam", "/api/solution/view"} and not practice_open() and not self._teacher():
+        if path in {"/api/check", "/api/exam", "/api/solution/view", "/api/tutor/ask"} and not practice_open() and not self._teacher():
             self._send_json({"detail": "Сейчас открыта только контрольная."}, 403)
             return
 
@@ -1296,6 +1363,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/api/playground":
             self._playground(raw)
+            return
+        if path == "/api/tutor/ask":
+            self._tutor_ask(raw)
             return
         if path == "/api/solution/view":
             session = self._student()
@@ -1416,7 +1486,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             payload_out = result.to_dict()
-            record_attempt(
+            attempt_id = record_attempt(
                 student=session["student"],
                 problem_id=problem_id,
                 status=result.status,
@@ -1438,6 +1508,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         bump("grade_ok" if result.status == "ok" else "grade_fail")
         payload_out["student"] = session["student"]
+        if attempt_id is not None:
+            payload_out["attempt_id"] = attempt_id
+            try:
+                ans_review.queue_attempt(
+                    attempt_id, session["student_id"], problem, code, payload_out, tries
+                )
+            except Exception:
+                traceback.print_exc()
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]
         )
@@ -1453,6 +1531,115 @@ class Handler(SimpleHTTPRequestHandler):
                     session["student"], student_id=session["student_id"], status="live", exam_id=exam_id,
                 )
         self._send_json(payload_out)
+
+    def _tutor_blocked(self, session: dict | None) -> str:
+        if not practice_open() and not self._teacher():
+            return "Сейчас открыта только контрольная."
+        referer = (self.headers.get("Referer") or "") + " " + (self.headers.get("Origin") or "")
+        if "/control" in referer:
+            return "Помощник на контрольной недоступен."
+        if not session:
+            return ""
+        sitting = get_control_sitting(session["student_id"])
+        if sitting and not sitting.get("finished_at"):
+            return "Помощник на контрольной недоступен."
+        if live_exam(session["student_id"]):
+            return "Помощник на зачёте недоступен."
+        return ""
+
+    def _tutor_get(self, path: str, query: dict, method: str) -> None:
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
+            return
+        blocked = self._tutor_blocked(session)
+        if blocked:
+            self._send_json({"detail": blocked}, 403, head=method == "HEAD")
+            return
+        problem_id = str((query.get("problem_id") or [""])[0]).strip()
+        try:
+            problem = get_problem(problem_id)
+        except KeyError:
+            self._send_json({"detail": "Задача не найдена"}, 404, head=method == "HEAD")
+            return
+        if path == "/api/tutor/idea":
+            self._send_json(
+                {
+                    "ok": True,
+                    "problem_id": problem.id,
+                    "cover": "Сначала попробуй сам",
+                    "steps": build_idea_steps(problem),
+                },
+                head=method == "HEAD",
+            )
+            return
+        self._send_json(tutor_status(session, problem), head=method == "HEAD")
+
+    def _tutor_request_status(self, path: str, method: str) -> None:
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
+            return
+        blocked = self._tutor_blocked(session)
+        if blocked:
+            self._send_json({"detail": blocked}, 403, head=method == "HEAD")
+            return
+        raw_id = path.rsplit("/", 1)[-1]
+        try:
+            request_id = int(raw_id)
+        except ValueError:
+            self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
+            return
+        payload = read_tutor_request(request_id, session["student_id"])
+        if payload is None:
+            self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
+            return
+        self._send_json(payload, head=method == "HEAD")
+
+    def _tutor_ask(self, raw: bytes) -> None:
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
+            return
+        if not self._csrf_ok(session["csrf_hash"]):
+            self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
+            return
+        blocked = self._tutor_blocked(session)
+        if blocked:
+            self._send_json({"detail": blocked}, 403)
+            return
+        if not _RATE.allow(f"tutor:{session['student_id']}", 15):
+            bump("http_429")
+            self._send_json({"detail": "Слишком много вопросов помощнику. Подожди минуту."}, 429)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("bad payload")
+            action = payload.get("action")
+            if not isinstance(action, str) or action.strip() not in ALLOWED_ACTIONS:
+                raise ValueError("bad action")
+            # Client free-text is discarded: the assistant answers only preset actions.
+            payload.pop("question", None)
+            problem_id = str(payload.get("problem_id") or "").strip()
+            problem = get_problem(problem_id)
+            result = ask_tutor(session, problem, payload)
+        except KeyError:
+            self._send_json({"detail": "Задача не найдена"}, 404)
+            return
+        except (json.JSONDecodeError, TypeError, ValueError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        except Exception:
+            traceback.print_exc()
+            log_event("tutor_fail", request_id=self.request_id)
+            self._send_json({"detail": "Помощник сейчас не ответил. Попробуй ещё раз."}, 500)
+            return
+        # Never leak a reference solution even if a later change adds fields.
+        result.pop("solution", None)
+        result.pop("reference", None)
+        result.pop("code_solution", None)
+        self._send_json(result)
 
     def _ready(self) -> tuple[bool, str]:
         try:
@@ -1528,6 +1715,20 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_html(self, path: Path, method: str = "GET") -> None:
+        html = path.read_text(encoding="utf-8")
+        html = html.replace("<!--APP_VERSION-->", escape(version_line()))
+        data = html.encode("utf-8")
+        self.send_response(200)
+        self._headers_sent = True
+        self._status = 200
+        self._security_headers()
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if method != "HEAD":
+            self.wfile.write(data)
 
     def _send_file(self, path: Path, content_type: str, method: str = "GET") -> None:
         data = path.read_bytes()

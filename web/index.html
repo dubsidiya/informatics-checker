@@ -21,6 +21,7 @@
       <div>
         <p class="eyebrow">Информатика · Python</p>
         <h1>Проверяльщик решений</h1>
+        <p class="app-version" id="app-version"><!--APP_VERSION--></p>
       </div>
       <div class="top-tools">
         <div id="account-signed" class="account-signed hidden">
@@ -144,6 +145,16 @@
           <p id="coach-watch" class="muted"></p>
         </details>
         <details id="mistake-guide" class="mistake-guide"></details>
+        <section id="idea-steps" class="idea-steps practice-assist" aria-labelledby="idea-steps-title">
+          <p class="eyebrow">Подход, не готовый код</p>
+          <h3 id="idea-steps-title">Идея по шагам</h3>
+          <div id="idea-cover" class="idea-cover">
+            <p>Сначала попробуй сам. Если застрял — открывай шаги по одному. Полное решение здесь не появится.</p>
+            <button id="idea-reveal" type="button" class="ghost-btn">Показать первый шаг</button>
+          </div>
+          <ol id="idea-list" class="idea-list hidden"></ol>
+          <button id="idea-next" type="button" class="ghost-btn hidden">Следующий шаг идеи</button>
+        </section>
       </section>
 
       <div class="work-column">
@@ -156,6 +167,7 @@
               <button id="next-task" type="button" class="ghost-btn" title="Следующая нерешённая">Следующая нерешённая</button>
               <button id="editor-full" type="button" class="ghost-btn" title="На весь экран">На весь экран</button>
               <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
+              <button id="tutor-open" type="button" class="ghost-btn practice-assist">Помощник</button>
               <button id="run" type="button">Проверить</button>
             </div>
           </div>
@@ -169,6 +181,29 @@
             <summary>Горячие клавиши как в PyCharm</summary>
             <ul></ul>
           </details>
+        </section>
+        <section id="tutor" class="panel tutor-panel practice-assist" aria-labelledby="tutor-title">
+          <div class="tutor-head">
+            <div>
+              <p class="eyebrow">На уроке, не на контрольной</p>
+              <h2 id="tutor-title">Помощник</h2>
+            </div>
+            <button id="tutor-toggle" type="button" class="ghost-btn" aria-expanded="true" aria-controls="tutor-body">Свернуть</button>
+          </div>
+          <div id="tutor-body">
+            <p id="tutor-sees" class="tutor-sees">Вижу: задача</p>
+            <div class="tutor-meta">
+              <span id="tutor-depth" class="tutor-depth">Шаг 1 · Направление</span>
+              <span id="tutor-note" class="muted">Подсказываю по шагам, готовый ответ не выдаю</span>
+            </div>
+            <div id="tutor-chips" class="chips tutor-chips" role="group" aria-label="Готовые вопросы помощнику"></div>
+            <p id="tutor-selection" class="muted hidden">Учтены выделенные строки</p>
+            <div id="tutor-loading" class="tutor-loading hidden" role="status" aria-live="polite">
+              <div class="tutor-loading-track" aria-hidden="true"><span class="tutor-loading-bar"></span></div>
+              <p>Наставник готовит ответ…</p>
+            </div>
+            <div id="tutor-history" class="tutor-history" aria-live="polite"></div>
+          </div>
         </section>
         <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
       </div>
