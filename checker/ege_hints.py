@@ -498,14 +498,15 @@ def _ege2(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[in
     statement = problem.statement.lower()
     src = facts.source
     compact = re.sub(r"\s+", "", src)
-    arrows = problem.statement.split("Импликация")[0].count("→")
+    formula = problem.statement.split("Импликация")[0]
+    arrows = formula.count("→")
     if arrows and src.count("<=") < arrows:
         found.append(hint(
             "Импликация записана как равенство",
             "Замени `==` на `<=`. p → q пишется `p <= q`: у False значение 0, у True значение 1.",
             weight=97,
         ))
-    if "∨" in problem.statement and " or " not in src and " and " in src:
+    if "∨" in formula and " or " not in src and " and " in src:
         found.append(hint(
             "В формуле ∨ записана как and",
             "Там, где в формуле стоит ∨, замени `and` на `or`.",
@@ -1111,8 +1112,8 @@ def _ege25(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[i
         got_w = len(got_lines[0].split())
         if exp_w != got_w:
             found.append(hint(
-                f"В строке нужно {exp_w} числа",
-                f"Эталон начинается с `{exp_lines[0]}`, программа печатает `{got_lines[0]}`. Для делителей обычно print(*divs), для маски — число и частное.",
+                "Проверь количество столбцов",
+                f"В первой строке напечатано значений — {got_w}, требуется — {exp_w}. Проверь порядок полей и раздели их пробелами.",
                 kind="format",
                 weight=88,
             ))

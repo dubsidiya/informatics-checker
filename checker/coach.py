@@ -17,6 +17,12 @@ def add_coach_turn(problem: Problem, result: GradeResult, source: str) -> GradeR
     if not exp:
         return result
 
+    if problem.guide and exp.kind in {"logic", "format", "ok"}:
+        exp.thought = problem.pitfall
+        exp.question = problem.self_check
+        exp.self_check = problem.guide.plan
+        return result
+
     if result.status == "ok":
         exp.thought = "Ты выбрал рабочий путь и довёл его до корректного результата."
         exp.question = "Какой шаг в этом решении делает больше работы, чем нужно по условию?"

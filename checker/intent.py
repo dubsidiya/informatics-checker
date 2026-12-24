@@ -11,6 +11,9 @@ def apply_intent(problem: Problem, result: GradeResult, source: str = "") -> Gra
     exp = result.explanation
     if not exp:
         return result
+    if problem.guide and exp.kind in {"logic", "format", "ok"}:
+        exp.intent = problem.guide.method
+        return add_coach_turn(problem, result, source)
     plan = infer_intent(problem, source, result)
     if plan:
         exp.intent = plan

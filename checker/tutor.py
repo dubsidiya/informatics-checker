@@ -138,7 +138,8 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     fallback = sanitize_reply(fallback, problem, context) or fallback
     from checker.tutor_live import start_live_ask, webhook_configured
 
-    if webhook_configured():
+    guided = problem.guide and action in {"start", "read", "idea", "hint"}
+    if not guided and webhook_configured():
         return start_live_ask(
             session,
             problem,
@@ -155,7 +156,7 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
         )
     reply = fallback
     source = "local"
-    llm_text = _ask_llm(problem, context, level)
+    llm_text = None if guided else _ask_llm(problem, context, level)
     cleaned = sanitize_reply(llm_text or "", problem, context)
     if cleaned:
         reply = cleaned
@@ -215,10 +216,11 @@ def local_reply(problem: Problem, context: dict[str, Any], level: int) -> str:
             what = str(explanation.get("what") or "").strip()
             if what:
                 parts.append(what)
-        parts.append(code_discrepancy(problem, code))
+        if not (syntax and problem.guide):
+            parts.append(code_discrepancy(problem, code))
         if action == "next_step":
             parts.append("Сделай только эту одну правку и снова нажми «Проверить».")
-        ege = _ege_note(problem, code, context.get("result_view") or {})
+        ege = "" if problem.guide else _ege_note(problem, code, context.get("result_view") or {})
         trivial = re.sub(r"\s+", "", code) in {"print(1)", "print(0)", "print(1.0)"}
         if ege and action != "next_step" and not trivial:
             parts.append(ege)
@@ -539,6 +541,7 @@ def _ask_llm(problem: Problem, context: dict[str, Any], level: int) -> str | Non
     user = {
         "preset_action": context.get("action"),
         "preset_prompt": context.get("question"),
+        "study_steps": guide_idea_steps(problem) if problem.guide else [],
         "statement": problem.statement,
         "input_format": problem.input_format,
         "output_format": problem.output_format,

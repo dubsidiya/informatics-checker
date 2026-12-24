@@ -39,6 +39,12 @@ def solution_manifest_size() -> int:
 
 
 def _topic_steps(problem: Problem) -> tuple[str, list[dict[str, str]], str]:
+    if g := problem.guide:
+        return g.method, [
+            {"title": "Исходные данные", "text": g.start},
+            {"title": "Основной приём", "text": problem.fast_path},
+            {"title": "Выбор результата", "text": g.plan},
+        ], g.cost
     tags = set(problem.tags)
     if "ip_restore" in tags:
         return "Восстановление IPv4-адреса", [
@@ -249,27 +255,68 @@ def _annotated_lines(source: str) -> list[dict[str, Any]]:
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            note(line, 70, "Подключаем инструмент, который нужен решению.")
+            names = ", ".join(item.name for item in node.names)
+            module = f" из модуля {node.module}" if isinstance(node, ast.ImportFrom) else ""
+            note(line, 70, f"Подключаем {names}{module}.")
         elif isinstance(node, ast.FunctionDef):
-            note(line, 90, "Описываем отдельный повторно используемый шаг алгоритма.")
-        elif isinstance(node, (ast.For, ast.While)):
-            note(line, 80, "Перебираем очередные данные и обновляем состояние.")
+            args = ", ".join(arg.arg for arg in node.args.args)
+            note(line, 90, f"Определяем функцию {node.name}({args}). Тело выполнится при вызове.")
+        elif isinstance(node, ast.For):
+            note(line, 80, f"На каждом шаге записываем следующий элемент в {ast.unparse(node.target)}.")
+        elif isinstance(node, ast.While):
+            note(line, 80, "Перед каждым повторением заново проверяем условие цикла.")
         elif isinstance(node, ast.If):
-            note(line, 80, "Проверяем условие задачи и выбираем нужную ветку.")
+            note(line, 80, "Выполняем эту ветвь только при истинном условии.")
+        elif isinstance(node, ast.Break):
+            note(line, 86, "Завершаем ближайший цикл досрочно.")
+        elif isinstance(node, ast.Continue):
+            note(line, 86, "Пропускаем оставшиеся команды текущей итерации.")
+        elif isinstance(node, ast.Try):
+            note(line, 65, "Выполняем блок, для которого ниже задана обработка исключений.")
+        elif isinstance(node, ast.ExceptHandler):
+            name = ast.unparse(node.type) if node.type else ""
+            note(line, 65, f"Обрабатываем исключение {name}." if name else "Обрабатываем исключение.")
+        elif isinstance(node, ast.Raise):
+            note(line, 70, "Возбуждаем исключение и выходим из текущего блока.")
+        elif isinstance(node, ast.Pass):
+            note(line, 65, "Оставляем этот блок без действий.")
+        elif isinstance(node, ast.Assert):
+            note(line, 65, "Проверяем предположение. Если оно неверно, выполнение остановится.")
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for number in range(node.lineno, node.end_lineno + 1):
+                note(number, 45, "Пояснение в тексте программы. В вычислениях не участвует.")
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            scope = "модуля" if isinstance(node, ast.Global) else "внешней функции"
+            note(line, 65, f"Используем переменные {scope}, чтобы изменения сохранились после вызова.")
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            note(line, 45, f"Вызываем {ast.unparse(node.value.func)} с указанными аргументами.")
         elif isinstance(node, ast.Return):
-            note(line, 85, "Возвращаем рассчитанное значение из текущего шага.")
+            note(line, 85, "Завершаем этот вызов и возвращаем результат в место вызова.")
         elif isinstance(node, ast.AugAssign):
-            target = ast.unparse(node.target) if hasattr(ast, "unparse") else "накопитель"
-            note(line, 62, f"Обновляем накопитель `{target}` новым промежуточным значением.")
+            target = ast.unparse(node.target)
+            note(line, 62, f"Вычисляем новое значение {target}, используя его прежнее значение.")
         elif isinstance(node, ast.Assign):
-            targets = ", ".join(ast.unparse(item) for item in node.targets) if hasattr(ast, "unparse") else "переменную"
-            note(line, 55, f"Сохраняем промежуточное значение в `{targets}`.")
+            targets = ", ".join(ast.unparse(item) for item in node.targets)
+            note(line, 55, f"Сохраняем результат выражения в {targets}.")
         elif isinstance(node, ast.Call):
             name = getattr(node.func, "id", getattr(node.func, "attr", "операцию"))
             if name == "input":
                 note(line, 95, "Читаем входные данные.")
             elif name == "open":
-                note(line, 95, "Открываем подключённый файл задачи.")
+                path = ast.unparse(node.args[0]) if node.args else "с данными"
+                note(line, 95, f"Открываем файл {path}.")
+            elif name == "append":
+                note(line, 75, "Добавляем элемент в конец списка, сохраняя порядок.")
+            elif name == "add":
+                note(line, 75, "Добавляем элемент в множество. Повтор размер множества не изменит.")
+            elif name == "pop":
+                note(line, 73, "Извлекаем элемент и удаляем его из коллекции.")
+            elif name == "remove":
+                note(line, 73, "Убираем указанный элемент из коллекции.")
+            elif name == "sort":
+                note(line, 75, "Меняем порядок элементов самого списка.")
+            elif name in {"cache", "lru_cache"}:
+                note(line, 75, "Запоминаем результаты вызовов для повторяющихся аргументов.")
             elif name == "print":
                 note(line, 100, "Печатаем требуемый ответ в формате задачи.")
     result = []
@@ -277,7 +324,14 @@ def _annotated_lines(source: str) -> list[dict[str, Any]]:
         stripped = line.strip()
         if not stripped:
             continue
-        purpose = "Комментарий поясняет идею следующего шага." if stripped.startswith("#") else purposes.get(number, (0, "Преобразуем данные или сохраняем промежуточный результат."))[1]
+        if stripped.startswith("#"):
+            purpose = "Комментарий. Python пропускает эту строку."
+        elif stripped.startswith("else:"):
+            purpose = "Альтернативная ветвь."
+        elif stripped.startswith(("@cache", "@lru_cache")):
+            purpose = "Запоминаем результаты вызовов для повторяющихся аргументов."
+        else:
+            purpose = purposes.get(number, (0, "Продолжение выражения."))[1]
         result.append({"line": number, "code": line, "purpose": purpose})
     return result
 
@@ -288,7 +342,7 @@ def build_solution(problem: Problem, source: str, *, failed_attempts: int, viewe
         "problem_id": problem.id,
         "title": problem.title,
         "archive_ref": problem.archive_ref,
-        "overview": f"Эталонный разбор задачи «{problem.title}». Сначала поймём модель, затем пройдём код по шагам.",
+        "overview": "" if problem.guide else f"Эталонный разбор задачи «{problem.title}». Сначала поймём модель, затем пройдём код по шагам.",
         "input_format": problem.input_format,
         "output_format": problem.output_format,
         "statement": problem.statement,
@@ -297,7 +351,7 @@ def build_solution(problem: Problem, source: str, *, failed_attempts: int, viewe
         "annotated_code": _annotated_lines(source),
         "code": source,
         "complexity": complexity,
-        "why": "Каждая строка решения связана с форматом входа, условием задачи или форматом ответа. Не копируй код механически: проверь, какую величину хранит каждая переменная.",
+        "why": problem.guide.why if problem.guide else "Каждая строка решения связана с форматом входа, условием задачи или форматом ответа. Не копируй код механически: проверь, какую величину хранит каждая переменная.",
         "common_mistakes": [
             {"title": item.get("title", "Ошибка"), "detail": item.get("detail", "Сверь этот шаг с условием.")}
             for item in problem.mistake_hints[:5]

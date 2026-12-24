@@ -8,10 +8,15 @@ from math import comb
 from checker.catalog import validate_exam_bank
 from checker.problems import DATA_PATH, archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
 from checker.store import pick_exam_ids
-from checker.solutions import solution_source
+from checker.explain import attach_explanation, deepen_explanation
+from checker.grade import _calibrated_first, _student_hint_tests
+from checker.logic import build_hints
+from checker.models import GradeResult, TestResult
+from checker.solutions import build_solution, solution_source
 from checker.mentor_topics import topic_guide
 from checker.topics import list_topic_cards
-from checker.tutor_guide import problem_guide
+from checker.tutor import build_idea_steps, local_reply, sanitize_reply
+from checker.tutor_guide import hint_reply, problem_guide
 
 
 def evaluate(expr, values):
@@ -47,6 +52,69 @@ def possible_orders(statement):
 
 
 class ExamBankTests(unittest.TestCase):
+    def test_guides_cover_every_published_question_without_spoilers(self):
+        for pid in exam_bank():
+            with self.subTest(pid=pid):
+                p = get_problem(pid)
+                g = p.guide
+                self.assertIsNotNone(g)
+                steps = [step["text"] for step in build_idea_steps(p)]
+                self.assertEqual(steps, [g.start, p.fast_path, g.plan, p.self_check])
+                self.assertEqual(steps, [hint_reply(p, level) for level in range(1, 5)])
+                self.assertEqual(len(set(steps)), 4)
+                self.assertTrue(all(s.strip() for s in [*steps, g.method, p.pitfall, g.why, g.cost]))
+                self.assertNotIn("guide", p.public_dict())
+                shown = " ".join([*steps, p.pitfall, g.method])
+                for action in ("start", "read", "idea", "hint"):
+                    raw = local_reply(p, {"action": action}, level=2)
+                    self.assertEqual(sanitize_reply(raw, p, {}), raw)
+                self.assertNotRegex(shown, r"print\s*\(|```|готовый ответ|Базовый шаблон")
+                for case in p.tests:
+                    answer = case.stdout.strip()
+                    if case.hidden and len(answer) >= 2 and answer not in p.statement:
+                        self.assertNotRegex(shown, r"(?<!\w)" + re.escape(answer) + r"(?!\w)")
+                names = {path.rsplit("/", 1)[-1] for path in p.files}
+                self.assertFalse(set(re.findall(r"[\w.-]+\.(?:txt|csv|png)\b", shown)) - names)
+                source = solution_source(pid)
+                solution = build_solution(p, source, failed_attempts=10, viewed=True)
+                self.assertEqual([step["text"] for step in solution["steps"]], steps[:3])
+                self.assertEqual(solution["why"], g.why)
+                self.assertEqual(solution["complexity"], g.cost)
+                self.assertEqual([m["detail"] for m in solution["common_mistakes"]], [p.pitfall, p.self_check])
+                self.assertTrue(solution["annotated_code"])
+                self.assertTrue(all(line["purpose"] for line in solution["annotated_code"]))
+
+    def test_hidden_mismatch_keeps_the_current_task_and_protects_the_answer(self):
+        source = "print(0)"
+        for pid in exam_bank():
+            with self.subTest(pid=pid):
+                p = get_problem(pid)
+                tests = [TestResult(0, True, "WA", "", "99087651 99087652", "0")]
+                hints = build_hints(source, p, _student_hint_tests(tests))
+                result = GradeResult("fail", "", 0, 1, tests=tests, hints=hints)
+                attach_explanation(p, result, source)
+                deepen_explanation(p, result, 4)
+                self.assertEqual(result.explanation.question, p.self_check)
+                self.assertEqual(result.explanation.retry, p.guide.plan)
+                self.assertIn(result.explanation.how, (p.output_format, p.guide.start, p.fast_path))
+                self.assertNotIn("99087651", str(result.to_dict()))
+                if "ege1" in p.tags:
+                    self.assertNotIn("17.txt", str(result.to_dict()))
+                if "ege25" in p.tags:
+                    self.assertNotIn("99087651", str(build_hints("n = 0\nprint(n)", p, tests)))
+
+    def test_correct_algorithm_is_not_accused_of_a_specific_bug_on_mismatch(self):
+        # Simulate a mismatch without changing the algorithm or number of columns.
+        # A wrong value alone cannot identify a missing condition or a wrong format.
+        for pid in exam_bank():
+            with self.subTest(pid=pid):
+                p = get_problem(pid)
+                source = solution_source(pid)
+                tests = [TestResult(0, True, "WA", "", "unexpected", p.tests[0].stdout)]
+                hints = build_hints(source, p, _student_hint_tests(tests))
+                hints = _calibrated_first(p, tests, source, hints)
+                self.assertEqual([h.detail for h in hints], [p.pitfall])
+
     def test_combinatorics_interpretations(self):
         words = map("".join, product("ABCD", repeat=3))
         valid = [s for s in words if "BC" not in s and "CB" not in s

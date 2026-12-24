@@ -162,13 +162,12 @@
         </details>
         <details id="mistake-guide" class="mistake-guide"></details>
         <section id="idea-steps" class="idea-steps practice-assist" aria-labelledby="idea-steps-title">
-          <p class="eyebrow">Подход, не готовый код</p>
           <h3 id="idea-steps-title">Идея по шагам</h3>
           <div id="idea-cover" class="idea-cover">
-            <p>Сначала попробуй сам. Если застрял — открывай шаги по одному. Полное решение здесь не появится.</p>
+            <p>Сначала попробуй сам. Если застрял, открой один шаг и продолжи решение.</p>
             <button id="idea-reveal" type="button" class="ghost-btn">Показать первый шаг</button>
           </div>
-          <ol id="idea-list" class="idea-list hidden"></ol>
+          <ol id="idea-list" class="idea-list hidden" aria-live="polite"></ol>
           <button id="idea-next" type="button" class="ghost-btn hidden">Следующий шаг идеи</button>
         </section>
       </section>
@@ -234,6 +233,6 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261224dbg"></script>
   <script src="/static/editor.js?v=20261224dbg"></script>
-  <script src="/static/app.js?v=20261224audit"></script>
+  <script src="/static/app.js?v=20261225guide"></script>
 </body>
 </html>

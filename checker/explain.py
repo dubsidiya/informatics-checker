@@ -13,6 +13,15 @@ def attach_explanation(problem: Problem, result: GradeResult, source: str = "") 
 
 
 def explain_result(problem: Problem, result: GradeResult, source: str = "") -> Explanation:
+    if problem.guide and result.status == "ok":
+        return Explanation(
+            headline="Задача сдана",
+            what="Программа прошла все проверки.",
+            why=problem.guide.method,
+            how=problem.self_check,
+            next_step=problem.fast_path,
+            kind="ok",
+        )
     if result.status == "ok":
         from checker.success import success_advice
 
@@ -62,8 +71,8 @@ def explain_result(problem: Problem, result: GradeResult, source: str = "") -> E
         return Explanation(
             headline="Программа думает слишком долго",
             what=_tle_what(first),
-            why=_tle_why(problem),
-            how=_how_from_hint(hint) or _tle_how(problem),
+            why="Проверь, сколько раз выполняется самый трудоёмкий шаг." if problem.guide else _tle_why(problem),
+            how=problem.fast_path if problem.guide else _how_from_hint(hint) or _tle_how(problem),
             line=first.error_line or (hint.line if hint else None),
             kind="runtime",
         )
@@ -302,6 +311,16 @@ def _recursion_how(source: str) -> str:
 
 
 def _wrong_answer(problem: Problem, result: GradeResult, first: TestResult, hint: Hint | None) -> Explanation:
+    if problem.guide:
+        detail = hint.detail if hint else problem.pitfall
+        return Explanation(
+            headline=hint.title if hint else problem.guide.method,
+            what="Результат программы не совпал с ответом к задаче." if first.hidden else _wa_what(result, first),
+            why=detail,
+            how=_how_from_detail(hint) or (problem.fast_path if detail == problem.pitfall else detail),
+            line=hint.line if hint else None,
+            kind=hint.kind if hint else "logic",
+        )
     visible = not first.hidden
     what = _wa_what(result, first)
     why = hint.detail if hint else "Ответ не совпал с правильным. Перечитай условие: что именно считают и в каком виде печатают."
@@ -641,7 +660,10 @@ def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> Gra
 
     result.tries = max(1, int(tries or 1))
     if result.explanation is not None:
-        retry = retry_how(problem, result.tries, result.status)
+        if problem.guide and result.explanation.kind in {"logic", "format"}:
+            retry = problem.guide.plan if result.tries >= 3 else ""
+        else:
+            retry = retry_how(problem, result.tries, result.status)
         if retry:
             result.explanation.retry = retry
     return result

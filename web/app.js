@@ -411,9 +411,10 @@ function examCounts() {
 
 function renderCoach(topic) {
   if (!els.coach) return;
+  els.coach.querySelector(".coach-fast-path")?.remove();
   const name = topic && topic !== "все" ? topic : (currentProblem && currentProblem.topic);
   const card = topicCards.find((item) => item.topic === name);
-  if (!card) {
+  if (!card || examMode || currentProblem?.method) {
     els.coach.classList.add("hidden");
     return;
   }
@@ -854,6 +855,11 @@ async function openProblem(id, updateHash) {
   const gen = ++openGen;
   currentId = id;
   currentProblem = null;
+  els.coach?.classList.add("hidden");
+  els.readHelp?.classList.add("hidden");
+  if (els.mistakeGuide) els.mistakeGuide.hidden = true;
+  ideaStepsCache = [];
+  renderIdeaSteps();
   els.run.disabled = true;
   els.run.textContent = "Проверить";
   setCode("");
@@ -889,7 +895,7 @@ async function openProblem(id, updateHash) {
     if (els.readHelp) {
       const noInput = (problem.input_format || "").toLowerCase().includes("ввода нет");
       const tags = new Set(problem.tags || []);
-      if (noInput && !tags.has("ip_restore")) {
+      if (examMode || (noInput && !tags.has("ip_restore"))) {
         els.readHelp.classList.add("hidden");
         els.readHelp.innerHTML = "";
       } else {
@@ -951,20 +957,18 @@ async function openProblem(id, updateHash) {
         </div>
       </div>
     `).join("");
-    if (problem.fast_path && els.coach) {
+    if (!examMode && !problem.method && problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
       fast.innerHTML = `<strong>Быстрый путь:</strong> ${escapeHtml(problem.fast_path)}`;
-      const oldFast = els.coach.querySelector(".coach-fast-path");
-      if (oldFast) oldFast.remove();
       els.coach.appendChild(fast);
     }
     if (els.mistakeGuide) {
-      const items = (problem.mistake_hints || []).slice(0, 3);
+      const items = examMode ? [] : (problem.mistake_hints || []).slice(0, problem.method ? 1 : 3);
       els.mistakeGuide.open = false;
       els.mistakeGuide.hidden = !items.length;
       els.mistakeGuide.innerHTML = items.length
-        ? `<summary>Типичные ошибки</summary><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
+        ? `<summary>${problem.method ? "На что обратить внимание" : "Типичные ошибки"}</summary><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
         : "";
     }
     const saved = loadSavedCode(id);
@@ -1123,6 +1127,7 @@ function renderResult(data, savedPosition = capturePagePosition()) {
 }
 
 function renderSolution(data, options = {}) {
+  const extraTip = data.fast_path && !(data.steps || []).some(step => step.text === data.fast_path);
   const lines = (data.annotated_code || []).map((item) => `
     <div class="solution-line"><code>${escapeHtml(String(item.line).padStart(3, " "))}  ${escapeHtml(item.code)}</code><span>${escapeHtml(item.purpose)}</span></div>
   `).join("");
@@ -1133,17 +1138,19 @@ function renderSolution(data, options = {}) {
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после 10 неудачных попыток</p>
       <h3>${escapeHtml(data.title || "Решение")}</h3>
-       <p>${escapeHtml(data.overview || "")}</p>
+      ${data.overview ? `<p>${escapeHtml(data.overview)}</p>` : ""}
       <div class="solution-io"><div><b>Что дано</b><span>${escapeHtml(data.input_format || "Смотри условие.")}</span></div><div><b>Что вывести</b><span>${escapeHtml(data.output_format || "Смотри условие.")}</span></div></div>
-      <h4>Идея метода: ${escapeHtml(data.method || "")}</h4>
+      <h4>${escapeHtml(data.method || "Идея метода")}</h4>
       <ol class="solution-steps">${steps}</ol>
+      <h4>Почему метод работает</h4>
+      <p>${escapeHtml(data.why || "")}</p>
       <h4>Код по строкам</h4>
       <div class="solution-code">${lines}</div>
-      <p><b>Сложность:</b> ${escapeHtml(data.complexity || "")}</p>
-      <p>${escapeHtml(data.why || "")}</p>
-      <h4>Что часто путают</h4>
+      <h4>Сложность</h4>
+      <p>${escapeHtml(data.complexity || "")}</p>
+      <h4>Что проверить</h4>
       <ul class="solution-mistakes">${mistakes}</ul>
-      <div class="solution-fast"><b>Быстрый путь:</b> ${escapeHtml(data.fast_path || "")}</div>
+      ${extraTip ? `<div class="solution-fast">${escapeHtml(data.fast_path)}</div>` : ""}
     </article>
   `;
   if (options.scroll !== false) scrollResultIntoView();
@@ -1353,6 +1360,7 @@ function mentorBlock(exp) {
 
 function explanationCard(data) {
   const exp = data.explanation;
+  const guided = currentProblem?.method && ["logic", "format"].includes(exp?.kind);
   if (!exp) {
     return `<div class="banner ${data.status === "ok" ? "ok" : data.status === "syntax" ? "warn" : "bad"}">${escapeHtml(data.message || "")}</div>`;
   }
@@ -1377,9 +1385,9 @@ function explanationCard(data) {
       ${snippet}
       ${counterexampleBlock(openFailure(data))}
       ${explainBlock("Что случилось", exp.what)}
-      ${explainBlock("Возможная мысль, которая подвела", exp.thought, "thought")}
+      ${explainBlock(guided ? "На что обратить внимание" : "Возможная мысль, которая подвела", exp.thought, "thought")}
       ${action}
-      ${exp.question ? `<div class="coach-question"><span>Вопрос преподавателя</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
+      ${exp.question ? `<div class="coach-question"><span>${guided ? "Самопроверка" : "Вопрос преподавателя"}</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
       ${replacedLineBlock(data)}
       ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
       ${assistAllowed() ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_error">Уточнить по этой ошибке</button></p>` : ""}
@@ -1995,6 +2003,7 @@ function localSeesLine() {
 async function refreshTutorChrome() {
   syncAssistVisibility();
   if (!assistAllowed() || !currentId) return;
+  const gen = openGen;
   if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
   renderTutorChips();
   renderTutorHistory();
@@ -2004,6 +2013,7 @@ async function refreshTutorChrome() {
     const response = await fetch(`/api/tutor/status?problem_id=${encodeURIComponent(currentId)}`, { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
+    if (gen !== openGen || !assistAllowed()) return;
     if (els.tutorDepth) {
       els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
     }
@@ -2041,6 +2051,9 @@ function pushTutorMessage(text) {
 
 async function askTutor(action) {
   if (!assistAllowed() || !currentId) return;
+  const askedFor = currentId;
+  const gen = openGen;
+  const stillOpen = () => gen === openGen && currentId === askedFor && assistAllowed();
   const preset = String(action || "").trim();
   if (!preset) return;
   if (tutorBusy) {
@@ -2058,9 +2071,10 @@ async function askTutor(action) {
     try {
       loggedIn = await ensureSession();
     } catch (error) {
-      pushTutorMessage((error && error.message) || "Не удалось проверить вход. Обнови страницу и попробуй ещё раз.");
+      if (stillOpen()) pushTutorMessage((error && error.message) || "Не удалось проверить вход. Обнови страницу и попробуй ещё раз.");
       return;
     }
+    if (!stillOpen()) return;
     if (!loggedIn) {
       window.studentAccount.focus();
       return;
@@ -2081,7 +2095,7 @@ async function askTutor(action) {
       }),
     });
     let data = await response.json().catch(() => ({}));
-    const askedFor = currentId;
+    if (!stillOpen()) return;
     if (response.ok && data.state === "pending" && data.request_id) {
       data = await pollTutorReply(data.request_id, askedFor);
       if (!data) return;
@@ -2091,7 +2105,7 @@ async function askTutor(action) {
       : (data.detail || "Помощник сейчас недоступен.");
     const elapsed = Date.now() - started;
     if (elapsed < 450) await waitMs(450 - elapsed);
-    if (currentId !== askedFor) return;
+    if (!stillOpen()) return;
     history.push({ role: "assistant", text: reply });
     saveTutorHistory(currentId, history);
     if (response.ok) {
@@ -2106,7 +2120,7 @@ async function askTutor(action) {
   } catch {
     const elapsed = Date.now() - started;
     if (elapsed < 450) await waitMs(450 - elapsed);
-    pushTutorMessage("Не удалось связаться с помощником. Попробуй ещё раз.");
+    if (stillOpen()) pushTutorMessage("Не удалось связаться с помощником. Попробуй ещё раз.");
   } finally {
     tutorBusy = false;
     tutorActiveAction = "";
@@ -2153,20 +2167,31 @@ function ideaKey(id) {
 }
 
 async function loadIdeaSteps(id) {
+  const gen = openGen;
   ideaStepsCache = [];
   ideaShown = Number(sessionStorage.getItem(ideaKey(id)) || 0) || 0;
   renderIdeaSteps();
   if (!assistAllowed() || !id) return;
   const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
-  if (!loggedIn) return;
+  if (!loggedIn) {
+    if (els.ideaReveal) {
+      els.ideaReveal.disabled = false;
+      els.ideaReveal.textContent = "Войти для подсказок";
+    }
+    return;
+  }
   try {
     const response = await fetch(`/api/tutor/idea?problem_id=${encodeURIComponent(id)}`, { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error("idea");
     const data = await response.json();
-    ideaStepsCache = Array.isArray(data.steps) ? data.steps : [];
+    if (gen !== openGen || id !== currentId || !assistAllowed()) return;
+    if (!Array.isArray(data.steps) || !data.steps.length) throw new Error("steps");
+    ideaStepsCache = data.steps;
     renderIdeaSteps();
   } catch {
-    ideaStepsCache = [];
+    if (gen !== openGen || !assistAllowed() || !els.ideaReveal) return;
+    els.ideaReveal.disabled = false;
+    els.ideaReveal.textContent = "Загрузить подсказки ещё раз";
   }
 }
 
@@ -2181,14 +2206,24 @@ function renderIdeaSteps() {
       `<li><b>${escapeHtml(step.title || "Шаг")}</b><span>${escapeHtml(step.text || "")}</span></li>`
     )).join("");
   }
-  if (els.ideaReveal) els.ideaReveal.classList.toggle("hidden", shown > 0);
+  if (els.ideaReveal) {
+    els.ideaReveal.classList.toggle("hidden", shown > 0);
+    els.ideaReveal.disabled = !total;
+    els.ideaReveal.textContent = total ? "Показать первый шаг" : "Загрузка…";
+  }
   if (els.ideaNext) {
     els.ideaNext.classList.toggle("hidden", shown === 0 || shown >= total);
+    if (shown < total) els.ideaNext.textContent = `Следующий шаг · ${shown + 1} из ${total}`;
   }
 }
 
 function revealIdeaStep() {
-  if (!ideaStepsCache.length) return;
+  if (!assistAllowed() || !currentProblem) return;
+  if (!ideaStepsCache.length) {
+    if (window.studentAccount && !window.studentAccount.loggedIn()) window.studentAccount.focus();
+    else loadIdeaSteps(currentId);
+    return;
+  }
   ideaShown = Math.min(ideaStepsCache.length, ideaShown + 1);
   sessionStorage.setItem(ideaKey(currentId), String(ideaShown));
   renderIdeaSteps();

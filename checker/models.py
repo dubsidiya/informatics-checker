@@ -23,6 +23,16 @@ class TestCase:
     file: str | None = None
 
 
+@dataclass(frozen=True)
+class StudyGuide:
+    """Reviewed steps. The rationale and cost belong to the unlocked solution only."""
+    method: str
+    start: str
+    plan: str
+    why: str
+    cost: str
+
+
 @dataclass
 class Problem:
     id: str
@@ -42,6 +52,20 @@ class Problem:
     fast_path: str = ""
     archive_ref: str = ""
     archived: bool = False
+    guide: StudyGuide | None = None
+
+    @property
+    def data_files(self) -> list[str]:
+        images = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+        return [path for path in self.files if not path.lower().endswith(images)]
+
+    @property
+    def pitfall(self) -> str:
+        return self.mistake_hints[0]["detail"]
+
+    @property
+    def self_check(self) -> str:
+        return self.mistake_hints[1]["detail"]
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -57,6 +81,7 @@ class Problem:
             "author_created": self.author_created,
             "mistake_hints": self.mistake_hints,
             "fast_path": self.fast_path,
+            "method": self.guide.method if self.guide else "",
             "archive_ref": self.archive_ref,
             "archived": self.archived,
             "examples": [asdict(item) for item in self.examples],

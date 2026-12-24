@@ -55,6 +55,10 @@ def validate_exam_bank() -> list[str]:
             continue
         if canonical_id(pid) != pid:
             errors.append(f"{pid}: дубликат {canonical_id(pid)}")
+        if not problem.guide or len(problem.mistake_hints) < 2:
+            errors.append(f"{pid}: нужны шаги решения, разбор ошибки и самопроверка")
+        elif not all(item.get("detail", "").strip() for item in problem.mistake_hints[:2]):
+            errors.append(f"{pid}: пустое пояснение к задаче")
         if any(case.stdin.strip() for case in problem.tests):
             errors.append(f"{pid}: вариант ЕГЭ не должен требовать ввода с клавиатуры")
         if re.search(r"[\ue000-\uf8ff\ufffd]|\(cid:\d+\)", problem.statement):

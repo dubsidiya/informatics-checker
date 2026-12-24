@@ -31,6 +31,8 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
         return []
 
     findings = _common(facts, problem, outcome)
+    if problem.guide:
+        return _guided_hints(facts, problem, outcome, findings)
     if not has_task_context(problem):
         findings.append(
             hint(
@@ -92,6 +94,38 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
                     weight=60,
                 )
             )
+    return _dedupe(_sorted(findings))[:3]
+
+
+def _guided_hints(
+    facts: CodeFacts, problem: Problem, outcome: Outcome, findings: list[tuple[int, Hint]]
+) -> list[Hint]:
+    """Keep observable mistakes ahead of a suggestion specific to this question."""
+    guide = problem.guide
+    assert guide is not None
+    tags = set(problem.tags)
+    if outcome.first.verdict == "WA":
+        # Hidden output is masked twice. The first mask keeps the field count,
+        # while outcome.got intentionally reduces every nonempty answer to "x".
+        fields = len((outcome.first.got or "").split())
+        if "two_int_out" in tags and fields == 1:
+            findings.append(hint("В условии два числа", problem.output_format, kind="format", weight=99))
+        if "ege25" in tags and fields % 2:
+            findings.append(hint("Проверь столбцы ответа", problem.output_format, kind="format", weight=99))
+        if problem.data_files and not facts.has_open:
+            findings.append(hint("Проверь чтение файла", guide.start, weight=93))
+        elif not re.fullmatch(r"\s*print\(\s*[-+]?\d+\s*\)\s*", facts.source):
+            # Only use topic detectors with evidence in the student's code.
+            if "ege17" in tags:
+                findings.extend(_ege_file(facts, problem, outcome))
+            if "ege8" in tags:
+                findings.extend(_ege8_findings(problem, facts, outcome, findings))
+            if tags & {"ege2", "ege9", "ege10", "ege14", "ege16", "ege25"} or {"ege26", "sets"} <= tags:
+                findings.extend(
+                    (weight, item) for weight, item in diagnose_ege(facts, problem, outcome)
+                    if weight >= 90 or item.kind == "format"
+                )
+    findings.append(hint(guide.method, problem.pitfall, weight=75))
     return _dedupe(_sorted(findings))[:3]
 
 
@@ -157,6 +191,12 @@ def _ege8_findings(
     program = ege8_analyze(facts.source)
     counts = _ege8_counts(problem)
     found = ege8_compare(spec, program, counts_size=counts)
+    if problem.guide:
+        # The model recognises direct word filters, but not counting by cases,
+        # recoding parity as letters, or computing the complement.
+        if not re.search(r"\bproduct\s*\(", facts.source) or re.search(r"\.replace\s*\(|\bzip\s*\(", facts.source):
+            return []
+        found = [item for item in found if item.tag in {"neighbours", "double"}]
     if not found:
         return []
     precise = any(weight >= 90 for weight, _item in (prior or []))
@@ -164,7 +204,11 @@ def _ege8_findings(
     result: list[tuple[int, Hint]] = []
     for item in (ranked or found)[:2]:
         weight = item.weight if not precise else max(80, item.weight - 6)
-        result.append((weight, Hint(kind="logic", title=item.title, detail=item.detail, advice=item.how)))
+        if problem.guide:
+            advice = problem.guide.plan if item.tag == "double" else problem.fast_path
+            result.append((weight, Hint(kind="logic", title=item.title, detail=problem.pitfall, advice=advice)))
+        else:
+            result.append((weight, Hint(kind="logic", title=item.title, detail=item.detail, advice=item.how)))
     return result
 
 
@@ -330,11 +374,11 @@ def _common(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[
     if facts.raw_input_add:
         found.append(hint("Складываются строки", "input() + input() склеивает текст. Сначала преврати оба значения в int.", weight=90))
 
-    if "file_input" in tags and not facts.has_open:
+    if not problem.guide and "file_input" in tags and not facts.has_open:
         found.append(hint("Файл не открывается", "Числа этой задачи лежат в файле: data = [int(x) for x in open('17.txt')].", weight=90))
 
     examples = example_outputs(problem)
-    if facts.hardcoded_loop and facts.constant_prints:
+    if not problem.guide and facts.hardcoded_loop and facts.constant_prints:
         copied_sample = any(
             item in examples or item == outcome.expected.strip() for item in facts.constant_prints
         )
@@ -951,7 +995,7 @@ def _ege_file(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tupl
         found.append(hint("Стоит and, а нужно «хотя бы одно»", "«Хотя бы один элемент» — это or. and оставляет только пары, где условие у обоих, и счётчик становится меньше.", weight=95))
     if "both" in tags and facts.pair_bool == "or":
         found.append(hint("Стоит or, а нужны оба", "«Оба меньше среднего» проверяют через and. or наберёт лишние пары.", weight=95))
-    if "exactly_one" in tags and facts.pair_bool == "and":
+    if "exactly_one" in tags and facts.pair_bool == "and" and not re.search(r"\bnot\b", facts.source):
         found.append(hint("Отмечены оба, а нужно ровно одно", "«Только второе» значит: среднее подходит, крайние — нет.", weight=93))
 
     if "even_and_mod" in tags and 37 in facts.moduli and 74 not in facts.moduli:
@@ -993,10 +1037,18 @@ def _ege_file(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tupl
 
 
 def _count_uses_average(facts: CodeFacts) -> bool:
-    src = facts.source
-    if not any(name in src for name in ("count", "kol", "k +=", "k+=")):
+    if facts.tree is None:
         return False
-    return ("<" in src or ">" in src) and any(name in src for name in ("avg", "av", "sred", "mean"))
+    for node in ast.walk(facts.tree):
+        if not isinstance(node, ast.If):
+            continue
+        names = {n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
+        if names & {"avg", "av", "sred", "mean"} and any(
+            isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name)
+            and stmt.target.id in {"count", "kol", "k"} for stmt in node.body
+        ):
+            return True
+    return False
 
 
 HANDLERS = {

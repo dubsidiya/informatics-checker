@@ -786,10 +786,10 @@ def _input_format(problem: Problem) -> str:
 
 
 def _file_sample(problem: Problem) -> tuple[str, str]:
-    if not problem.files:
+    if not problem.data_files:
         return "", ""
-    name = problem.files[0].rsplit("/", 1)[-1]
-    path = Path(__file__).resolve().parent.parent / "data" / problem.files[0]
+    name = problem.data_files[0].rsplit("/", 1)[-1]
+    path = Path(__file__).resolve().parent.parent / "data" / problem.data_files[0]
     if not path.is_file():
         return name, ""
     with path.open("r", encoding="utf-8", errors="replace") as handle:
@@ -797,8 +797,10 @@ def _file_sample(problem: Problem) -> tuple[str, str]:
 
 
 def _reads_input_but_file(problem: Problem, source: str) -> str:
-    if "input(" not in source or not problem.files:
+    if "input(" not in source or not problem.data_files:
         return ""
+    if problem.guide:
+        return "Проверь, откуда читаются данные. " + problem.guide.start
     name, _sample = _file_sample(problem)
     if not name:
         return ""
@@ -812,11 +814,14 @@ def _reads_input_but_file(problem: Problem, source: str) -> str:
 def _code_notes(problem: Problem, source: str) -> str:
     notes: list[str] = []
     tags = set(problem.tags)
-    if "ege8" in tags and re.search(r"product\([^)]*0", source) and not re.search(r"\[0\]\s*!=", source):
+    if "ege8" in tags and re.search(r"product\([^)]*0", source) and not re.search(r"\[0\]\s*[!=]=", source):
         notes.append(
-            "В алфавите есть 0, а первой цифры не проверяют. "
-            "look — условие отбора, instead — то же условие и word[0] != '0'. Символ # запрещён."
+            "Если по условию нужна запись числа заданной длины, проверь ведущий ноль. "
+            "Для строки word это word[0] != '0'. В кодах и словах ноль в начале может быть разрешён."
         )
+    if problem.guide:
+        # The task guide replaces topic-wide assumptions about the algorithm.
+        return "\n".join(notes)
     if "ответ" in source:
         notes.append("В print есть слово «ответ». look — ответ, instead — печать только четырёх букв, без этого слова.")
     if "ege14" in tags and "включительно" in problem.statement and "range(" in source:

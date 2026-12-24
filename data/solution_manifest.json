@@ -273,7 +273,7 @@
   },
   {
     "id": "ege14-229",
-    "source": "x = (66 + 6 ** 2019) * 6 ** 2019 + 66 + 6 ** 6\ns = ''\nsum = 0\nwhile x:\n    s += str(x % 6)\n    sum = sum + x % 6\n    x = x // 6\nprint(sum)\n'\\nRez = 14\\n'\n"
+    "source": "x = (66 + 6 ** 2019) * 6 ** 2019 + 66 + 6 ** 6\ns = ''\nsum = 0\nwhile x:\n    s += str(x % 6)\n    sum = sum + x % 6\n    x = x // 6\nprint(sum)\n"
   },
   {
     "id": "ege14-257",
@@ -293,7 +293,7 @@
   },
   {
     "id": "ege14-298",
-    "source": "\n# 14.298\n# Автор: А.Л. Наймушин\nx = 6**333 - 5*(6**215) + 3*(6**144) - 85 \n\ncount5 = 0\nwhile x:\n  if x % 6 == 5: count5 += 1\n  x //= 6\nprint( count5 )\n\n'''\nRez = 259\n'''\n"
+    "source": "# 14.298\n# Автор: А.Л. Наймушин\nx = 6**333 - 5*(6**215) + 3*(6**144) - 85 \n\ncount5 = 0\nwhile x:\n  if x % 6 == 5: count5 += 1\n  x //= 6\nprint( count5 )\n"
   },
   {
     "id": "ege14-300",
@@ -301,7 +301,7 @@
   },
   {
     "id": "ege14-315",
-    "source": "x = 5 ** 300 * 15 ** 100 - (25 ** 50 + 125 ** 100)\nsum = 0\nc = 0\nwhile x != 0:\n    c = x % 5\n    if c == 4:\n        c = 0\n    sum = sum + c\n    x = x // 5\nprint(sum)\n'\\nRez = 83\\n'\n"
+    "source": "x = 5 ** 300 * 15 ** 100 - (25 ** 50 + 125 ** 100)\nsum = 0\nc = 0\nwhile x != 0:\n    c = x % 5\n    if c == 4:\n        c = 0\n    sum = sum + c\n    x = x // 5\nprint(sum)\n"
   },
   {
     "id": "ege14-328",
@@ -349,7 +349,7 @@
   },
   {
     "id": "ege14-400",
-    "source": "digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'\n\nfor base in range(2, 37):\n    for x in digits[1:base]:\n        for y in digits[1:base]:\n            try:\n                if int(f'5{x}16', base) + int(f'{x}{x}{x}5', base) == int(f'115{y}{y}', base):\n                    print(int(f'{y}{x}{y}', base))\n            except ValueError:\n                pass\n"
+    "source": "digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'\n\nfor base in range(2, 37):\n    for x in digits[1:base]:\n        for y in digits[:base]:\n            try:\n                if int(f'5{x}16', base) + int(f'{x}{x}{x}5', base) == int(f'115{y}{y}', base):\n                    print(int(f'{y}{x}{y}', base))\n            except ValueError:\n                pass\n"
   },
   {
     "id": "ege14-405",
@@ -485,7 +485,7 @@
   },
   {
     "id": "ege16-154",
-    "source": "\n\"\"\"\ndef F0( n ):\n  return 0 if n == 0 else F(n) + 2*n\n\"\"\"\ndef F( n ):\n  return (2 + 2*n)*n//2\n\nstart, end = 100_000_000, 200_000_000\n\"\"\"\ncount = 0\nfor n in range(start, end+1):\n  if F(n) % 3 != 0: count += 1\nprint( count )\n\"\"\"\n\nwhile F(start) % 3 != 0: start += 1\nwhile F(end) % 3 != 0: end -= 1\n\nprint( (end - start) // 3 + 1 )\n"
+    "source": "def F(n):\n    return n * (n + 1)\n\n\nstart, end = 100_000_000, 200_000_000\nwhile F(start) % 3 == 0:\n    start += 1\nwhile F(end) % 3 == 0:\n    end -= 1\n\n# Подходят ровно те n, которые дают остаток 1 при делении на 3.\nprint((end - start) // 3 + 1)\n"
   },
   {
     "id": "ege16-161",
@@ -517,15 +517,15 @@
   },
   {
     "id": "ege16-198",
-    "source": "from functools import cache\n\n@cache\ndef F( n ):\n  return 0 if n == 0 else \\\n         F(n // 10) + n%10 if n % 2 == 0 else \\\n         F(n // 10)\n\nL = 9\n\"\"\"\ncount = 0\nfor n in range(1*10**L,6*10**L+1):\n  count += F(n) == 2\nprint( count )\n\"\"\"\nd = \"013579\"\nk = len(d)\nprint( len('135')*k**(L-1)*L + len('2')*k**L )\n"
+    "source": "L = 9\nd = \"013579\"\nk = len(d)\nprint( len('135')*k**(L-1)*L + len('2')*k**L )\n"
   },
   {
     "id": "ege16-202",
-    "source": "from functools import cache\n\n@cache\ndef F( n ):\n  return 0 if n == 0 else \\\n         F(n // 8) + n%8 if n % 2 == 0 else \\\n         F(n // 8)\n\nL = 9\n\"\"\"\ncount = 0\nfor n in range(1*8**L,8**(L+1)+1):\n  count += F(n) == 2\nprint( count )\n\"\"\"\nd = \"01357\"\nk = len(d)\nprint( len('1357')*k**(L-1)*L + len('2')*k**L )\n"
+    "source": "L = 9\nd = \"01357\"\nk = len(d)\nprint( len('1357')*k**(L-1)*L + len('2')*k**L )\n"
   },
   {
     "id": "ege16-207",
-    "source": "from functools import cache\n\n@cache\ndef F( n ):\n  return 1 if n == 0 else \\\n         F(n // 8) * (n % 8) if n % 2 != 0 else \\\n         F(n // 8)\n\nL = 9\n\"\"\"\ncount = 0\nfor n in range(8**L,8**(L+1)+1):\n  count += (F(n) == 25)\nprint( count )\n\"\"\"\nd = \"01246\"\nk = len(d)\nprint( len('5')*k**(L-1)*L +\n       len('1246')*k**(L-2)*L*(L-1)//2 )\n"
+    "source": "L = 9\nd = \"01246\"\nk = len(d)\nprint( len('5')*k**(L-1)*L +\n       len('1246')*k**(L-2)*L*(L-1)//2 )\n"
   },
   {
     "id": "ege16-211",
@@ -933,7 +933,7 @@
   },
   {
     "id": "ege25-163",
-    "source": "start, end = 100000000, 300000000\n\nfrom math import log\n\nmax2deg = int( log(end/3)/log(2) )\nmax2deg -= max2deg % 2\nd2 = 2**max2deg\ndeg2 = max2deg\nresult = []\nwhile d2 > 0:\n  deg5, d5 = 1, 5\n  while d2*d5 <= end:\n    if start <= d2*d5:\n      result.append( (d2*d5, deg2, deg5) )\n    d5 *= 5**2\n    deg5 += 2\n  d2 //= 2**2\n  deg2 -= 2\n\nfor x, d2, d5 in  sorted(result):\n  print( x, d2+d5 )\n"
+    "source": "start, end = 100000000, 300000000\n\nmax2deg = (end // 5).bit_length() - 1\nmax2deg -= max2deg % 2\nd2 = 2**max2deg\ndeg2 = max2deg\nresult = []\nwhile d2 > 0:\n  deg5, d5 = 1, 5\n  while d2*d5 <= end:\n    if start <= d2*d5:\n      result.append( (d2*d5, deg2, deg5) )\n    d5 *= 5**2\n    deg5 += 2\n  d2 //= 2**2\n  deg2 -= 2\n\nfor x, d2, d5 in  sorted(result):\n  print( x, d2+d5 )\n"
   },
   {
     "id": "ege25-189",
@@ -957,7 +957,7 @@
   },
   {
     "id": "ege25-237",
-    "source": "D = 103\n\nresults = []\ndef rec( s = '' ):\n  n = int(s) if s else -1\n  if n % D == 0:\n     results.append( n )\n     return\n  lastDigit = 0 if not s else int(s[-1])\n  for nextDigit in range(lastDigit+1, 10):\n    rec( s + str(nextDigit) )\n\nrec()\nfor n in sorted(results):\n  print( n, n // D )\n"
+    "source": "D = 103\n\nresults = []\ndef rec( s = '' ):\n  n = int(s) if s else -1\n  if n % D == 0:\n     results.append( n )\n  lastDigit = 0 if not s else int(s[-1])\n  for nextDigit in range(lastDigit+1, 10):\n    rec( s + str(nextDigit) )\n\nrec()\nfor n in sorted(results):\n  print( n, n // D )\n"
   },
   {
     "id": "ege25-250",
@@ -985,7 +985,7 @@
   },
   {
     "id": "ege25-361",
-    "source": "for n in range(0,10**10+1,7993):\n  s = str(n)\n  if s[0] == '4' and s[-1] == '1' and s.find('4736') > 0: # 4*4736*1\n    print( n, n//7993 )\n"
+    "source": "for n in range(0,10**10+1,7993):\n  s = str(n)\n  if s[0] == '4' and s[-1] == '1' and '4736' in s[1:-1]: # 4*4736*1\n    print( n, n//7993 )\n"
   },
   {
     "id": "ege8-10",
@@ -4953,7 +4953,7 @@
   },
   {
     "id": "ege7-177",
-    "source": "k = 1\nt = 1\nwhile True:\n  Iimage = 1920*1080 * 20 * 16 * t\n  Isound = 44000*16*t*k\n  IMb = (Iimage+Isound) / 1024**2 / 8\n  if IMb > 3123: break\n  t += 1\n\nprint( t-1 )\n"
+    "source": "k = 2  # стереозвук\nt = 1\nwhile True:\n  Iimage = 1920*1080 * 20 * 16 * t\n  Isound = 44000*16*t*k\n  IMb = (Iimage+Isound) / 1024**2 / 8\n  if IMb > 3123: break\n  t += 1\n\nprint( t-1 )\n"
   },
   {
     "id": "ege7-176",
@@ -5453,23 +5453,23 @@
   },
   {
     "id": "ege23-323",
-    "source": "def f( start, end ):\n  if start < end: return 0\n  if start == end: return 1\n  return f(start-1, end) + f(start-2, end) + f(start//3, end)\n\n\n#------------------------------------\n\ndef f( start, end, hit11 = 0 ):\n  if start < end: return 0\n  if start == end: return hit11\n  if start == 11: hit11 = 1\n  return f(start-1, end, hit11) + f(start-2, end, hit11) + \\\n         f(start//3, end, hit11)\n\nprint( f(16,6) )\n"
+    "source": "def f( start, end, hit11 = 0 ):\n  if start < end: return 0\n  if start == end: return hit11\n  if start == 11: hit11 = 1\n  return f(start-1, end, hit11) + f(start-2, end, hit11) + \\\n         f(start//3, end, hit11)\n\nprint( f(16,6) )\n"
   },
   {
     "id": "ege23-324",
-    "source": "def f( start, end ):\n  if start < end: return 0\n  if start == end: return 1\n  return f(start-1, end) + f(start//2, end)\n\n\n#------------------------------------\n\ndef f( start, end, hit8 = 0 ):\n  if start < end: return 0\n  if start == end: return hit8\n  if start == 8: hit8 = 1\n  return f(start-1, end, hit8) + f(start//2, end, hit8)\n\nprint( f(30,1) )\n"
+    "source": "def f( start, end, hit8 = 0 ):\n  if start < end: return 0\n  if start == end: return hit8\n  if start == 8: hit8 = 1\n  return f(start-1, end, hit8) + f(start//2, end, hit8)\n\nprint( f(30,1) )\n"
   },
   {
     "id": "ege23-325",
-    "source": "def f( start, end ):\n  if start > end: return 0\n  if start == end: return 1\n  return f(start+1, end) + f(start+2, end) + f(start+3, end)\n\n\n#------------------------------------\n\ndef f( start, end, hit7 = 0 ):\n  if start > end: return 0\n  if start == end: return hit7\n  if start == 7: hit7 = 1\n  return f(start+1, end, hit7) + f(start+2, end, hit7) + f(start+3, end, hit7)\n\nprint( f(5,11) )\n"
+    "source": "def f( start, end, hit7 = 0 ):\n  if start > end: return 0\n  if start == end: return hit7\n  if start == 7: hit7 = 1\n  return f(start+1, end, hit7) + f(start+2, end, hit7) + f(start+3, end, hit7)\n\nprint( f(5,11) )\n"
   },
   {
     "id": "ege23-326",
-    "source": "def f( start, end ):\n  if start < end: return 0\n  if start == end: return 1\n  return f(start-2, end) + f(start//2, end)\n\n\n#------------------------------------\n\ndef f( start, end, hit14 = 0 ):\n  if start < end: return 0\n  if start == end: return hit14\n  if start == 14: hit14 = 1\n  return f(start-2, end, hit14) + f(start//2, end, hit14)\n\nprint( f(32,1) )\n"
+    "source": "def f( start, end, hit14 = 0 ):\n  if start < end: return 0\n  if start == end: return hit14\n  if start == 14: hit14 = 1\n  return f(start-2, end, hit14) + f(start//2, end, hit14)\n\nprint( f(32,1) )\n"
   },
   {
     "id": "ege23-327",
-    "source": "def f( start, end ):\n  if start < end: return 0\n  if start == end: return 1\n  return f(start-2, end) + f(start//2, end)\n\n\n#------------------------------------\n\ndef f( start, end, hit8 = 0 ):\n  if start < end: return 0\n  if start == end: return hit8\n  if start == 8: hit8 = 1\n  return f(start-2, end, hit8) + f(start//2, end, hit8)\n\nprint( f(32,1) )\n"
+    "source": "def f( start, end, hit8 = 0 ):\n  if start < end: return 0\n  if start == end: return hit8\n  if start == 8: hit8 = 1\n  return f(start-2, end, hit8) + f(start//2, end, hit8)\n\nprint( f(32,1) )\n"
   },
   {
     "id": "ege23-336",
@@ -5509,11 +5509,11 @@
   },
   {
     "id": "ege23-329",
-    "source": "def sumdiv( n ):\n  return sum( i for i in range(1,n+1)\n                if n % i == 0 )\n\ndef F( start, end ):\n  return 1 if start == end else \\\n         0 if start > end else \\\n         F(start+1, end) + F(start+sumdiv(start), end)\n\n\n#------------------------------------\n# Автор: М. Шагитов\n\nlst = [0] * 300\nlst[2] = 1\nfor i in range(2, 62):\n    lst[i + 1] += lst[i]\n    lst[i + sumdiv(i)] += lst[i]\nprint(lst[62])\n"
+    "source": "def sumdiv( n ):\n  return sum( i for i in range(1,n+1)\n                if n % i == 0 )\n\n# Автор: М. Шагитов\n\nlst = [0] * 300\nlst[2] = 1\nfor i in range(2, 62):\n    lst[i + 1] += lst[i]\n    lst[i + sumdiv(i)] += lst[i]\nprint(lst[62])\n"
   },
   {
     "id": "ege23-328",
-    "source": "def sumdiv( n ):\n  return sum( i for i in range(1,n+1)\n                if n % i == 0 )\n\ndef F( start, end ):\n  return 1 if start == end else \\\n         0 if start > end else \\\n         F(start+1, end) + F(sumdiv(start), end)\n\n\n#------------------------------------\n# Автор: М. Шагитов\n\nlst = [0]*100\nlst[2] = 1\nfor i in range(2,24):\n  lst[i+1] += lst[i]\n  lst[sumdiv(i)] += lst[i]\n\nprint( lst[24] )\n"
+    "source": "def sumdiv( n ):\n  return sum( i for i in range(1,n+1)\n                if n % i == 0 )\n\n# Автор: М. Шагитов\n\nlst = [0]*100\nlst[2] = 1\nfor i in range(2,24):\n  lst[i+1] += lst[i]\n  lst[sumdiv(i)] += lst[i]\n\nprint( lst[24] )\n"
   },
   {
     "id": "ege23-322",
@@ -5521,11 +5521,11 @@
   },
   {
     "id": "ege24-265",
-    "source": "# Автор: А. Кабанов\n\ns = open('24-263.txt').readline()\ns = s.split('Y')\n\nmaxLen = 0\nfor i in range(len(s)-151):\n  c = 'Y'.join(s[i:i+151])\n  maxLen = max( len(c), maxLen )\n\nprint( maxLen )\n"
+    "source": "s = open('24-263.txt').read().strip()\npos = [i for i, c in enumerate(s) if c == 'Y']\nif len(pos) <= 150:\n    print(len(s))\nelse:\n    # Не включаем ограничивающие буквы. За краями строки ставим две фиктивные границы.\n    edges = [-1] + pos + [len(s)]\n    print(max(b - a - 1 for a, b in zip(edges, edges[151:])))\n"
   },
   {
     "id": "ege24-266",
-    "source": "# Автор: А. Кабанов\n\ns = open('24-263.txt').readline()\ns = s.split('Z')\n\nminLen = 10**10\nfor i in range(len(s)-121):\n  c = 'Z' + 'Z'.join(s[i+1:i+120]) + 'Z'\n  minLen = min( len(c), minLen )\n\nprint( minLen )\n"
+    "source": "s = open('24-263.txt').read().strip()\npos = [i for i, c in enumerate(s) if c == 'Z']\n# Между первой и 120-й буквами разность индексов в списке равна 119.\nprint(min(b - a + 1 for a, b in zip(pos, pos[119:])))\n"
   },
   {
     "id": "ege24-267",
@@ -5677,7 +5677,7 @@
   },
   {
     "id": "ege26-111",
-    "source": "with open('26-111.txt') as F:\n  K = int(F.readline())\n  N = int(F.readline())\n  data = []\n  for _ in range(N):\n    t0, tEnd = map(int, F.readline().split())\n    data.append( (t0, tEnd) )\n\ndata.sort()\n\ntFree = [0]*K\n\nlastStart = 0\ncount = 0\nfor t0, tEnd in data:\n  for k in range(K):\n    if t0 > tFree[k]:\n      count += 1\n      tFree[k] = tEnd\n      if t0 > lastStart:\n        lastStart = t0\n        kLast = k\n      break\n\nprint( count, kLast + 1 )\n"
+    "source": "with open('26-111.txt') as F:\n  K = int(F.readline())\n  N = int(F.readline())\n  data = []\n  for _ in range(N):\n    t0, tEnd = map(int, F.readline().split())\n    data.append( (t0, tEnd) )\n\ndata.sort()\n\ntFree = [-1]*K\n\nlastStart = -1\ncount = 0\nfor t0, tEnd in data:\n  for k in range(K):\n    if t0 > tFree[k]:\n      count += 1\n      tFree[k] = tEnd\n      if t0 > lastStart:\n        lastStart = t0\n        kLast = k\n      break\n\nprint( count, kLast + 1 )\n"
   },
   {
     "id": "ege26-128",
@@ -5689,7 +5689,7 @@
   },
   {
     "id": "ege26-130",
-    "source": "with open('26-130.txt') as F:\n  N = int(F.readline())\n  count = [0]*1440\n  for i in range(N):\n    t1, t2  = map(int, F.readline().split())\n    for t in range(t1, t2+1):\n      count[t] += 1\n\npeakValue = max(count)\n\nnumPeaks = 0\nfor i in range(1,1440):\n  if count[i] == peakValue and count[i] > count[i-1]:\n    numPeaks += 1\n\nprint( numPeaks, peakValue  )\n\n"
+    "source": "with open('26-130.txt') as F:\n  N = int(F.readline())\n  count = [0]*1440\n  for i in range(N):\n    t1, t2  = map(int, F.readline().split())\n    for t in range(t1, t2+1):\n      count[t] += 1\n\npeakValue = max(count)\n\nnumPeaks = int(count[0] == peakValue)\nfor i in range(1,1440):\n  if count[i] == peakValue and count[i] > count[i-1]:\n    numPeaks += 1\n\nprint( numPeaks, peakValue  )\n\n"
   },
   {
     "id": "ege26-150",
@@ -6553,7 +6553,7 @@
   },
   {
     "id": "ege9-257",
-    "source": "for line in open(\"9-257.csv\"):\n    row = [int(float(x)) for x in line.split(\";\") if x.strip()]\n    if row == sorted(row, reverse=True) and (min(row) + max(row)) / 2 > sum(sorted(row)[1:-1]) / 5:\n        print(sum(row))\n        break\n"
+    "source": "for line in open(\"9-257.csv\"):\n    row = [int(float(x)) for x in line.split(\";\") if x.strip()]\n    decreasing = all(a > b for a, b in zip(row, row[1:]))\n    if decreasing and 5 * (row[0] + row[-1]) > 2 * sum(row[1:-1]):\n        print(sum(row))\n        break\n"
   },
   {
     "id": "ege27-73",
@@ -6881,7 +6881,7 @@
   },
   {
     "id": "ege26-149",
-    "source": "# Автор: И. Карпачев\n\nf = open('26-149.txt')\n\n# 1 подъезд 1 - 40\n#  1й этаж: 1 - 8; 2й этаж: 9 - 16; ... 5й этаж: 33 - 40\n# 2 подъезд 41 - 80\n# 3 подъезд 81 - 120\n# ..................\n# 9 подъезд 321 - 360\n\n# def get(flat: int) -> tuple (подъезд, этаж)\ndef get(flat: int) -> tuple:\n    # номер подъезда\n    porch = (flat - 1) // 40 + 1\n    # этаж\n    floor = ((flat - (porch - 1) * 40) - 1) // 8 + 1\n    return (porch, floor)\n\nn = int(f.readline())\n\nbox = []\n\nfor _ in range(n):\n    home, flat = map(int, f.readline().split())\n    box.append((home, flat))\n\nf.close()\n\nbox.sort()\n\nans1 = 0\nans2 = 0\nfor i in range(1, n):\n    # проверка на совпадение номеров дома\n    if box[i][0] == box[i - 1][0]:\n        data1 = get(box[i - 1][1])\n        data2 = get(box[i][1])\n        if data1[0] == data2[0] and data1[1] == data2[1]:\n            ans1 = box[i][0]\n            break\n\nfor i in range(1, n):\n    # проверка на совпадение номеров дома\n    if box[i][0] == box[i - 1][0]:\n        data1 = get(box[i - 1][1])\n        data2 = get(box[i][1])\n        if box[i][0] == ans1:\n            ans2 = box[i][1]\n\nprint(ans1, ans2)\n"
+    "source": "# Автор: И. Карпачев\n\nf = open('26-149.txt')\n\n# 1 подъезд 1 - 40\n#  1й этаж: 1 - 8; 2й этаж: 9 - 16; ... 5й этаж: 33 - 40\n# 2 подъезд 41 - 80\n# 3 подъезд 81 - 120\n# ..................\n# 9 подъезд 321 - 360\n\n# def get(flat: int) -> tuple (подъезд, этаж)\ndef get(flat: int) -> tuple:\n    # номер подъезда\n    porch = (flat - 1) // 40 + 1\n    # этаж\n    floor = ((flat - (porch - 1) * 40) - 1) // 8 + 1\n    return (porch, floor)\n\nn = int(f.readline())\n\nbox = []\n\nfor _ in range(n):\n    home, flat = map(int, f.readline().split())\n    box.append((home, flat))\n\nf.close()\n\nbox.sort()\n\nans1 = 0\nfor i in range(1, n):\n    # проверка на совпадение номеров дома\n    if box[i][0] == box[i - 1][0]:\n        data1 = get(box[i - 1][1])\n        data2 = get(box[i][1])\n        if data1[0] == data2[0] and data1[1] == data2[1]:\n            ans1 = box[i][0]\n            break\n\nans2 = max(flat for home, flat in box if home == ans1)\nprint(ans1, ans2)\n"
   },
   {
     "id": "ege26-148",
@@ -7297,11 +7297,11 @@
   },
   {
     "id": "ege19-136",
-    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 59):\n    p = (6, s)\n    if any(win(q, 1) for q in moves(p)):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 58):\n    p = (6, s)\n    if any(win(q, 1) for q in moves(p)):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege19-137",
-    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 58):\n    p = s\n    if win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 57):\n    p = s\n    if win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege19-138",
@@ -7317,7 +7317,7 @@
   },
   {
     "id": "ege19-148",
-    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 128):\n    p = s\n    if win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 127):\n    p = s\n    if win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege19-149",
@@ -7341,11 +7341,11 @@
   },
   {
     "id": "ege20-136",
-    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 59):\n    p = (6, s)\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 58):\n    p = (6, s)\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege20-137",
-    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 58):\n    p = s\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 57):\n    p = s\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege20-138",
@@ -7373,7 +7373,7 @@
   },
   {
     "id": "ege20-148",
-    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 128):\n    p = s\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 127):\n    p = s\n    if win(p, 3) and not win(p, 1):\n        found.append(s)\n        if len(found) == 2:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege20-149",
@@ -7381,11 +7381,11 @@
   },
   {
     "id": "ege21-136",
-    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 59):\n    p = (6, s)\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x, y = p\n    return [(x+1, y), (x*3, y), (x, y+1), (x, y*3)]\n\n\ndef win(p, left):\n    x, y = p\n    if x + y >= 65:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 58):\n    p = (6, s)\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege21-137",
-    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 58):\n    p = s\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+1, x+4, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 58:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 57):\n    p = s\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege21-138",
@@ -7401,7 +7401,7 @@
   },
   {
     "id": "ege21-148",
-    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(1, 128):\n    p = s\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
+    "source": "def moves(p):\n    x = p\n    return [x+2, x+5, x*2]\n\n\ndef win(p, left):\n    x = p\n    if x >= 128:\n        return left % 2 == 0\n    if left == 0:\n        return False\n    # Целевому игроку достаточно одного подходящего хода, противник может выбрать любой.\n    check = any if left % 2 else all\n    return check(win(q, left - 1) for q in moves(p))\n\n\nfound = []\nfor s in range(2, 127):\n    p = s\n    if win(p, 4) and not win(p, 2):\n        found.append(s)\n        if len(found) == 1:\n            break\nprint(*found)\n"
   },
   {
     "id": "ege21-149",

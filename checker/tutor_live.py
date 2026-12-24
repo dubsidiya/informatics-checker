@@ -1,4 +1,4 @@
-"""Live @ans answers for preset tutor buttons. Every click is a new request."""
+"""Live @ans answers for questions about the student's code and review."""
 from __future__ import annotations
 
 import json
@@ -20,6 +20,7 @@ from checker.store import (
     get_tutor_request_by_id,
 )
 from checker.tutor import ANTI_SPOILER, hint_title, sanitize_reply
+from checker.tutor_guide import idea_steps
 
 ACTION_LABELS = {
     "start": "С чего начать?",
@@ -140,6 +141,7 @@ def build_tutor_payload(
         "latest_message": str((latest or {}).get("message") or ""),
         "latest_review": review or "",
         "fast_path": problem.fast_path or "",
+        "study_steps": idea_steps(problem) if problem.guide else [],
         "mistake_hints": list(problem.mistake_hints or []),
     }
 

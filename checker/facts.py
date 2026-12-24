@@ -141,7 +141,7 @@ def extract_facts(source: str) -> CodeFacts:
     facts.consecutive_pair = bool(
         re.search(r"\[\s*\w+\s*[+-]\s*1\s*\]|zip\s*\([^)]+\[\s*1\s*:", bare)
     )
-    facts.window3 = bool(re.search(r"\[\s*\w+\s*[+-]\s*2\s*\]", bare))
+    facts.window3 = bool(re.search(r"\[\s*\w+\s*[+-]\s*2\s*\]|zip\s*\([^)]+\[\s*2\s*:", bare))
     facts.pair_bool = _pair_bool(tree)
     facts.true_div = any(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) for node in ast.walk(tree))
     facts.floor_div = any(isinstance(node, ast.BinOp) and isinstance(node.op, ast.FloorDiv) for node in ast.walk(tree))

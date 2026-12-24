@@ -14,6 +14,19 @@ from checker.topics import topic_brief
 
 
 def problem_guide(problem: Problem) -> dict[str, Any]:
+    if g := problem.guide:
+        steps = [g.start, problem.fast_path, g.plan, problem.self_check]
+        return {
+            "read": g.start,
+            "state": g.plan,
+            "work": problem.fast_path if problem.topic == "ЕГЭ 19–21" else g.plan,
+            "print": problem.output_format,
+            "example": problem.self_check,
+            "traps": problem.pitfall,
+            "idea_steps": [f"{i}. {step}" for i, step in enumerate(steps, 1)],
+            "fast_path": problem.fast_path,
+            "topic": g.method,
+        }
     source = solution_source(problem.id) or ""
     facts = _solution_facts(source)
     read = _read_step(problem, facts)
@@ -50,6 +63,8 @@ def problem_guide(problem: Problem) -> dict[str, Any]:
 
 
 def start_reply(problem: Problem) -> str:
+    if problem.guide:
+        return problem.guide.start
     guide = problem_guide(problem)
     return (
         "С чего начать прямо сейчас:\n"
@@ -60,6 +75,8 @@ def start_reply(problem: Problem) -> str:
 
 
 def read_reply(problem: Problem) -> str:
+    if problem.guide:
+        return "\n\n".join([problem.guide.start, problem.pitfall, problem.output_format])
     guide = problem_guide(problem)
     traps = guide["traps"] or "Не печатай лишних слов и не оставляй числа текстом, если дальше нужна арифметика."
     return (
@@ -73,6 +90,8 @@ def read_reply(problem: Problem) -> str:
 
 def idea_reply(problem: Problem) -> str:
     guide = problem_guide(problem)
+    if problem.guide:
+        return "\n".join(guide["idea_steps"])
     lines = ["Алгоритм именно этой задачи, его нужно перевести в Python самому:"]
     lines.extend(guide["idea_steps"])
     if guide["fast_path"]:
@@ -82,6 +101,9 @@ def idea_reply(problem: Problem) -> str:
 
 
 def hint_reply(problem: Problem, level: int) -> str:
+    if problem.guide:
+        steps = idea_steps(problem)
+        return steps[max(0, min(level, len(steps)) - 1)]["text"]
     guide = problem_guide(problem)
     if level <= 1:
         return (
@@ -107,6 +129,13 @@ def hint_reply(problem: Problem, level: int) -> str:
 
 
 def idea_steps(problem: Problem) -> list[dict[str, str]]:
+    if g := problem.guide:
+        return [
+            {"title": "Как прочитать данные", "text": g.start},
+            {"title": "Главная идея", "text": problem.fast_path},
+            {"title": "Как продолжить", "text": g.plan},
+            {"title": "Проверь себя", "text": problem.self_check},
+        ]
     guide = problem_guide(problem)
     trap = guide["traps"] or "Сверь формат печати с условием."
     return [
@@ -126,6 +155,14 @@ def code_discrepancy(problem: Problem, code: str) -> str:
         facts = extract_facts(source)
     except Exception:
         facts = None
+    if problem.guide:
+        if _data_files(problem) and facts and not facts.has_open:
+            return guide["read"]
+        if facts and not facts.has_print:
+            return "Проверь, где программа выводит результат. " + problem.output_format
+        if re.fullmatch(r"print\([+-]?\d+\)", re.sub(r"\s+", "", source)):
+            return "Пока программа выводит только число. " + problem.fast_path
+        return problem.self_check
     outline = _solution_facts(solution_source(problem.id) or "")
     if (outline.get("reads_file") or _data_files(problem)) and (facts is None or not facts.has_open):
         name = _file_name(problem)
@@ -413,11 +450,7 @@ def _clean_fast_path(text: str) -> str:
 
 
 def _data_files(problem: Problem) -> list[str]:
-    return [
-        str(item)
-        for item in (problem.files or [])
-        if not str(item).lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"))
-    ]
+    return problem.data_files
 
 
 def _file_name(problem: Problem) -> str:

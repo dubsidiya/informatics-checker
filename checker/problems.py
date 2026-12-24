@@ -5,7 +5,7 @@ from dataclasses import astuple
 from functools import lru_cache
 from pathlib import Path
 
-from checker.models import Example, Problem, TestCase
+from checker.models import Example, Problem, StudyGuide, TestCase
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "problems.json"
 
@@ -44,6 +44,7 @@ def _load_problem(raw: dict) -> Problem:
             if isinstance(item, dict)
         ],
         fast_path=str(raw.get("fast_path", "")),
+        guide=StudyGuide(**raw["guide"]) if raw.get("guide") and raw["id"] in exam_bank() else None,
         archive_ref=str(raw.get("archive_ref", "")),
         archived=raw.get("topic", "").startswith("ЕГЭ ") and raw["id"] not in exam_bank(),
     )

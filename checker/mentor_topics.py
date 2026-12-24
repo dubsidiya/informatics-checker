@@ -55,6 +55,12 @@ def pack_notes(problem: Problem, source: str) -> str:
 
 
 def topic_guide(problem: Problem) -> str:
+    if g := problem.guide:
+        return "\n".join([
+            g.method, g.start, problem.fast_path, g.plan, problem.output_format,
+            "Возможная ошибка. " + problem.pitfall, problem.self_check,
+            "Это один из способов решения. Проверь, применим ли он к коду ученика.",
+        ])
     tags = set(problem.tags)
     blocks: list[str] = []
     if "ege2" in tags:
