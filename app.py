@@ -176,6 +176,9 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, addr, handler, thread_limit: int = 32):
+        # A class can connect at once. Allow a full group in the listen backlog
+        # while the accept loop dispatches workers, keeping the worker cap below.
+        self.request_queue_size = max(self.request_queue_size, thread_limit)
         super().__init__(addr, handler)
         self._sema = threading.BoundedSemaphore(thread_limit)
 

@@ -68,11 +68,19 @@ def explain_result(problem: Problem, result: GradeResult, source: str = "") -> E
         )
 
     if first.verdict == "TLE":
+        if problem.guide:
+            why = "Проверь, сколько раз выполняется самый трудоёмкий шаг."
+            how = problem.fast_path
+            if hint and hint.advice:
+                why, how = hint.detail, hint.advice
+        else:
+            why = _tle_why(problem)
+            how = _how_from_hint(hint) or _tle_how(problem)
         return Explanation(
             headline="Программа думает слишком долго",
             what=_tle_what(first),
-            why="Проверь, сколько раз выполняется самый трудоёмкий шаг." if problem.guide else _tle_why(problem),
-            how=problem.fast_path if problem.guide else _how_from_hint(hint) or _tle_how(problem),
+            why=why,
+            how=how,
             line=first.error_line or (hint.line if hint else None),
             kind="runtime",
         )
@@ -97,6 +105,16 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     what = f"Программа запустилась, но упала{where} с ошибкой {kind}."
     if first.error and not first.hidden:
         what += f" Python сказал: {first.error}."
+
+    if kind == "MemoryError" and problem and problem.guide:
+        return Explanation(
+            headline="Не хватило памяти",
+            what=what,
+            why=hint.detail if hint else "Проверь объём создаваемых коллекций.",
+            how=hint.advice if hint and hint.advice else "Оцени, сколько элементов хранится одновременно. Какие данные можно обрабатывать по мере поступления?",
+            line=line,
+            kind="runtime",
+        )
 
     if problem and problem.guide and kind in {"EOFError", "FileNotFoundError", "PermissionError"}:
         files = [path.rsplit("/", 1)[-1] for path in problem.data_files]

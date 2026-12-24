@@ -156,6 +156,7 @@ RUNTIME_HINTS = {
     "TypeError": "Операция вызвана с не тем типом. Часто строку складывают с числом или берут len от int.",
     "ValueError": "Значение нельзя преобразовать. int() падает, если в строке не число или там сразу два числа.",
     "ZeroDivisionError": "Деление на ноль. Проверь знаменатель до операции.",
+    "MemoryError": "Программе не хватило памяти. Проверь размеры создаваемых списков и таблиц.",
     "RecursionError": "Слишком глубокая рекурсия. Нет условия выхода или оно не достигается.",
     "TimeoutError": "Программа думает слишком долго. Ищи while, который никогда не заканчивается.",
     "EOFError": "input() вызывается чаще, чем есть строк во вводе. Лишний input или неверный формат чтения.",
@@ -202,6 +203,17 @@ def build_hints(
 
     first = failing[0]
     hints: list[Hint] = []
+
+    if problem.guide and (first.error_type == "MemoryError" or first.verdict == "TLE"):
+        if "ege17" in problem.tags and re.search(r"\b(?:combinations|permutations)\s*\(", source):
+            return [Hint(
+                kind="runtime",
+                title="Проверь объём перебора",
+                detail="В задаче нужны соседи. Перебор всех наборов захватывает и далёкие элементы. "
+                       "Если собрать их в список, расход памяти резко вырастет.",
+                advice=problem.guide.plan,
+                line=first.error_line,
+            )]
 
     if first.verdict == "TLE":
         hints.append(

@@ -125,6 +125,17 @@ class ExamBankTests(unittest.TestCase):
                 self.assertTrue(hints, pid)
                 self.assertEqual({h.kind for h in hints}, {"runtime"}, pid)
 
+    def test_building_all_pairs_can_exhaust_resources_before_any_output(self):
+        p = get_problem("ege17-243")
+        source = "from itertools import combinations\nprint(len(list(combinations(data, 2))))"
+        for verdict, error in (("RE", "MemoryError"), ("TLE", "TimeoutError")):
+            tests = [TestResult(0, True, verdict, "", "", "", error_type=error)]
+            hints = build_hints(source, p, tests)
+            result = GradeResult("fail", "", 0, 1, tests=tests, hints=hints)
+            attach_explanation(p, result, source)
+            self.assertIn("соседи", result.explanation.why)
+            self.assertEqual(result.explanation.how, p.guide.plan)
+
     def test_combinatorics_interpretations(self):
         words = map("".join, product("ABCD", repeat=3))
         valid = [s for s in words if "BC" not in s and "CB" not in s

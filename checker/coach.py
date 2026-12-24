@@ -36,6 +36,12 @@ def add_coach_turn(problem: Problem, result: GradeResult, source: str) -> GradeR
     error_type = outcome.first.error_type if outcome else ""
     tags = set(problem.tags)
 
+    if problem.guide and (error_type == "MemoryError" or (outcome and outcome.first.verdict == "TLE")):
+        exp.thought = exp.why
+        exp.question = problem.self_check
+        exp.self_check = problem.guide.plan
+        return result
+
     if problem.guide and error_type in {"EOFError", "FileNotFoundError", "PermissionError", "ValueError"}:
         exp.thought = exp.why
         exp.question = (
