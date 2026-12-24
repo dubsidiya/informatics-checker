@@ -766,6 +766,9 @@ async function boot() {
 function setupEditor() {
   try {
     editor = PythonEditor.create(els.code, {
+      debugInput: () => ({
+        problem_id: currentProblem?.id, stdin: currentProblem?.examples?.[0]?.stdin || "",
+      }),
       files: () => [...(currentProblem?.files || []).map(file => file.name), fileAlias(currentProblem)],
     });
     editor.on("change", () => {

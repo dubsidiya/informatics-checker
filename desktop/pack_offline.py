@@ -14,13 +14,17 @@ CHECKER = (
     "control.py",
     "config.py",
     "sandbox.py",
+    "debugger.py",
+    "debug_child.py",
+    "http_security.py",
+    "auth.py",
     "runner.py",
     "safety.py",
     "syntax.py",
     "models.py",
     "mailer.py",
 )
-WEB = ("control.html", "control.js", "editor.js", "python-tools.js", "editor.css", "style.css", "theme.js", "student-auth.js", "favicon.svg", "icons.svg")
+WEB = ("control.html", "control.js", "editor.js", "debugger.js", "debugger.css", "python-tools.js", "editor.css", "style.css", "theme.js", "student-auth.js", "favicon.svg", "icons.svg")
 
 
 def main() -> None:

@@ -1,6 +1,7 @@
 const stdin = document.getElementById("stdin");
 const upload = document.getElementById("upload");
 const code = PythonEditor.create(document.getElementById("code"), {
+  debugInput: async () => ({ stdin: stdin.value, ...await readUpload() }),
   files: () => [upload.files?.[0]?.name],
 });
 const fileName = document.getElementById("file-name");
@@ -32,8 +33,10 @@ upload.addEventListener("change", () => {
 async function readUpload() {
   const file = upload.files && upload.files[0];
   if (!file) return { filename: "", file: "" };
-  if (file.size > 20_000_000) throw new Error("Файл больше 20 МБ.");
-  return { filename: file.name, file: await file.text() };
+  if (file.size > 2_000_000) throw new Error("Файл больше 2 МБ.");
+  const text = await file.text();
+  if (text.length > 1_500_000) throw new Error("В файле больше 1,5 млн символов.");
+  return { filename: file.name, file: text };
 }
 
 const timer = document.getElementById("timer");

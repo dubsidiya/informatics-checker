@@ -39,6 +39,7 @@ from checker import ans_review
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.tutor_live import read_tutor_request, save_tutor_reply
 from checker.sandbox import run_playground
+from checker.debugger import debug_pool
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
 from checker.http_security import RateLimiter, client_ip, origin_allowed, parse_content_length, peer_closed
@@ -499,6 +500,37 @@ class Handler(SimpleHTTPRequestHandler):
         if time.time() >= float(sitting["deadline"]):
             result["expired"] = True
         return self._store_finish(session, student_id, token, result, graded, kept_drafts)
+
+    def _debug(self, raw: bytes) -> None:
+        try:
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            self._bad_request()
+            return
+        session = self._student()
+        ip = self._client_ip()
+        owner = f"student:{session['student_id']}" if session else f"guest:{ip}"
+        start = payload.get("action") == "start"
+        if payload.get("action") != "stop" and not _RATE.allow_many([
+            (f"debug:{owner}", 600), (f"debug-ip:{ip}", 5000),
+            *([(f"debug-start:{owner}", 24), ("debug-start-all", 200)] if start else []),
+        ]):
+            bump("http_429")
+            self._send_json({"detail": "Слишком много запусков. Подожди минуту."}, 429)
+            return
+        files = ()
+        if start and payload.get("problem_id"):
+            if self._practice_closed("/api/problems"):
+                self._send_json({"detail": "Практика закрыта."}, 403)
+                return
+            try:
+                files = get_problem(str(payload["problem_id"])).files or ()
+            except KeyError:
+                self._send_json({"detail": "Задача не найдена."}, 404)
+                return
+        self._send_json(debug_pool.handle(payload, owner, files))
 
     def _playground(self, raw: bytes) -> None:
         session = self._student()
@@ -1042,6 +1074,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/teacher/restore.sqlite3": 32_000_000,
             "/api/check": 96_000,
             "/api/playground": 2_000_000,
+            "/api/debug": 2_000_000,
             "/api/teacher/login": 8_192,
             "/api/student/session": 8_192,
             "/api/student/login": 8_192,
@@ -1360,6 +1393,9 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path in {"/api/control/start", "/api/control/resume", "/api/control/grade", "/api/control/progress"}:
             self._control(path, raw)
+            return
+        if path == "/api/debug":
+            self._debug(raw)
             return
         if path == "/api/playground":
             self._playground(raw)

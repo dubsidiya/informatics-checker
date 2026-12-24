@@ -62,6 +62,20 @@ class OfflinePlayTests(unittest.TestCase):
             self.assertTrue(body.get("ok"), body)
             self.assertEqual(body.get("stdout"), "2\n")
             self.assertNotIn("много запусков", body.get("detail") or "")
+
+            def debug(**payload):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/debug", data=json.dumps(payload).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    return json.load(response)
+
+            first = debug(action="start", code="n = 2\nprint(n)")
+            self.assertTrue(first.get("ok"), first)
+            self.assertEqual(first["status"], "paused")
+            done = debug(action="continue", session=first["session"])
+            self.assertEqual(done["stdout"], "2\n")
         finally:
             proc.terminate()
             try:

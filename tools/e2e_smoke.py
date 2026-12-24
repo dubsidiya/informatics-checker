@@ -91,6 +91,16 @@ def main():
     status, _, _ = request("POST", "/api/check", {"problem_id": "sum-two", "code": "print(1)"})
     check("check needs a name", status == 401, str(status))
 
+    # Real Python stops and resumes across independent HTTP requests.
+    status, _, first = request("POST", "/api/debug", {"action": "start", "code": "x = 6\nprint(x * 7)"})
+    check("debug first line", status == 200 and first.get("line") == 1 and first.get("session"))
+    if first.get("session"):
+        token = first["session"]
+        _, _, second = request("POST", "/api/debug", {"action": "next", "session": token})
+        check("debug step", second.get("line") == 2 and second.get("globals", [{}])[0].get("value") == "6")
+        _, _, end = request("POST", "/api/debug", {"action": "continue", "session": token})
+        check("debug finish", end.get("status") == "done" and end.get("stdout") == "42\n")
+
     # Catalog.
     status, _, problems = request("GET", "/api/problems")
     check("problems catalog", status == 200 and len(problems) >= 30, str(status))

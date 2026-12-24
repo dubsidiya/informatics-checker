@@ -1,0 +1,504 @@
+/* Shared by practice, control and the playground. Only the server runs Python. */
+window.PythonDebugger = (() => {
+  "use strict";
+
+  function node(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+
+  const paths = {
+    start: "M8 8h8a2 2 0 0 1 2 2v5a6 6 0 0 1-12 0v-5a2 2 0 0 1 2-2ZM9 8V6a3 3 0 0 1 6 0v2M12 13v8M3 6l3 4m15-4-3 4M2 14h4m12 0h4M3 21l4-4m14 4-4-4",
+    restart: "M4 10a8 8 0 1 1 2 8M4 4v6h6",
+    continue: "M6 4l13 8-13 8Z",
+    pause: "M8 5v14M16 5v14",
+    stop: "M5 5h14v14H5Z",
+    next: "M3 12a9 9 0 0 1 17-2m0-5v6h-6M13 17a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
+    step: "M12 3v11m-5-5 5 5 5-5M13 20a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
+    out: "M12 14V3m-5 5 5-5 5 5M13 20a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
+    cursor: "M3 6h12M3 12h10M3 18h6m0-10 4 4-4 4M17 9h4m-2 0v12m-2 0h4",
+    close: "M6 6l12 12M6 18 18 6",
+  };
+
+  function button(id, title, key = "", label = "") {
+    const el = node("button", "dbg-btn dbg-" + id);
+    el.type = "button";
+    el.title = title + (key ? ` (${key})` : "");
+    el.setAttribute("aria-label", title);
+    el.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[id]}"/></svg>`;
+    if (label) el.append(node("span", "", label));
+    return el;
+  }
+
+  async function post(data, keepalive = false) {
+    const response = await fetch("/api/debug", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data), keepalive,
+    });
+    if (response.status === 413) throw new Error("Слишком большой файл или программа.");
+    const result = await response.json();
+    if (!result.ok) throw Object.assign(new Error(result.detail || "Сеанс прерван."), { line: result.line });
+    return result;
+  }
+
+  function install(cm, shell, debugInput) {
+    const start = button("start", "Отладка", "Shift+F9", "Отладка");
+    shell.querySelector(".ide-file").after(start);
+    const panel = node("section", "dbg");
+    panel.hidden = true;
+    panel.tabIndex = -1;
+    panel.setAttribute("aria-label", "Отладчик Python");
+    panel.innerHTML = `
+      <div class="dbg-tools"></div>
+      <div class="dbg-head">
+        <nav aria-label="Панели отладки"></nav>
+        <span class="dbg-hint">Нажми на номер строки для остановки</span>
+        <select aria-label="Стек вызовов"></select>
+      </div>
+      <div class="dbg-body">
+        <div class="dbg-vars">
+          <div class="dbg-inspect">
+            <div class="dbg-stack" aria-label="Вызовы"></div>
+            <div class="dbg-list"></div>
+          </div>
+          <form class="dbg-watch">
+            <input aria-label="Выражение для наблюдения" maxlength="120" spellcheck="false"
+              placeholder="Наблюдать за выражением, например a[i] или len(a)" autocomplete="off">
+            <button type="submit" title="Добавить выражение" aria-label="Добавить выражение">+</button>
+          </form>
+        </div>
+        <div class="dbg-terminal" hidden>
+          <pre tabindex="0" aria-label="Вывод отладчика"></pre>
+          <form class="dbg-prompt" hidden>
+            <span>input()</span><input aria-label="Ввод для программы" maxlength="8000" autocomplete="off">
+            <button type="submit">Ввести ↵</button>
+          </form>
+        </div>
+        <div class="dbg-breaks" hidden></div>
+        <div class="dbg-data" hidden>
+          <label>Ввод после перезапуска отладчика<textarea aria-label="Ввод для отладки" spellcheck="false" maxlength="80000"></textarea></label>
+        </div>
+      </div>`;
+    shell.append(panel);
+    const find = sel => panel.querySelector(sel);
+    const tools = find(".dbg-tools");
+    const status = node("span", "dbg-status");
+    status.setAttribute("role", "status");
+    const stack = find("select");
+    const calls = find(".dbg-stack");
+    const list = find(".dbg-list");
+    const output = find("pre");
+    const prompt = find(".dbg-prompt");
+    const input = prompt.querySelector("input");
+    const watch = find(".dbg-watch input");
+    const data = find("textarea");
+    const tabs = {};
+    const controls = {};
+    const points = new Map();
+    const drafts = new Map();
+    let watches = [], current, previous, marked, session = "", sequence = 0, busy = false;
+    let activeTab = "vars", selected = 0, override = false, rememberedInput = "";
+
+    function control(id, name, key, label) {
+      const btn = button(id, name, key, label);
+      btn.onclick = () => execute(id);
+      controls[id] = btn;
+      tools.append(btn);
+    }
+    control("restart", "Перезапустить", "Shift+F9");
+    control("stop", "Остановить отладку", "Ctrl+F2");
+    tools.append(node("i"));
+    control("continue", "Продолжить", "F9", "Продолжить");
+    control("pause", "Приостановить");
+    control("next", "Шаг с обходом", "F8", "Шаг");
+    control("step", "Войти в функцию", "F7", "Войти");
+    control("out", "Выйти из функции", "Shift+F8", "Выйти");
+    control("cursor", "До курсора", "Alt+F9");
+    tools.append(status);
+    control("close", "Закрыть отладчик");
+
+    function selectTab(key) {
+      activeTab = key;
+      for (const [id, tab] of Object.entries(tabs)) {
+        tab.setAttribute("aria-pressed", String(key === id));
+        find(".dbg-" + id).hidden = key !== id;
+      }
+      stack.hidden = key !== "vars" || !current?.frames?.length;
+      if (key === "terminal") output.scrollTop = output.scrollHeight;
+      if (key === "breaks") renderPoints();
+    }
+    for (const [key, name] of Object.entries({
+      vars: "Переменные", terminal: "Консоль", breaks: "Точки", data: "Ввод",
+    })) {
+      const tab = node("button", "", name);
+      tab.type = "button";
+      tab.onclick = () => selectTab(key);
+      tabs[key] = tab;
+      find("nav").append(tab);
+    }
+    data.oninput = () => { override = true; };
+
+    function syncControls() {
+      const paused = current?.status === "paused" && !busy && session;
+      for (const id of ["continue", "next", "step", "out", "cursor"]) controls[id].disabled = !paused;
+      controls.out.disabled ||= current?.frames?.length < 2;
+      controls.stop.disabled = !session && !busy;
+      controls.restart.disabled = busy || !!cm.getOption("readOnly");
+      controls.pause.hidden = !busy;
+      controls.pause.disabled = !session;
+      controls.continue.hidden = busy;
+      start.disabled = !!cm.getOption("readOnly");
+      start.setAttribute("aria-expanded", String(!panel.hidden));
+      watch.disabled = busy;
+      find(".dbg-watch button").disabled = busy || watches.length >= 10;
+      input.disabled = busy;
+      prompt.querySelector("button").disabled = busy;
+    }
+
+    function highlight(line, error = false) {
+      if (marked) {
+        cm.removeLineClass(marked, "background", "dbg-line");
+        cm.removeLineClass(marked, "background", "dbg-fault");
+      }
+      marked = null;
+      if (!Number.isInteger(line) || line < 1 || line > cm.lineCount()) return;
+      const pos = { line: line - 1, ch: 0 };
+      cm.foldCode?.(pos, null, "unfold");
+      marked = cm.addLineClass(pos.line, "background", error ? "dbg-fault" : "dbg-line");
+      cm.scrollIntoView(pos, 56);
+    }
+
+    function snapshotPoints() {
+      const result = [];
+      for (const [handle, point] of points) {
+        const index = cm.getLineNumber(handle);
+        if (index == null) points.delete(handle);
+        else result.push({ line: index + 1, condition: point.condition });
+      }
+      return result.sort((a, b) => a.line - b.line);
+    }
+
+    function pin(index, condition = "") {
+      const handle = cm.getLineHandle(index);
+      if (!handle || points.size >= 100 || /^\s*(#|$)/.test(handle.text)) return;
+      const marker = node("span", "dbg-dot");
+      marker.title = condition || "Убрать точку останова";
+      marker.classList.toggle("conditional", !!condition);
+      cm.setGutterMarker(handle, "debug-points", marker);
+      points.set(handle, { condition, marker });
+    }
+
+    function togglePoint(index) {
+      const handle = cm.getLineHandle(index);
+      if (points.delete(handle)) cm.setGutterMarker(handle, "debug-points", null);
+      else pin(index);
+      if (!panel.hidden && activeTab === "breaks") renderPoints();
+    }
+    cm.on("gutterClick", (_, line, gutter, event) => {
+      if (gutter === "CodeMirror-linenumbers" || gutter === "debug-points") {
+        event.preventDefault();
+        togglePoint(line);
+      }
+    });
+    shell.querySelector(".CodeMirror-gutters").title = "Нажми на номер строки, чтобы поставить точку останова";
+
+    function renderPoints() {
+      const box = find(".dbg-breaks");
+      box.replaceChildren(node("div", "dbg-note", "Нажми на номер строки, чтобы поставить или убрать точку останова."));
+      for (const { line, condition } of snapshotPoints()) {
+        const entry = points.get(cm.getLineHandle(line - 1));
+        const row = node("div", "dbg-row");
+        const jump = node("button", "", "Строка " + line);
+        jump.type = "button";
+        jump.onclick = () => { cm.setCursor(line - 1, 0); cm.focus(); };
+        const field = node("input");
+        field.maxLength = 120;
+        field.placeholder = "Условие, например i == 5";
+        field.setAttribute("aria-label", "Условие для строки " + line);
+        field.value = condition;
+        field.oninput = () => {
+          entry.condition = field.value.trim();
+          entry.marker.title = entry.condition || "Убрать точку останова";
+          entry.marker.classList.toggle("conditional", !!entry.condition);
+        };
+        const remove = button("close", "Убрать точку на строке " + line);
+        remove.onclick = () => togglePoint(line - 1);
+        row.append(jump, field, remove);
+        box.append(row);
+      }
+    }
+
+    function renderValues() {
+      list.replaceChildren();
+      calls.replaceChildren(node("div", "dbg-label", "Стек вызовов"));
+      for (const [index, frame] of (current?.frames || []).entries()) {
+        const name = frame.name === "<module>" ? "main.py" : frame.name + "()";
+        const call = node("button", "", name);
+        call.type = "button";
+        call.title = name;
+        call.append(node("span", "", frame.line));
+        call.setAttribute("aria-pressed", String(selected === index));
+        call.onclick = () => { stack.selectedIndex = index; stack.onchange(); };
+        calls.append(call);
+      }
+      calls.hidden = !current?.frames?.length;
+      const frame = current?.frames?.[selected];
+      const last = previous?.frames?.find(f => f.name === frame?.name);
+      function group(label, rows, before, canRemove = false) {
+        if (!rows?.length) return;
+        if (label) list.append(node("div", "dbg-label", label));
+        for (const v of rows) {
+          const row = node("div", "dbg-value");
+          const old = before?.find(item => item.name === v.name);
+          const changed = old && (v.value !== old.value || v.type !== old.type);
+          const value = node("code", changed ? "changed" : "", v.value);
+          if (changed) value.title = "Было " + old.value;
+          row.append(node("b", "", v.name), node("span", "", "="), value, node("small", "", v.type));
+          if (canRemove) {
+            const remove = button("close", "Убрать выражение " + v.name);
+            remove.disabled = busy;
+            remove.onclick = () => {
+              watches = watches.filter(text => text !== v.name);
+              refreshWatches();
+            };
+            row.append(remove);
+          }
+          list.append(row);
+        }
+      }
+      if (current?.returned && !selected) group("Возвращено", [current.returned]);
+      group("Наблюдение", watches.map(name => frame?.watches?.find(w => w.name === name)
+        || { name, value: "при запуске", type: "" }), last?.watches, true);
+      group("Локальные", frame?.locals, last?.locals);
+      group(frame?.name && frame.name !== "<module>" ? "Глобальные" : "", current?.globals, previous?.globals);
+      if (!list.childElementCount) {
+        list.append(node("div", "dbg-note", "Здесь появятся значения переменных после первого присваивания."));
+      }
+    }
+
+    function refreshWatches() {
+      if (session && !busy) execute("inspect");
+      else { renderValues(); syncControls(); }
+    }
+    find(".dbg-watch").onsubmit = event => {
+      event.preventDefault();
+      const text = watch.value.trim();
+      if (!text || busy || watches.includes(text) || watches.length >= 10) return;
+      watches.push(text);
+      watch.value = "";
+      refreshWatches();
+    };
+    prompt.onsubmit = event => { event.preventDefault(); execute("input"); };
+    stack.onchange = () => {
+      selected = stack.selectedIndex;
+      highlight(current.frames[selected].line, current.status === "error" && !selected);
+      renderValues();
+    };
+
+    function display(result, action) {
+      if (action !== "inspect") {
+        previous = current;
+        selected = 0;
+      }
+      current = result;
+      const { frames = [], line, detail, steps } = result;
+      const error = result.status === "error";
+      const waiting = result.status === "input";
+      const ended = result.status === "done";
+      const labels = { done: "Завершено", error: "Ошибка", input: "Нужен ввод", stopped: "Остановлено" };
+      const title = labels[result.status] || detail || "Пауза";
+      status.textContent = title + (line && !ended ? " · стр. " + line : "");
+      status.title = steps ? `Выполнено шагов: ${steps}` : title;
+      status.classList.toggle("error", error);
+      output.textContent = (result.stdout || "") + (error ? (result.stdout ? "\n" : "") + detail : "");
+      tabs.terminal.classList.toggle("unread", !!output.textContent && !error && !ended && !waiting);
+      stack.replaceChildren(...frames.map((f, index) => {
+        const name = f.name === "<module>" ? "main.py" : f.name + "()";
+        return new Option(`${name} · ${f.line}`, index);
+      }));
+      stack.selectedIndex = selected;
+      stack.disabled = frames.length < 2;
+      highlight(ended ? null : frames[selected]?.line || line, error);
+      renderValues();
+      prompt.hidden = !waiting;
+      if (waiting || error || ended) selectTab("terminal");
+      else if (action === "input" || activeTab === "data") selectTab("vars");
+      else selectTab(activeTab);
+      syncControls();
+      if (waiting && action !== "inspect") input.focus({ preventScroll: true });
+    }
+
+    function release(token) {
+      if (token) post({ action: "stop", session: token }, true).catch(() => {});
+    }
+
+    function cancel(close) {
+      sequence++;
+      release(session);
+      session = "";
+      busy = false;
+      input.value = "";
+      highlight(null);
+      if (close) {
+        panel.hidden = true;
+        shell.classList.remove("debugging");
+        previous = current = null;
+        list.replaceChildren();
+        calls.replaceChildren();
+        output.textContent = "";
+        syncControls();
+      } else {
+        display({ ...current, status: "stopped", line: null, frames: [], detail: "" }, "stop");
+      }
+    }
+
+    async function execute(action) {
+      if (action === "close" || action === "stop") {
+        cancel(action === "close");
+        start.focus({ preventScroll: true });
+        return;
+      }
+      if (action === "pause") {
+        if (busy && session) post({ action, session }).catch(() => {});
+        return;
+      }
+      if (busy || cm.getOption("readOnly")) return;
+      const restoreFocus = document.activeElement;
+      const starting = action === "restart";
+      if (!starting && !session) return;
+      if (starting) {
+        release(session);
+        session = "";
+        current = previous = null;
+        panel.hidden = false;
+        shell.classList.add("debugging");
+        cm.closeHint();
+        highlight(null);
+        selectTab("vars");
+        list.replaceChildren();
+        calls.replaceChildren();
+        output.textContent = input.value = "";
+        prompt.hidden = true;
+        tabs.terminal.classList.remove("unread");
+        panel.scrollIntoView({ block: "nearest" });
+      }
+      const ticket = ++sequence;
+      busy = true;
+      status.classList.remove("error");
+      status.textContent = action === "inspect" ? "Обновление…" : "Выполняется…";
+      syncControls();
+      try {
+        const extras = {};
+        if (starting) {
+          Object.assign(extras, await debugInput());
+          if (ticket !== sequence) return;
+          if (!override || rememberedInput !== extras.stdin) {
+            data.value = extras.stdin || "";
+            override = false;
+          }
+          rememberedInput = extras.stdin;
+          extras.stdin = data.value;
+          extras.code = cm.getValue();
+        }
+        if (action === "cursor") extras.line = cm.getCursor().line + 1;
+        if (action === "input") extras.value = input.value;
+        const points = snapshotPoints();
+        let result = await post({
+          action: starting ? "start" : action, session, ...extras, watches, points, prepare: !!points.length,
+        });
+        if (result.status === "ready") {
+          if (ticket !== sequence) return release(result.session);
+          session = result.session;
+          syncControls();
+          result = await post({ action: "continue", session, watches, points });
+        }
+        if (ticket !== sequence) return release(result.session);
+        session = result.session;
+        busy = false;
+        if (action === "input") input.value = "";
+        display(result, action);
+      } catch (error) {
+        if (ticket !== sequence) return;
+        release(session);
+        session = "";
+        busy = false;
+        display({ status: "error", line: error.line, detail: error.message }, action);
+      } finally {
+        // Disabling a clicked step button while waiting moves focus to the page.
+        // Keep subsequent function keys in the debugger, without stealing focus from input().
+        if (ticket === sequence && document.activeElement === document.body && shell.contains(restoreFocus)) {
+          const focus = restoreFocus.disabled || restoreFocus.hidden ? panel : restoreFocus;
+          focus.focus({ preventScroll: true });
+        }
+      }
+    }
+
+    start.onclick = () => {
+      if (panel.hidden || (!session && !busy)) execute("restart");
+      else panel.scrollIntoView({ block: "nearest" });
+    };
+    document.addEventListener("keydown", event => {
+      if (!shell.contains(event.target) && (panel.hidden || event.target !== document.body)) return;
+      const key = (event.ctrlKey || event.metaKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "")
+        + (event.altKey ? "Alt+" : "") + event.key;
+      const action = {
+        "Ctrl+F8": "point", "Shift+F9": "restart", F8: "next", F7: "step", F9: "continue",
+        "Shift+F8": "out", "Alt+F9": "cursor", "Ctrl+F2": "stop",
+      }[key];
+      if (!action || (panel.hidden && !["restart", "point"].includes(action))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (action === "point") togglePoint(cm.getCursor().line);
+      else if (!controls[action].disabled) execute(action);
+    }, true);
+    cm.on("changes", () => {
+      if (!panel.hidden) cancel(true);
+      snapshotPoints();
+    });
+    cm.on("optionChange", (_, option) => {
+      if (option !== "readOnly") return;
+      if (cm.getOption("readOnly")) cancel(true);
+      syncControls();
+    });
+    document.getElementById("run")?.addEventListener("click", () => {
+      if (!panel.hidden) cancel(true);
+    }, true);
+    window.addEventListener("pagehide", () => cancel(true));
+    window.addEventListener("accountreset", () => {
+      drafts.clear();
+      points.clear();
+      cm.clearGutter("debug-points");
+      watches = [];
+      data.value = watch.value = "";
+      cancel(true);
+    });
+    syncControls();
+
+    return {
+      leaveDraft(key, reset) {
+        cancel(true);
+        if (key && !reset) {
+          drafts.set(key, { points: snapshotPoints(), watches, code: cm.getValue() });
+          if (drafts.size > 12) drafts.delete(drafts.keys().next().value);
+        }
+        points.clear();
+        cm.clearGutter("debug-points");
+        watches = [];
+        override = false;
+        data.value = watch.value = "";
+      },
+      enterDraft(key, reset) {
+        const saved = drafts.get(key);
+        drafts.delete(key);
+        if (!reset && saved?.code === cm.getValue()) {
+          watches = saved.watches;
+          for (const point of saved.points) pin(point.line - 1, point.condition);
+        }
+      },
+    };
+  }
+  return { install };
+})();

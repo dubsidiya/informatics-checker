@@ -81,7 +81,7 @@ class _CheckerSys(_checker_types.ModuleType):
 _checker_sys.modules["sys"] = _CheckerSys("sys")
 """
 
-LAUNCHER = """\
+LAUNCHER_PRELUDE = """\
 import builtins
 import io
 import os
@@ -160,7 +160,9 @@ import pkgutil
 import collections
 import importlib
 
-""" + SYS_GUARD + """
+""" + SYS_GUARD
+
+LAUNCHER = LAUNCHER_PRELUDE + """
 runpy.run_path("student.py", run_name="__main__")
 """
 

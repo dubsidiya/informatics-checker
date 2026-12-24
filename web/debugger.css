@@ -1,0 +1,124 @@
+/* The debugger shares the editor palette and font, including light mode. */
+.ide .dbg-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 29px; height: 29px; padding: 4px 6px; white-space: nowrap; flex: none;
+}
+.dbg-btn svg { width: 17px; height: 17px; }
+.ide .dbg-start { font-size: 13px; color: var(--ed-fg); }
+.ide .dbg-start svg, .ide .dbg-restart, .ide .dbg-continue svg { color: var(--ed-string); }
+.ide .dbg-stop svg { color: var(--ed-red); }
+.ide :is(.dbg-stop, .dbg-continue) path { fill: currentColor; }
+.ide :is(.dbg-next, .dbg-step, .dbg-out, .dbg-cursor) svg { color: var(--ed-accent); }
+.ide .dbg-pause svg { stroke-width: 4; }
+.ide .debug-points { width: 15px; }
+.ide :is(.debug-points, .CodeMirror-linenumbers, .CodeMirror-linenumber) { cursor: pointer; }
+.ide .CodeMirror-linenumber:hover { color: var(--ed-red); }
+.dbg-dot {
+  display: block; width: 11px; height: 11px; border-radius: 50%; background: #e85a55;
+  margin-top: calc(.81em - 5.5px); cursor: pointer;
+}
+.dbg-dot.conditional { outline: 2px solid var(--ed-bg); outline-offset: -4px; }
+.ide .CodeMirror .dbg-line { background: var(--ed-select); box-shadow: inset 3px 0 var(--ed-accent); }
+.ide .CodeMirror .dbg-fault { background: var(--ed-alert); box-shadow: inset 3px 0 var(--ed-red); }
+.ide.debugging .ide-bottom { border-radius: 0; }
+.ide.debugging .ide-content { max-height: 46vh; }
+body.editor-full .ide.debugging .ide-content { max-height: none; }
+body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
+.dbg {
+  background: var(--ed-bg); color: var(--ed-fg); flex: none; border-top: 1px solid var(--ed-line);
+  border-radius: 0 0 7px 7px; overflow: hidden; font-size: 12px;
+}
+.dbg-tools, .dbg-head, .dbg nav, .dbg form, .dbg-row { display: flex; align-items: center; }
+.dbg-tools { padding: 5px 6px; gap: 3px; border-bottom: 1px solid var(--ed-line); }
+.dbg-tools i { height: 16px; border-right: 1px solid var(--ed-line); margin-inline: 3px; }
+.dbg-status {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-left: auto;
+  color: var(--ed-dim); padding: 0 6px; font-variant-numeric: tabular-nums;
+}
+.dbg-status.error { color: var(--ed-red); }
+.dbg-head { justify-content: space-between; gap: 8px; padding: 0 9px; background: var(--ed-chrome); }
+.dbg nav { gap: 6px; }
+.ide .dbg nav button {
+  position: relative; border-radius: 0; border-bottom: 2px solid transparent;
+  padding: 9px 6px 7px; color: var(--ed-dim); background: transparent;
+}
+.ide .dbg nav button[aria-pressed=true] { border-color: var(--ed-accent); color: var(--ed-fg); }
+.ide .dbg .unread[aria-pressed=false]::after {
+  content: ""; position: absolute; top: 8px; right: 0; background: var(--ed-accent);
+  width: 5px; height: 5px; border-radius: 50%;
+}
+.dbg select, .dbg input, .dbg textarea {
+  min-width: 0; background: var(--ed-bg); color: var(--ed-fg); padding: 4px 8px;
+  font: 12px/1.5 var(--ed-font); border: 1px solid var(--ed-line); border-radius: 4px; margin: 0;
+}
+.dbg select { font-size: 11px; max-width: 42%; padding-block: 3px; }
+.dbg select:disabled { color: var(--ed-dim); background: transparent; opacity: 1; }
+.dbg-body { height: clamp(148px, 22vh, 300px); }
+.dbg-body > div { height: 100%; }
+.dbg-vars, .dbg-terminal { display: flex; flex-direction: column; }
+.dbg-list, .dbg-terminal pre, .dbg-breaks { overflow: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
+.dbg-list { padding: 6px 12px 10px; }
+.dbg-value { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; font: 13px/1.6 var(--ed-font); }
+.dbg-value b { color: var(--ed-fn); font-weight: normal; max-width: 45%; overflow-wrap: anywhere; }
+.dbg-value code {
+  white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: transparent;
+  border: none; padding: 0; color: var(--ed-fg);
+}
+.dbg-value small, .dbg-value span { color: var(--ed-dim); }
+.dbg-value .changed { color: var(--ed-keyword); }
+.dbg-value .dbg-close { margin-left: auto; align-self: center; height: 22px; }
+.dbg-value .dbg-close svg { width: 14px; }
+.dbg-label { color: var(--ed-dim); margin: 5px 0 2px; }
+.dbg-note { color: var(--ed-dim); margin-block: 6px; line-height: 1.65; }
+.dbg form { gap: 6px; padding: 5px 8px; border-top: 1px solid var(--ed-line); }
+.dbg input { flex: 1; }
+.dbg input::placeholder { color: var(--ed-dim); opacity: 1; }
+.ide .dbg form button { color: var(--ed-accent); }
+.ide .dbg-watch button { font: 19px/1 var(--ed-font); }
+.dbg-terminal pre {
+  border-radius: 0; padding: 10px 12px; margin: 0; font: 13px/1.6 var(--ed-font);
+  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ed-bg); color: var(--ed-fg);
+}
+.dbg-terminal pre:empty::before { content: "Вывод пока пуст"; color: var(--ed-dim); }
+.dbg-breaks, .dbg-data { padding: 6px 12px 10px; }
+.dbg-row { gap: 6px; margin-bottom: 5px; }
+.dbg-data label { display: flex; flex-direction: column; height: 100%; gap: 5px; color: var(--ed-dim); }
+.dbg-data textarea { flex: 1; resize: none; min-height: 0; }
+@container (max-width: 620px) {
+  .dbg-tools .dbg-btn span { display: none; }
+  .dbg-tools { gap: 2px; }
+}
+@container (max-width: 480px) {
+  .dbg-head { flex-wrap: wrap; gap: 3px; padding-inline: 6px; }
+  .dbg select { max-width: 95%; margin-bottom: 4px; }
+  .dbg select:disabled { display: none; }
+  .dbg nav { gap: 0; }
+  .ide .dbg-start span { display: none; }
+  .ide-bar { gap: 4px; }
+  .dbg-tools { flex-wrap: wrap; padding: 4px; }
+  .dbg-status { order: 2; width: 100%; font-size: 11px; }
+  .dbg-tools .dbg-close { margin-left: auto; }
+}
+@container (max-width: 340px) {
+  .ide-file svg, .dbg-tools i { display: none; }
+  .ide .dbg-btn { min-width: 26px; padding: 3px; }
+  .ide .dbg nav button { padding-inline: 4px; }
+}
+.dbg-inspect { display: flex; flex: 1; min-height: 0; }
+.dbg-stack, .dbg-hint { display: none; }
+@container (min-width: 650px) {
+  .dbg select { display: none; }
+  .dbg-hint { display: block; padding-right: 5px; color: var(--ed-dim); }
+  .dbg-stack {
+    display: block; overflow: auto; width: clamp(165px, 24%, 260px);
+    padding: 6px; border-right: 1px solid var(--ed-line);
+  }
+  .dbg-stack .dbg-label { margin: 4px 7px; }
+  .ide .dbg-stack button {
+    display: flex; gap: 5px; justify-content: space-between; font: 12px/1.6 var(--ed-font);
+    width: 100%; text-align: left; overflow-wrap: anywhere;
+  }
+  .ide .dbg-stack button[aria-pressed=true] { background: var(--ed-select); }
+  .dbg-stack span { color: var(--ed-dim); }
+  .dbg-list { min-width: 0; }
+}

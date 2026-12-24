@@ -1,0 +1,150 @@
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from checker.debugger import DebugPool
+
+
+def values(rows):
+    return {row["name"]: row["value"] for row in rows}
+
+
+class DebugTests(unittest.TestCase):
+    def setUp(self):
+        self.pool = DebugPool()
+        self.addCleanup(self.pool.close)
+        self.token = ""
+
+    def command(self, action, **data):
+        result = self.pool.handle(dict(data, action=action, session=self.token), "alice")
+        self.assertTrue(result["ok"], result.get("detail"))
+        self.token = result["session"]
+        return result
+
+    def start(self, code, **data):
+        return self.command("start", code=code, **data)
+
+    def test_in_out_and_stack(self):
+        self.assertEqual(self.start("def f(x):\n return x*2\nn=7\nv=f(n)\nprint(v)")["line"], 1)
+        self.assertEqual(self.command("next")["line"], 3)
+        self.assertEqual(self.command("next")["line"], 4)
+        s = self.command("step")
+        self.assertEqual([(r["name"], r["line"]) for r in s["frames"]], [("f", 2), ("<module>", 4)])
+        self.assertEqual(values(s["frames"][0]["locals"]), {"x": "7"})
+        self.assertEqual(values(s["globals"]), {"n": "7"})
+        result = self.command("out")
+        self.assertEqual(result["line"], 5)
+        self.assertEqual(result["returned"]["value"], "14")
+        done = self.command("continue")
+        self.assertEqual(done["stdout"], "14\n")
+        self.assertEqual(values(done["globals"])["v"], "14")
+        self.assertFalse(self.pool.sessions)
+
+    def test_step_over_and_run_to_cursor(self):
+        self.start("def f():\n return 3\nx=f()\nprint(x)")
+        self.assertEqual(self.command("cursor", line=3)["line"], 3)
+        self.assertEqual(self.command("next")["line"], 4)
+
+    def test_conditional_and_repeated_breakpoint(self):
+        bp = [{"line": 2, "condition": "i >= 2"}]
+        s = self.start("for i in range(4):\n print(i)", points=bp)
+        self.assertEqual(s["stdout"], "0\n1\n")
+        s = self.command("continue", points=bp)
+        self.assertEqual(values(s["globals"]), {"i": "3"})
+        self.assertEqual(self.command("continue")["status"], "done")
+
+    def test_ready_before_first_breakpoint(self):
+        points = [{"line": 2}]
+        result = self.start("x=2\nprint(x)", prepare=True, points=points)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["steps"], 0)
+        self.assertEqual(self.command("continue", points=points)["line"], 2)
+
+    def test_watches_never_evaluate_calls(self):
+        self.start("x=[1, 2]\nprint(x)")
+        s = self.command("next")
+        w = ["len(x)", "x[-1] + x[0]", "x.clear()", "x.__class__", "missing"]
+        view = self.command("inspect", watches=w)
+        self.assertEqual(view["steps"], s["steps"])
+        self.assertEqual([r["value"] for r in view["frames"][0]["watches"]],
+                         ["2", "3", "недоступно", "недоступно", "недоступно"])
+        self.assertEqual(self.command("continue")["stdout"], "[1, 2]\n")
+
+    def test_prompt_and_preloaded_input(self):
+        self.start("a=input()\nb=input('b? ')\nprint(a+b)", stdin="один")
+        self.assertEqual(self.command("continue")["status"], "input")
+        self.assertEqual(self.command("inspect")["stdout"], "b? ")
+        s = self.command("input", value="два")
+        self.assertEqual(s["status"], "done")
+        self.assertEqual(s["stdout"], "b? два\nодиндва\n")
+
+    def test_upload_and_no_host_paths(self):
+        self.start("print(open('x.txt').read())", filename="../../_launcher.py", file="ok")
+        self.assertEqual(self.command("continue")["stdout"], "ok\n")
+        result = self.pool.handle({"action": "start", "code": "open('abc')", "files": ["xyz"]}, "alice")
+        self.assertFalse(result["ok"])
+
+    def test_error_frames(self):
+        self.start("def f(n):\n return 1/n\nf(0)")
+        error = self.command("continue")
+        self.assertEqual(error["status"], "error")
+        self.assertEqual(error["line"], 2)
+        self.assertEqual([f["line"] for f in error["frames"]], [2, 3])
+        self.assertIn("ZeroDivisionError", error["detail"])
+
+    def test_ownership_stop_cleanup(self):
+        self.start("print(1)")
+        s = self.pool.sessions[self.token]
+        path = Path(s.work.name)
+        for action in ("next", "stop"):
+            self.pool.handle({"action": action, "session": self.token}, "bob")
+        self.assertTrue(path.exists())
+        self.assertEqual(self.command("next")["status"], "done")
+        self.assertIsNotNone(s.proc.poll())
+        self.assertFalse(path.exists())
+
+    def test_invalid_requests(self):
+        for data in ({"code": "x ="}, {"code": "import os"}, {"code": "x" * 80001},
+                     {"code": "x=1", "points": [None]}, {"code": "x=1", "watches": ["a"]*11}):
+            self.assertFalse(self.pool.handle(dict(data, action="start"), "alice")["ok"])
+        self.assertFalse(self.pool.sessions)
+
+    def test_timeout_idle_and_capacity(self):
+        self.pool.capacity = 1
+        self.pool.idle = 0.15
+        self.start("print(1)")
+        self.assertFalse(self.pool.handle({"action": "start", "code": "y=1"}, "bob")["ok"])
+        time.sleep(0.35)
+        self.assertFalse(self.pool.sessions)
+        self.start("while True:\n pass")
+        self.pool.timeout = 0.15
+        self.assertFalse(self.pool.handle({"action": "continue", "session": self.token}, "alice")["ok"])
+        self.assertFalse(self.pool.sessions)
+
+    def test_pause_then_stop_running_loop(self):
+        self.start("i=0\nwhile True:\n i+=1")
+        for action in ("pause", "stop"):
+            result = {}
+            payload = {"action": "continue", "session": self.token}
+            worker = threading.Thread(target=lambda: result.update(self.pool.handle(payload, "alice")))
+            worker.start()
+            for _ in range(100):
+                if self.pool.sessions[self.token].busy:
+                    break
+                time.sleep(0.01)
+            time.sleep(0.05)
+            self.pool.handle(dict(payload, action=action), "alice")
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            if action == "pause":
+                self.assertEqual(result["status"], "paused")
+                self.assertGreater(int(values(result["globals"])["i"]), 0)
+        self.assertFalse(self.pool.sessions)
+
+    def test_recursive_values_and_print_limits(self):
+        self.start("a=[]\na.append(a)\nprint('x'*20000)")
+        result = self.command("continue")
+        self.assertEqual(result["status"], "error")
+        self.assertIn("OverflowError", result["detail"])
+        self.assertLess(len(values(result["globals"])["a"]), 40)

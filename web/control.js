@@ -239,6 +239,7 @@ function ensureEditor() {
     return;
   }
   editor = PythonEditor.create(document.getElementById("code"), {
+    debugInput: async () => ({ stdin: els.stdin.value, ...await taskFile(tasks[current]) }),
     files: () => [tasks[current]?.file],
   });
   editor.on("change", () => {

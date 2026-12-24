@@ -109,6 +109,7 @@ from checker.control import (  # noqa: E402
     resume_variant,
     task_file,
 )
+from checker.debugger import debug_pool  # noqa: E402
 from checker.safety import find_forbidden  # noqa: E402
 from checker.sandbox import run_playground  # noqa: E402
 from checker.http_security import peer_closed  # noqa: E402
@@ -539,10 +540,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         limit = {
             "/api/playground": 2_000_000,
+            "/api/debug": 2_000_000,
             "/api/control/grade": 400_000,
             "/api/control/progress": 300_000,
         }.get(path, 8_192)
         payload = self._read_json(limit)
+        if path == "/api/debug":
+            self._json(debug_pool.handle(payload, "desktop"))
+            return
         if path == "/api/playground":
             self._json(_playground(payload, cancel=lambda: peer_closed(self.connection)))
             return

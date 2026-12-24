@@ -172,6 +172,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["status"], "forbidden")
 
+    def test_debug_uses_public_file_and_owns_session(self):
+        cookie, _ = self._student("Debug Student")
+        body = {"action": "start", "problem_id": "ege17-271", "code": "print(len(open('17.txt').readlines()))"}
+        status, _, first = self._request("POST", "/api/debug", body, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(first["status"], "paused")
+        resume = {"action": "continue", "session": first["session"]}
+        _, _, guest = self._request("POST", "/api/debug", resume)
+        self.assertFalse(guest["ok"])
+        _, _, done = self._request("POST", "/api/debug", resume, cookie=cookie)
+        self.assertEqual(done["status"], "done")
+        self.assertGreater(int(done["stdout"]), 0)
+        self.assertNotIn("tests", done)
+        self.assertNotIn("solution", done)
+
     def test_progress_after_solve(self):
         cookie, csrf = self._student("Progress Katya")
         status, _, data = self._request(

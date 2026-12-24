@@ -276,6 +276,9 @@ function buildPanel(textarea) {
     [mod + " + F", "Найти"], [IS_MAC ? "⌘ + Alt + F" : "Ctrl + H", "Заменить"],
     [mod + " + L", "Перейти к строке"], ["F2", "Следующая ошибка"],
     ["Alt + Enter", "Применить предложенную правку"], ["F11 / Esc", "На весь экран / вернуться"],
+    ["Shift + F9", "Запустить отладку"], ["Ctrl + F8", "Точка останова"],
+    ["F8 / F7", "Шаг / Войти в функцию"], ["Shift + F8", "Выйти из функции"],
+    ["F9 / Alt + F9", "Продолжить / До курсора"], ["Ctrl + F2", "Остановить отладку"],
     ["Esc, затем Tab", "Выйти из поля кода"],
   ];
   shell.innerHTML = `
@@ -797,10 +800,12 @@ function bindDrafts(cm) {
         if (views.size > 12) views.delete(views.keys().next().value);
       }
     }
+    cm.debugger?.leaveDraft(active, reset);
     active = key;
     const saved = views.get(key);
     views.delete(key);
     cm.setValue(source);
+    cm.debugger?.enterDraft(key, reset);
     cm.clearHistory();
     if (!reset && saved?.value === source) {
       cm.setSelections(saved.ranges, 0, { scroll: false });
@@ -813,7 +818,7 @@ function bindDrafts(cm) {
   };
 }
 
-function create(textarea, { files }) {
+function create(textarea, { files, debugInput }) {
   const settings = { size: 15, light: false, guides: true, wrap: true, automatic: true };
   try {
     const saved = JSON.parse(localStorage.getItem("editor.preferences"));
@@ -832,7 +837,7 @@ function create(textarea, { files }) {
     lineNumbers: true, indentUnit: 4, tabSize: 4, indentWithTabs: false, lineWrapping: settings.wrap,
     matchBrackets: true, autoCloseBrackets: { pairs: "()[]{}''\"\"", triples: "'\"", explode: "" },
     styleActiveLine: true, foldGutter: { foldOnChangeTimeSpan: 220 }, scrollPastEnd: true,
-    gutters: ["ide-problems", "CodeMirror-linenumbers", "CodeMirror-foldgutter"],
+    gutters: ["ide-problems", "debug-points", "CodeMirror-linenumbers", "CodeMirror-foldgutter"],
     highlightSelectionMatches: { minChars: 2, showToken: /[\w\u0400-\u04ff]/ },
     configureMouse(_cm, _repeat, event) {
       return event.altKey ? { addNew: true } : {};
@@ -847,6 +852,7 @@ function create(textarea, { files }) {
   const tools = bindAnalysis(cm, shell, files, settings);
   const full = bindDisplay(cm, shell, settings, find);
   bindDrafts(cm);
+  if (debugInput && window.PythonDebugger) cm.debugger = PythonDebugger.install(cm, shell, debugInput);
   const run = document.getElementById("run");
   const edit = fn => instance => {
     if (!instance.getOption("readOnly")) return fn(instance);

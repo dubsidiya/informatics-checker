@@ -403,7 +403,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261224ide"', index)
+        self.assertIn('/static/app.js?v=20261224dbg"', index)
         self.assertIn('/static/style.css?v=20261224ide"', index)
         self.assertIn("/api/tutor/status/", app_js)
         self.assertIn("pollTutorReply", app_js)
