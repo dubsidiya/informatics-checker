@@ -61,7 +61,11 @@ def topic_guide(problem: Problem) -> str:
             "Одинаковые строки фрагмента отбрасывают: если написано >= 1, look — `>= 1`, instead — == числу строк. Цикл в instead не пиши. "
             "Печать без пробелов и подписи. Если в print есть слово «ответ», look — это слово, instead — печать только четырёх букв."
         )
-    if "ege5" in tags:
+    if "turing" in tags:
+        blocks.append("ЕГЭ 12. Машина Тьюринга. Проверь позицию головки, состояние и запись символа при остановке.")
+    if "ege5" in tags and not problem.archived:
+        blocks.append("ЕГЭ 5. Проверь основание системы счисления, преобразование записи N и выбор между N и R.")
+    elif "ege5" in tags:
         blocks.append(
             "ЕГЭ 5. Печатают 1 или 0, не True/False: print(int(...)). "
             "«И» — and, «или» — or. «Ровно одно» — (A) != (B), не or и не and. "

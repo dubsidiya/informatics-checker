@@ -1509,6 +1509,14 @@ summary { cursor: pointer; }
 #statement { margin: 8px 0 0; font-size: 15px; }
 .file-box { margin-top: 12px; overflow-wrap: anywhere; }
 .meta { display: grid; gap: 16px; margin: 18px 0; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 16px 0; border-block: 1px solid var(--line); }
+.meta.single { grid-template-columns: 1fr; }
+.statement-table { overflow-x: auto; margin-block: 14px; white-space: normal; }
+.statement-table table { width: auto; min-width: min(100%, 300px); border-collapse: collapse; }
+.statement-table :is(td, th) {
+  position: static; text-align: center; padding: 6px 10px; white-space: nowrap;
+  font: 14px/1.5 var(--mono); color: var(--ink); border: 1px solid var(--line);
+}
+.statement-table th { background: var(--surface-soft); font-weight: 600; }
 .meta p { color: var(--muted); margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .examples { display: grid; gap: 8px; margin: 10px 0 18px; }
 .example { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); border-radius: 11px; background: var(--surface-soft); }

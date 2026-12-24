@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,12 +22,9 @@ REQUIRED = {
     "mistake_hints", "fast_path",
 }
 LEVELS = {"\u0441\u0442\u0430\u0440\u0442", "\u0441\u0440\u0435\u0434\u043d\u0435", "\u0441\u043b\u043e\u0436\u043d\u043e"}
-TOPIC_MIN = 40
-# Реальные задачи Полякова, а не 40 копий одной тренировки: №2, №7, №11, №15.
-TOPIC_MIN_FOR = {"ЕГЭ 2": 13, "ЕГЭ 15": 10, "ЕГЭ 11": 12, "ЕГЭ 7": 11}
-# Hand-built topics that are not a full exam set yet. They stay in the
-# catalog for practice, but they are not held to the 30–40 harvest bar.
-EGE_DRAFTS = set()
+sys.path.insert(0, str(ROOT))
+from checker.catalog import validate_exam_bank
+from checker.problems import distinct_problems
 
 
 def main() -> int:
@@ -106,13 +103,12 @@ def main() -> int:
     print(f"catalog: {len(problems)} problems, {len(topics)} topics")
     if len(manifest) != len(ids) or set(manifest) != ids:
         errors.append("solution manifest IDs do not exactly match catalog IDs")
+    errors.extend(validate_exam_bank())
+    published = distinct_problems()
     for topic, items in sorted(topics.items()):
-        marker = ""
-        if topic in EGE_DRAFTS:
-            marker = "  [draft]"
-        minimum = TOPIC_MIN_FOR.get(topic, TOPIC_MIN)
-        if len(items) < minimum:
-            errors.append(f"{topic}: {len(items)} problems, minimum is {minimum}")
+        count = sum(p.topic == topic for p in published)
+        if count < 8:
+            errors.append(f"{topic}: fewer than 8 distinct published tasks")
         author_items = [item for item in items if item.get("author_created")]
         if author_items and topic in {"ЕГЭ 2", "ЕГЭ 15", "ЕГЭ 18", "ЕГЭ 19–21", "ЕГЭ 24", "ЕГЭ 26", "ЕГЭ 27"}:
             focus_count = len({(item.get("mistake_hints") or [{}])[0].get("title", "") for item in author_items})
@@ -124,7 +120,7 @@ def main() -> int:
         for item in items:
             if item.get("author_created") and len(item.get("tests") or []) < 3:
                 errors.append(f"{item.get('id')}: author task needs at least 3 tests")
-        print(f"  {topic}: {len(items)}{marker}")
+        print(f"  {topic}: {count} published from {len(items)} records")
 
     if errors:
         print(f"catalog: {len(errors)} quality errors")

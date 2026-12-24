@@ -8,7 +8,7 @@
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224ide">
+  <link rel="stylesheet" href="/static/style.css?v=20261224bank">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -138,7 +138,7 @@
         <h2 tabindex="-1" id="title">Загрузка…</h2>
         <details id="statement-fold" open>
           <summary>Условие</summary>
-          <p id="statement"></p>
+          <div id="statement"></div>
           <div id="file-box" class="file-box hidden"></div>
           <div class="meta">
             <div>
@@ -150,7 +150,7 @@
               <p id="output-format"></p>
             </div>
           </div>
-          <h3>Примеры</h3>
+          <h3 id="examples-title">Примеры</h3>
           <div id="examples" class="examples"></div>
         </details>
         <details id="read-help" class="read-help hidden"></details>
@@ -234,6 +234,6 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261224dbg"></script>
   <script src="/static/editor.js?v=20261224dbg"></script>
-  <script src="/static/app.js?v=20261224dbg"></script>
+  <script src="/static/app.js?v=20261224bank"></script>
 </body>
 </html>

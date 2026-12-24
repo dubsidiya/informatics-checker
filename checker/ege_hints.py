@@ -9,6 +9,16 @@ from checker.models import Hint, Problem
 
 def diagnose_ege(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     tags = set(problem.tags)
+    if "turing" in tags:
+        return [hint("Проверь переход машины", "Выпиши состояние, положение головки и символ под ней до и после шага. При S запись тоже выполняется.", weight=88)]
+    if not problem.archived and "ege5" in tags:
+        return [hint("Проверь построение R", "Для одного N сверь основание и запись после каждого действия. Проверь, какую величину нужно вывести.", weight=87)]
+    if not problem.archived and "ege1" in tags:
+        return [hint("Сверь схему с таблицей", "Сопоставь степени вершин и проверь соседей для каждой пары букв и номеров.", weight=86)]
+    if not problem.archived and "ege3" in tags:
+        return [hint("Сверь связи таблиц", "Проверь коды товаров и магазинов, затем границы периода и направление операций.", weight=86)]
+    if not problem.archived and "ege4" in tags:
+        return [hint("Перепроверь кодовые слова", "Проверь условие Фано для всех букв, включая те, которые отсутствуют в сообщении.", weight=86)]
     if "ege1" in tags:
         return _ege1(facts, problem, outcome)
     if "ege3" in tags:

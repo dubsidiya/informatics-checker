@@ -8,6 +8,7 @@ import unittest
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
@@ -242,6 +243,18 @@ class StoreClassroomTests(unittest.TestCase):
         self.assertEqual(student_progress("Иван")["solved"], [current])
         self.assertEqual(failed_attempt_count("Иван", current), 1)
         self.assertEqual(summarize()["students"][0]["problems"][current]["attempts"], 2)
+
+    def test_active_exam_and_journal_keep_archived_task(self):
+        name, topic = "Пробный ученик", "ЕГЭ 13"
+        sid = create_student_session(name)["student_id"]
+        old = "author-ege13-03"
+        ids = [old, *pick_exam_ids(topic, sid, "seed")[:7]]
+        with patch("checker.store.pick_exam_ids", return_value=ids):
+            exam = start_exam(name, topic, student_id=sid)
+        self.assertEqual([p["id"] for p in live_exam(sid)["archived_problems"]], [old])
+        record_attempt(name, old, "ok", 1, 1, "", "", student_id=sid, expected_exam_id=exam["id"])
+        self.assertEqual(start_exam(name, topic, student_id=sid)["solved_ids"], [old])
+        self.assertEqual([p["id"] for p in summarize()["archived_problems"]], [old])
 
     def test_exam_counts_only_this_sitting_and_restores_solved_ids(self):
         name = "Пробный ученик"

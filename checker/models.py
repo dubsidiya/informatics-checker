@@ -41,6 +41,7 @@ class Problem:
     mistake_hints: list[dict[str, str]] = field(default_factory=list)
     fast_path: str = ""
     archive_ref: str = ""
+    archived: bool = False
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -57,6 +58,7 @@ class Problem:
             "mistake_hints": self.mistake_hints,
             "fast_path": self.fast_path,
             "archive_ref": self.archive_ref,
+            "archived": self.archived,
             "examples": [asdict(item) for item in self.examples],
             "files": [{"name": item.rsplit("/", 1)[-1]} for item in self.files],
         }

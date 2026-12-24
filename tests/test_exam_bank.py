@@ -1,0 +1,200 @@
+"""Regression checks for the student-visible EGE set and its source data."""
+import re
+import unittest
+from ipaddress import IPv4Address, IPv4Network
+from itertools import permutations, product
+from math import comb
+
+from checker.catalog import validate_exam_bank
+from checker.problems import archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
+from checker.store import pick_exam_ids
+from checker.topics import list_topic_cards
+from checker.tutor_guide import problem_guide
+
+
+def evaluate(expr, values):
+    for op in '≡≠→∨∧':
+        depth = 0
+        for i, c in enumerate(expr):
+            depth += (c == '(') - (c == ')')
+            if depth == 0 and c == op:
+                a = evaluate(expr[:i], values)
+                b = evaluate(expr[i+1:], values)
+                return {'≡': a == b, '≠': a != b, '→': a <= b, '∨': a or b, '∧': a and b}[op]
+    if expr.startswith('¬'):
+        return not evaluate(expr[1:], values)
+    if expr.startswith('(') and expr.endswith(')'):
+        return evaluate(expr[1:-1], values)
+    return values[expr]
+
+
+def possible_orders(statement):
+    expr = statement.split('выражением ', 1)[1].split('.', 1)[0].replace(' ', '')
+    variables = sorted(set(re.findall('[a-z]', expr)))
+    rows = [[cell.strip() for cell in line.split('|')[1:-1]] for line in statement.splitlines() if line.startswith('|')][2:]
+    truth = []
+    for bits in product((0, 1), repeat=4):
+        values = dict(zip(variables, bits))
+        truth.append({**values, 'F': int(evaluate(expr, values))})
+    for order in permutations(variables):
+        matches = [[idx for idx, row in enumerate(truth)
+                    if all(not cell or row[var] == int(cell) for var, cell in zip((*order, 'F'), cells))]
+                   for cells in rows]
+        if any(len(set(choice)) == len(rows) for choice in product(*matches)):
+            yield ''.join(order)
+
+
+class ExamBankTests(unittest.TestCase):
+    def test_published_set_matches_navigation(self):
+        self.assertEqual(validate_exam_bank(), [])
+        listed = {p["id"]: p["exam_number"] for p in list_summaries() if p["topic"].startswith("ЕГЭ ")}
+        self.assertEqual(listed, exam_bank())
+        self.assertEqual(set(listed.values()), set(range(1, 28)))
+        self.assertEqual(len(distinct_problems()), sum(c["count"] for c in list_topic_cards()))
+        self.assertTrue(any(p.id == "sum-two" for p in distinct_problems()))
+
+    def test_retired_drills_are_available_only_by_old_id(self):
+        old = ["author-ege13-03", "ege5-logic-table", "ege17-1", "ege1-20", "ege2-260", "ege12-307"]
+        published = {p["id"] for p in list_summaries()}
+        self.assertTrue(set(old).isdisjoint(published))
+        self.assertEqual({p["id"] for p in archived_summaries(old + ["sum-two"])}, set(old))
+        for pid in old:
+            p = get_problem(pid)
+            self.assertTrue(p.public_dict()["archived"], pid)
+            self.assertNotIn(pid, pick_exam_ids(p.topic, "student", "seed"))
+        self.assertEqual(get_problem("author-ege13-03").tests[0].stdout.strip(), "10")
+
+    def test_truth_and_machine_tables_keep_their_cells(self):
+        for pid, number in exam_bank().items():
+            if number not in (2, 12):
+                continue
+            p = get_problem(pid)
+            rows = [line for line in p.statement.splitlines() if line.startswith("|")]
+            self.assertGreaterEqual(len(rows), 4, pid)
+            for row in rows:
+                self.assertEqual(row.count("|"), 6 if number == 2 else 5, pid)
+            if number == 12:
+                self.assertIn("q0", rows[2])
+                self.assertIn("λ", rows[0])
+                self.assertNotIn("replace", str(problem_guide(p)))
+
+    def test_machine_and_algorithm_hints_match_the_task(self):
+        self.assertIn("состояни", str(problem_guide(get_problem("ege12-395"))))
+        plan = problem_guide(get_problem("ege5-411"))
+        self.assertIn("R", plan["work"])
+        self.assertNotIn("ответ 1, иначе 0", plan["work"])
+
+    def test_network_questions_have_computed_answers(self):
+        # Independent check: count suffixes with k set bits instead of walking every IP.
+        for n, divisor, remainder in ((220, 2, False), (221, 2, False), (222, 3, False),
+                                      (223, 5, True), (224, 5, True), (229, 5, False)):
+            p = get_problem(f"ege13-{n}")
+            address, mask = re.findall(r"(?:\d+\.){3}\d+", p.statement)[-2:]
+            subnet = IPv4Network((address, mask))
+            free = 32 - subnet.prefixlen
+            fixed = int(subnet.network_address).bit_count()
+            count = sum(comb(free, i) for i in range(free + 1) if ((fixed+i) % divisor == 0) == remainder)
+            self.assertEqual(int(p.tests[0].stdout), count, p.id)
+        for n in (237, 241, 242, 243, 244, 245):
+            p = get_problem(f"ege13-{n}")
+            address, mask = re.findall(r"(?:\d+\.){3}\d+", p.statement)[:2]
+            subnet = IPv4Network((address, mask), strict=False)
+            last_host = str(subnet.broadcast_address - 1).replace(".", "")
+            self.assertEqual(p.tests[0].stdout.strip(), last_host, p.id)
+
+    def test_truth_tables_identify_one_column_order(self):
+        for pid, number in exam_bank().items():
+            if number == 2:
+                p = get_problem(pid)
+                self.assertEqual(list(possible_orders(p.statement)), [p.tests[0].stdout.strip()], pid)
+
+    def test_imported_formulas_and_attachments(self):
+        for pid, literal in (("ege5-411", "122222₃"), ("ege14-485", "7¹⁷⁰"), ("ege14-487", "98897x21₁₉"),
+                             ("ege25-338", "10¹⁰"), ("ege25-338", "3?12?14*5"), ("ege27-98", "Q₂")):
+            self.assertIn(literal, get_problem(pid).statement, pid)
+        for pid in exam_bank():
+            p = get_problem(pid)
+            names = {path.rsplit("/", 1)[-1] for path in p.files}
+            mentioned = set(re.findall(r"[\w-]+\.(?:csv|xlsx?|docx?|txt)\b", p.statement))
+            self.assertFalse(mentioned - names, pid)
+
+    def test_network_masks_and_address_ranges(self):
+        def addresses(n):
+            return re.findall(r"(?:[\dA]+\.){3}[\dA]+", get_problem(f"ege13-{n}").statement)
+
+        def check(n, answer):
+            self.assertEqual(get_problem(f"ege13-{n}").tests[0].stdout.strip(), str(answer), n)
+
+        def network(n):
+            ip, mask = addresses(n)[:2]
+            return IPv4Network((ip, mask), strict=False)
+
+        # Infer all possible prefix lengths from the address and the network.
+        for n in (53, 80, 83, 95, 100, 108, 126, 177, 191):
+            ip, target = addresses(n)[-2:]
+            options = [IPv4Network((ip, p), strict=False) for p in range(33)]
+            valid = [net for net in options if str(net.network_address) == target]
+            if n in (108, 177):
+                check(n, len(valid))
+            elif n in (53, 80, 191):
+                check(n, valid[0].netmask.packed[3 if n == 191 else 2])
+            elif n == 95:
+                check(n, 32 - valid[-1].prefixlen)
+            elif n == 126:
+                check(n, valid[0].num_addresses)
+            else:
+                check(n, valid[0].prefixlen)
+
+        # First differing bit separates two subnets.
+        for n in (70, 98, 135, 150, 204, 214, 234):
+            a, b = [int(IPv4Address(s)) for s in addresses(n)[-2:]]
+            free = (a ^ b).bit_length()
+            common = IPv4Network((a, 32-free), strict=False)
+            if n in (70, 204):
+                check(n, common.netmask.packed[2])
+            elif n == 98:
+                check(n, free)
+            elif n == 135:
+                check(n, common.prefixlen + 1)
+            elif n == 150:
+                check(n, IPv4Network((a, 33-free), strict=False).netmask.packed[2])
+            elif n == 214:
+                check(n, common.num_addresses // 2)
+            else:
+                check(n, comb(free, 21 - int(common.network_address).bit_count()))
+
+        mask, host = addresses(32)[-2:]
+        check(32, int(IPv4Address(host)) - int(IPv4Network((host, mask), strict=False).network_address))
+        check(39, IPv4Network(("0.0.0.0", addresses(39)[-1])).num_addresses - 2)
+        check(157, sum(int(ip).bit_count() == 16 for ip in network(157)))
+        check(165, IPv4Network(("0.0.0.0", addresses(165)[-1])).num_addresses // 4)
+        for n in (170, 180):
+            check(n, network(n).num_addresses // 2)
+        check(187, int(network(187).broadcast_address).bit_count())
+        check(247, sum(network(247)[1].packed))
+        check(248, sum(next(ip for ip in network(248).hosts() if int(ip).bit_count() % 5 == 0).packed))
+        last = network(249).broadcast_address
+        check(249, str(next(last-i for i in range(65536) if int(last-i).bit_count() == 16)).replace(".", ""))
+
+        valid = []
+        for prefix in range(33):
+            net = IPv4Network((addresses(230)[-1], prefix), strict=False)
+            remaining = 12 - int(net.network_address).bit_count()
+            if remaining >= 0 and comb(32-prefix, remaining) == 45:
+                valid.append(prefix)
+        self.assertEqual(len(valid), 1)
+        check(230, valid[0])
+
+        for n in (197, 200, 202):
+            ip, mask = addresses(n)[-2:]
+            options = []
+            for a in range(256):
+                if n == 197 and a not in {256 - 2**k for k in range(9)}:
+                    continue
+                net = IPv4Network((ip.replace("A", str(a)), mask.replace("A", str(a))), strict=False)
+                left = (int(net.network_address) >> 16).bit_count()
+                low = (int(net.network_address) & 65535).bit_count()
+                high = (int(net.broadcast_address) & 65535).bit_count()
+                if (left <= low if n == 197 else left > high):
+                    options.append(a)
+            check(n, min(options) if n == 197 else max(options))

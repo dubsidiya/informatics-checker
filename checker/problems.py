@@ -10,6 +10,19 @@ from checker.models import Example, Problem, TestCase
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "problems.json"
 
 
+@lru_cache(maxsize=1)
+def exam_bank() -> dict[str, int]:
+    """Published IDs in teaching order. Old IDs remain addressable for journals and links."""
+    groups = json.loads(DATA_PATH.with_name("ege_bank.json").read_text(encoding="utf-8"))
+    published = {}
+    for number, ids in groups.items():
+        for pid in ids:
+            if pid in published:
+                raise ValueError(f"Повтор номера в банке ЕГЭ: {pid}")
+            published[pid] = int(number)
+    return published
+
+
 def _load_problem(raw: dict) -> Problem:
     return Problem(
         id=raw["id"],
@@ -32,6 +45,7 @@ def _load_problem(raw: dict) -> Problem:
         ],
         fast_path=str(raw.get("fast_path", "")),
         archive_ref=str(raw.get("archive_ref", "")),
+        archived=raw.get("topic", "").startswith("ЕГЭ ") and raw["id"] not in exam_bank(),
     )
 
 
@@ -55,7 +69,8 @@ def _catalog_index() -> tuple[dict[str, Problem], dict[str, tuple[str, ...]]]:
         groups.setdefault(key, []).append(problem.id)
     families = {}
     for ids in groups.values():
-        members = tuple(ids)
+        # Prefer the published ID if an older import has the same assignment.
+        members = tuple(sorted(ids, key=lambda pid: by_id[pid].archived))
         for problem_id in ids:
             families[problem_id] = members
     return by_id, families
@@ -71,7 +86,9 @@ def canonical_id(problem_id: str) -> str:
 
 @lru_cache(maxsize=1)
 def distinct_problems() -> tuple[Problem, ...]:
-    return tuple(p for p in all_problems() if p.id == canonical_id(p.id))
+    basics = [p for p in all_problems() if not p.topic.startswith("ЕГЭ ") and p.id == canonical_id(p.id)]
+    published = [get_problem(pid) for pid in exam_bank() if pid == canonical_id(pid)]
+    return tuple(basics + published)
 
 
 def list_summaries() -> list[dict]:
@@ -82,9 +99,19 @@ def list_summaries() -> list[dict]:
             "level": problem.level,
             "topic": problem.topic,
             "author_created": problem.author_created,
+            "exam_number": exam_bank().get(problem.id),
             "aliases": list(equivalent_ids(problem.id)[1:]),
         }
         for problem in distinct_problems()
+    ]
+
+
+def archived_summaries(ids) -> list[dict]:
+    """Only attach history for tasks that were actually attempted or assigned."""
+    by_id, _ = _catalog_index()
+    return [
+        {"id": pid, "title": item.title, "level": item.level, "topic": item.topic, "archived": True}
+        for pid in sorted(set(ids)) if (item := by_id.get(pid)) and item.archived
     ]
 
 

@@ -19,7 +19,7 @@ from checker.migrations import (
     _normalise_name,
     migrate,
 )
-from checker.problems import canonical_id, distinct_problems, equivalent_ids
+from checker.problems import archived_summaries, canonical_id, distinct_problems, equivalent_ids
 from checker.runner import set_runner
 
 _LOCK = threading.Lock()
@@ -748,6 +748,7 @@ def summarize() -> dict[str, Any]:
         "stuck": stuck[:40],
         "topics": sorted(topic_stats.values(), key=lambda item: (-item["attempts"], item["topic"])),
         "hard_tasks": hard_tasks[:40],
+        "archived_problems": archived_summaries(pid for student in roster for pid in student["problems"]),
         "inactive": inactive[:40],
         "exams": exam_board(),
         "solution_views": list_solution_views(200),
@@ -943,6 +944,7 @@ def _exam_progress(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         (row["id"], row["student_id"]),
     )}
     ids = exam["problem_ids"]
+    exam["archived_problems"] = archived_summaries(ids)
     exam["solved_ids"] = [pid for pid in ids if pid in solved]
     exam["skipped_ids"] = [pid for pid in ids if pid in exam["skipped_ids"] and pid not in solved]
     exam.update(solved=len(exam["solved_ids"]), skipped=len(exam["skipped_ids"]), total=len(ids))

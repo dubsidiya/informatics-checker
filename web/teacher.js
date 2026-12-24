@@ -283,6 +283,12 @@ async function loadSummary() {
   loadingSummary = true;
   try {
     summary = await api("/api/teacher/summary");
+    const hadArchive = problems.some(item => item.archived);
+    problems = problems.filter(item => !item.archived);
+    for (const item of summary.archived_problems || []) {
+      problems.push({ ...item, title: item.title + " · архив", topic: "Архив" });
+    }
+    if (hadArchive !== Boolean(summary.archived_problems?.length)) fillTopicFilter();
     solutionViews = summary.solution_views || [];
     lastLoadedAt = Date.now();
     renderAll();

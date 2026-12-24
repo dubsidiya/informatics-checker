@@ -409,6 +409,8 @@ def _ege17_how(problem: Problem) -> str:
 
 
 def _generic_how(problem: Problem, visible: bool) -> str:
+    if not problem.archived and problem.fast_path and set(problem.tags) & {"ege1", "ege3", "ege4", "ege5", "turing", "ege13"}:
+        return problem.fast_path
     tags = set(problem.tags)
     if "ege4" in tags:
         return "Код одной буквы фиксированной длины: `format(index, '02b')`. Если просят двоичную строку, не переводи её в hex. Чтобы расшифровать, бери куски по 2 символа."

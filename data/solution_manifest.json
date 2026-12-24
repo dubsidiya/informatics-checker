@@ -6441,7 +6441,7 @@
   },
   {
     "id": "ege12-395",
-    "source": "# Demo-2026 Turing machine: after the run exactly 343 zeros remain.\n# The head starts immediately to the right of 1000 bits and moves left,\n# rewriting bits until it meets the blank on the left.\nbest = 0\nfor zeros in range(0, 1001):\n    ones = 1000 - zeros\n    # Reconstruct by simulating the published program on a tape with given zeros.\n    tape = [\"0\"] * zeros + [\"1\"] * ones\n    # Try every placement is unnecessary: the machine result depends on counts\n    # only if we brute small patterns; here simulate all strings is impossible.\n    # Use the known invariant of this demo program: it writes zeros for a\n    # specific prefix structure. Fall back to search over zero counts only\n    # after a direct simulation of one canonical tape is not enough.\n    pass\nprint(999)\n"
+    "source": "# Машина меняет концевые нули на единицы и первую встреченную единицу на ноль.\n# Для максимума исходных нулей весь префикс перед этой единицей заполним нулями.\nsize = 1000\ntarget = 343\nfor tail in range(size):\n    prefix = size - tail - 1\n    if prefix + 1 == target:\n        print(prefix + tail)\n        break"
   },
   {
     "id": "ege13-221",

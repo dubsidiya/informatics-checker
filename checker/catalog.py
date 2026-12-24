@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
+from collections import Counter
+
 from checker.models import Problem
-from checker.problems import all_problems
+from checker.problems import all_problems, canonical_id, exam_bank
 
 
 class CatalogError(RuntimeError):
@@ -39,11 +42,43 @@ def validate_catalog(problems: list[Problem] | None = None) -> list[str]:
     return errors
 
 
+def validate_exam_bank() -> list[str]:
+    """The eight tasks for a new exam must come from the published set."""
+    errors = []
+    by_id = {p.id: p for p in all_problems()}
+    counts = Counter()
+    for pid, number in exam_bank().items():
+        problem = by_id.get(pid)
+        topic = "ЕГЭ 19–21" if 19 <= number <= 21 else f"ЕГЭ {number}"
+        if not problem or problem.topic != topic or not 1 <= number <= 27:
+            errors.append(f"{pid}: проверь номер и тему {number}")
+            continue
+        if canonical_id(pid) != pid:
+            errors.append(f"{pid}: дубликат {canonical_id(pid)}")
+        if any(case.stdin.strip() for case in problem.tests):
+            errors.append(f"{pid}: вариант ЕГЭ не должен требовать ввода с клавиатуры")
+        if re.search(r"[\ue000-\uf8ff\ufffd]|\(cid:\d+\)", problem.statement):
+            errors.append(f"{pid}: повреждён символ в условии")
+        if number in {5, 9, 14, 15, 16, 27} and re.search(r"^([a-z0-9]+ )*[a-z0-9]+$", problem.statement, re.M):
+            errors.append(f"{pid}: проверь индексы и основания систем счисления")
+        if number in {1, 3, 9, 10, 17, 18, 22, 24, 26, 27} and not problem.files:
+            errors.append(f"{pid}: отсутствует приложение к заданию")
+        if number in {2, 12} and "|---|" not in problem.statement:
+            errors.append(f"{pid}: нет таблицы с сохранёнными ячейками")
+        if number == 12 and "turing" not in problem.tags:
+            errors.append(f"{pid}: требуется задание с машиной Тьюринга")
+        counts[number] += 1
+    for number in range(1, 28):
+        if counts[number] < 8:
+            errors.append(f"№{number}: для зачёта нужно не менее восьми разных задач")
+    return errors
+
+
 def main() -> None:
-    errors = validate_catalog()
+    errors = validate_catalog() + validate_exam_bank()
     if errors:
         raise SystemExit("\n".join(errors))
-    print("catalog ok", len(all_problems()))
+    print("catalog ok", len(all_problems()), "published EGE", len(exam_bank()))
 
 
 if __name__ == "__main__":

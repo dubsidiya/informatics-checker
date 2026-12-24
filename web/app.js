@@ -190,7 +190,7 @@ function starterFor(problem) {
   if (tags.includes("ege3") && name) {
     return `# ${problem.title}\nfor line in open('${name}'):\n    fields = line.strip().split(';')\n\n`;
   }
-  if (tags.includes("ege10") && name) {
+  if ((tags.includes("ege10") || tags.includes("ege24")) && name) {
     return `# ${problem.title}\ntext = open('${name}').read()\n\n`;
   }
   if (tags.includes("ege9") && name) {
@@ -198,6 +198,13 @@ function starterFor(problem) {
       return `# ${problem.title}\nfor line in open('${name}'):\n    a = [int(x) for x in line.split()]\n\n`;
     }
     return `# ${problem.title}\nfor line in open('${name}'):\n    a = [int(x) for x in line.replace(',', ';').split(';') if x.strip()]\n\n`;
+  }
+  if (name && tags.includes("ege27")) {
+    const names = dataFiles.map(file => file.name);
+    return `# ${problem.title}\nfiles = ${JSON.stringify(names)}\n\n`;
+  }
+  if (name && (tags.includes("ege22") || tags.includes("ege26") || tags.includes("ege18"))) {
+    return `# ${problem.title}\nwith open('${name}') as f:\n    lines = f.read().splitlines()\n\n`;
   }
   if (name) {
     return `# ${problem.title}\ndata = [int(x) for x in open('${name}')]\n\n`;
@@ -211,6 +218,7 @@ function starterFor(problem) {
   if (tags.includes("ege16") || tags.includes("ege23")) {
     return `# ${problem.title}\nfrom functools import lru_cache\n\n`;
   }
+  if (problem.topic.startsWith("ЕГЭ ") && !problem.archived) return `# ${problem.title}\n\n`;
   return `# ${problem.title}\n# прочитай ввод и выведи только ответ\n\n`;
 }
 
@@ -347,7 +355,8 @@ function renderLearningProgress() {
   if (!els.progressCard) return;
   els.progressCard.classList.toggle("hidden", !studentId || examMode);
   if (!studentId || examMode) return;
-  const attempted = Object.keys(problemStats).length;
+  const attempted = problems.filter(item => problemStats[item.id]?.attempts).length;
+  const completed = problems.filter(item => solvedIds.has(item.id)).length;
   const stuck = problems
     .filter((item) => !solvedIds.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3)
     .sort((a, b) => (problemStats[b.id]?.fails || 0) - (problemStats[a.id]?.fails || 0));
@@ -361,7 +370,7 @@ function renderLearningProgress() {
     })
     .slice(0, 3);
   els.progressHeading.textContent = stuck.length ? "Разберём то, где было сложно" : "Продолжим обучение?";
-  els.progressSummary.textContent = `Решено ${solvedIds.size} из ${problems.length} · начато ${attempted}`;
+  els.progressSummary.textContent = `Решено ${completed} из ${problems.length} · начато ${attempted}`;
   const items = [...stuck.slice(0, 1), ...recommendations]
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
     .slice(0, 3);
@@ -372,6 +381,7 @@ function renderLearningProgress() {
     : `<span class="muted">Все доступные задачи решены — отличный результат.</span>`;
 }
 
+let archivedExamItems = new Map();
 let examCache = null;
 let examCacheKey = "";
 
@@ -382,7 +392,7 @@ function examProblems() {
   examCacheKey = key;
   examCache = examIds.length
     ? examIds.map((id) => {
-        const item = problems.find((p) => p.id === (aliases.get(id) || id));
+        const item = archivedExamItems.get(id) || problems.find((p) => p.id === (aliases.get(id) || id));
         return item && { ...item, id };
       }).filter(Boolean)
     : problems.filter((item) => item.topic === examTopic);
@@ -427,6 +437,7 @@ function applyExam(exam) {
   examSolved = new Set(exam.solved_ids || []);
   examTopic = exam.topic;
   topicFilter = exam.topic;
+  archivedExamItems = new Map((exam.archived_problems || []).map(item => [item.id, item]));
   examIds = Array.isArray(exam.problem_ids) ? exam.problem_ids : [];
   examSkip = new Set(Array.isArray(exam.skipped_ids) ? exam.skipped_ids : []);
   examCache = null;
@@ -567,7 +578,7 @@ function matchesSearch(item, query) {
   if (number) {
     const n = Number(number[1]);
     const topic = n >= 19 && n <= 21 ? "ЕГЭ 19–21" : "ЕГЭ " + n;
-    if (item.topic !== topic) return false;
+    if (item.topic !== topic || (item.exam_number && item.exam_number !== n)) return false;
     return !number[2] || item.id === `ege${n}-${number[2]}`
       || item.title.includes(`${n}.${number[2]} `);
   }
@@ -745,9 +756,9 @@ async function boot() {
   const hash = decodeURIComponent(location.hash.slice(1));
   const fromHash = examMode ? hash : aliases.get(hash) || hash;
   const savedTask = studentId && localStorage.getItem(workspaceKey() + ":task") || "";
-  let start = problems.some((item) => item.id === fromHash)
+  let start = canOpenLink(fromHash)
     ? fromHash
-    : (!examMode && problems.some((item) => item.id === savedTask) ? savedTask : problems[0]?.id);
+    : (!examMode && problems.some(item => item.id === savedTask) ? savedTask : filteredProblems()[0]?.id || problems[0]?.id);
   if (examMode) {
     const solved = solvedSet();
     const items = examProblems();
@@ -790,6 +801,43 @@ function setupEditor() {
   }
 }
 
+// Explicit old links still open. They never enter search, recommendations or fresh exams.
+function canOpenLink(id) {
+  return problems.some(item => item.id === id) || /^(?:author-|archive-|ege\d+-)[a-z0-9-]+$/.test(id);
+}
+
+function showStatement(problem) {
+  const box = els.statement;
+  const text = problem.statement;
+  const table = text.match(/^\|[^\n]+\|\n\|(?:---\|)+\n(?:\|[^\n]+\|(?:\n|$))+/m);
+  box.replaceChildren();
+  if (!table) {
+    box.textContent = text;
+    return;
+  }
+  box.append(document.createTextNode(text.slice(0, table.index).trimEnd()));
+  const wrap = document.createElement("div");
+  wrap.className = "statement-table";
+  const grid = document.createElement("table");
+  const machine = problem.tags.includes("turing");
+  grid.setAttribute("aria-label", machine ? "Переходы машины Тьюринга" : "Фрагмент таблицы истинности");
+  const head = grid.createTHead(), body = grid.createTBody();
+  table[0].trim().split("\n").forEach((line, i) => {
+    if (i === 1) return;
+    const row = (i === 0 ? head : body).insertRow();
+    line.slice(1, -1).split("|").forEach((value, j) => {
+      const header = i === 0 || (machine && j === 0);
+      const cell = document.createElement(header ? "th" : "td");
+      if (header) cell.scope = i === 0 ? "col" : "row";
+      cell.textContent = value.trim();
+      if (!cell.textContent) cell.setAttribute("aria-label", "Неизвестно");
+      row.append(cell);
+    });
+  });
+  wrap.append(grid);
+  box.append(wrap, document.createTextNode(text.slice(table.index + table[0].length).trimStart()));
+}
+
 async function openProblem(id, updateHash) {
   if (examMode && !examIds.includes(id)) return;
   if (currentId && currentId !== id) {
@@ -825,9 +873,13 @@ async function openProblem(id, updateHash) {
     currentProblem = problem;
     els.level.innerHTML = `<span class="difficulty" data-level="${escapeAttr(problem.level)}">${escapeHtml(problem.level)}</span><span>${escapeHtml(problem.topic)}</span>`;
     renderCoach(problem.topic);
+    if (problem.archived) {
+      els.level.append(document.createTextNode(" · Архив"));
+      els.coach?.classList.add("hidden");
+    }
     els.title.textContent = problem.title;
     revealStatement();
-    els.statement.textContent = problem.statement;
+    showStatement(problem);
     const oldProvenance = document.querySelector(".problem-provenance");
     if (oldProvenance) oldProvenance.remove();
     const guide = readingGuide(problem);
@@ -874,6 +926,14 @@ async function openProblem(id, updateHash) {
       els.fileBox.classList.add("hidden");
       els.fileBox.innerHTML = "";
     }
+    const examTask = problem.topic.startsWith("ЕГЭ ") && !problem.archived;
+    const hasExamples = !!problem.examples?.length;
+    els.examples.hidden = !hasExamples;
+    document.getElementById("examples-title").hidden = !hasExamples;
+    els.input.parentElement.hidden = examTask;
+    els.output.parentElement.hidden = examTask && /^Только ответ в том виде/.test(problem.output_format);
+    els.input.closest(".meta").hidden = els.input.parentElement.hidden && els.output.parentElement.hidden;
+    els.input.closest(".meta").classList.toggle("single", examTask);
     els.input.textContent = problem.input_format;
     els.output.textContent = problem.output_format;
     els.examples.innerHTML = (problem.examples || []).map((example, index) => `
@@ -887,7 +947,7 @@ async function openProblem(id, updateHash) {
           <code>${escapeHtml(example.stdout)}</code>
         </div>
       </div>
-    `).join("") || `<p class="muted">Для этой задачи отдельный пример ввода не показан — смотри условие.</p>`;
+    `).join("");
     if (problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
@@ -1561,7 +1621,7 @@ els.topics.addEventListener("change", () => {
   renderList();
   renderCoach(topicFilter);
   const items = filteredProblems();
-  if (topicFilter !== "все" && items[0] && (!currentProblem || currentProblem.topic !== topicFilter)) {
+  if (topicFilter !== "все" && items[0] && (!currentProblem || currentProblem.archived || currentProblem.topic !== topicFilter)) {
     openProblem(items[0].id, true);
   }
 });
@@ -1610,7 +1670,7 @@ els.code.addEventListener("keydown", (event) => {
 window.addEventListener("hashchange", () => {
   const hash = decodeURIComponent(location.hash.slice(1));
   const id = examMode ? hash : aliases.get(hash) || hash;
-  if (id && id !== currentId && (examMode ? examIds.includes(id) : problems.some((item) => item.id === id))) {
+  if (id && id !== currentId && (examMode ? examIds.includes(id) : canOpenLink(id))) {
     openProblem(id, false);
   }
 });

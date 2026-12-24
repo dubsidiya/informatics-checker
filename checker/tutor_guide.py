@@ -19,6 +19,11 @@ def problem_guide(problem: Problem) -> dict[str, Any]:
     read = _read_step(problem, facts)
     state = _state_step(problem, facts)
     work = _work_step(problem, facts)
+    if not problem.archived and set(problem.tags) & {
+        "ege1", "ege3", "ege4", "ege5", "ege11", "turing", "ege13", "ege15", "ege17", "ege18", "ege26"
+    }:
+        steps = topic_brief(problem.topic)["steps"]
+        state, work = steps[0], " ".join(steps[1:])
     printed = _print_step(problem, facts)
     example = _example_walk(problem, facts)
     traps = _traps(problem)
@@ -324,7 +329,7 @@ def _print_step(problem: Problem, facts: dict[str, Any]) -> str:
     extra = ""
     if "два" in text.lower() or "two_int_out" in problem.tags:
         extra = " Если нужны две величины, печатай их в том порядке, который указан в условии."
-    if "1" in text and "0" in text:
+    if re.search(r"\b1 (или|либо) 0\b", text):
         extra = " Печатай именно 1 или 0."
     return f"В конце напечатай результат так: {text}{extra}"
 
