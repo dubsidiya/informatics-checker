@@ -541,5 +541,99 @@ class AnsReviewTutorPayloadTests(unittest.TestCase):
         self.assertEqual(later["hint_level"], 3)
 
 
+class ConcreteGuidanceTests(unittest.TestCase):
+    PROBLEMS = (
+        "sum-two",
+        "sum-1-n",
+        "sum-until-zero",
+        "divisors-from-two",
+        "ege2-180",
+        "ege5-logic-table",
+        "ege8-10",
+        "ege17-1",
+        "ege24-long-c",
+    )
+    IDEA_MARKERS = {
+        "sum-two": ("пробел", "сумм"),
+        "sum-1-n": ("1 до", "n"),
+        "sum-until-zero": ("0", "цикл"),
+        "divisors-from-two": ("делит", "2"),
+        "ege2-180": ("столбц", "функц"),
+        "ege5-logic-table": ("1", "0"),
+        "ege8-10": ("слов", "номер"),
+        "ege17-1": ("отрез", "счётчик"),
+        "ege24-long-c": ("файл", "цепоч"),
+    }
+
+    def _reply(self, problem, action, level=1, code=""):
+        context = {
+            "action": action,
+            "code": code,
+            "selection": "",
+            "latest": {},
+            "review": "",
+            "result_view": {},
+        }
+        text = local_reply(problem, context, level)
+        return sanitize_reply(text, problem, context)
+
+    def test_start_read_and_idea_are_distinct_and_concrete(self):
+        banned = (
+            "Идея без готового кода",
+            "Начни с требования задачи",
+            "сначала пойми, какую величину считает программа",
+        )
+        for problem_id in self.PROBLEMS:
+            problem = get_problem(problem_id)
+            source = (solution_source(problem_id) or "").strip()
+            start = self._reply(problem, "start")
+            read = self._reply(problem, "read")
+            idea = self._reply(problem, "idea")
+            self.assertTrue(start and read and idea, problem_id)
+            self.assertNotEqual(start, read, problem_id)
+            self.assertNotEqual(start, idea, problem_id)
+            self.assertNotEqual(read, idea, problem_id)
+            blob = "\n".join((start, read, idea))
+            for phrase in banned:
+                self.assertNotIn(phrase, blob, problem_id)
+            statement = (problem.statement or "").strip()
+            if statement:
+                self.assertNotIn(statement, start, problem_id)
+                self.assertNotIn(statement, idea, problem_id)
+            if source:
+                self.assertNotIn(source, blob, problem_id)
+            idea_l = idea.lower()
+            for marker in self.IDEA_MARKERS[problem_id]:
+                self.assertIn(marker, idea_l, f"{problem_id}: {marker}")
+            self.assertRegex(start.lower(), r"прочит|файл|клавиатур|input|данн", problem_id)
+
+    def test_idea_steps_are_task_specific_and_hide_solution(self):
+        for problem_id in self.PROBLEMS:
+            problem = get_problem(problem_id)
+            steps = build_idea_steps(problem)
+            blob = json.dumps(steps, ensure_ascii=False)
+            source = (solution_source(problem_id) or "").strip()
+            self.assertEqual(len(steps), 4, problem_id)
+            self.assertEqual(steps[0]["title"], "Как прочитать данные")
+            if source:
+                self.assertNotIn(source, blob, problem_id)
+            statement = (problem.statement or "").strip()
+            if statement:
+                self.assertNotIn(statement, blob, problem_id)
+            for marker in self.IDEA_MARKERS[problem_id]:
+                self.assertIn(marker, blob.lower(), f"{problem_id}: {marker}")
+
+    def test_why_fail_names_a_concrete_gap_in_student_code(self):
+        problem = get_problem("sum-two")
+        text = self._reply(problem, "why_fail", level=2, code="print(1)\n")
+        self.assertIn("не читает", text.lower())
+        self.assertNotIn((solution_source("sum-two") or "").strip(), text)
+
+        file_problem = get_problem("ege24-long-c")
+        file_text = self._reply(file_problem, "why_fail", level=2, code="print(1)\n")
+        self.assertIn("файл", file_text.lower())
+        self.assertNotIn((solution_source("ege24-long-c") or "").strip(), file_text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,14 @@ from checker.solutions import solution_source
 from checker.store import failed_attempt_count, latest_attempt
 from checker.syntax import explain_syntax, russian_traceback
 from checker.topics import topic_brief
+from checker.tutor_guide import (
+    code_discrepancy,
+    hint_reply,
+    idea_reply,
+    idea_steps as guide_idea_steps,
+    read_reply,
+    start_reply,
+)
 
 HINT_TITLES = {
     1: "Направление",
@@ -30,7 +38,7 @@ HINT_TITLES = {
 ANTI_SPOILER = "Подсказываю по шагам, готовый ответ не выдаю"
 MAX_CODE = 80_000
 MAX_SELECTION = 4000
-MAX_REPLY = 2400
+MAX_REPLY = 3600
 ALLOWED_ACTIONS = frozenset({
     "start",
     "read",
@@ -63,56 +71,14 @@ def hint_title(level: int) -> str:
 
 
 def build_idea_steps(problem: Problem) -> list[dict[str, str]]:
-    """High-level approach steps. Never includes reference code or a final answer."""
-    brief = topic_brief(problem.topic or "")
-    steps: list[dict[str, str]] = [
-        {
-            "title": "Что просят",
-            "text": _clip(
-                f"Сначала своими словами: {problem.statement.strip()} "
-                f"Напечатать нужно так: {problem.output_format or 'как в условии'}.",
-                420,
-            ),
-        },
-        {
-            "title": "Откуда данные",
-            "text": _clip(
-                problem.input_format
-                or "Посмотри, данные приходят из input() или из файла задачи.",
-                280,
-            ),
-        },
-    ]
-    for index, item in enumerate(brief.get("steps") or [], 1):
-        steps.append({"title": f"Шаг темы {index}", "text": _clip(str(item), 280)})
-    watch = str(brief.get("watch") or "").strip()
-    if watch:
-        steps.append({"title": "На что смотреть", "text": _clip(watch, 280)})
-    if problem.examples:
-        sample = problem.examples[0]
-        steps.append({
-            "title": "Сверься с примером",
-            "text": _clip(
-                "Прогони идею на открытом примере из условия и сравни только формат "
-                f"вывода. Вход примера начинается так: {_clip(sample.stdin, 80)}",
-                280,
-            ),
-        })
-    mistake = (problem.mistake_hints or [None])[0]
-    if isinstance(mistake, dict) and mistake.get("title"):
-        steps.append({
-            "title": "Частая ловушка",
-            "text": _clip(
-                f"{mistake.get('title')}: {mistake.get('detail') or 'сверь этот шаг с условием.'}",
-                280,
-            ),
-        })
-    # Keep the ladder short and free of reference code.
-    cleaned = []
+    """Concrete task steps. Never includes reference code or a hidden answer."""
     source = solution_source(problem.id) or ""
-    for step in steps[:6]:
+    cleaned = []
+    for step in guide_idea_steps(problem):
         text = _strip_solution_leak(step["text"], source)
-        cleaned.append({"title": step["title"], "text": text})
+        if problem.statement and problem.statement.strip() in text:
+            text = text.replace(problem.statement.strip(), "условие этой задачи")
+        cleaned.append({"title": step["title"], "text": _clip(text, 520)})
     return cleaned
 
 
@@ -198,98 +164,57 @@ def local_reply(problem: Problem, context: dict[str, Any], level: int) -> str:
     review = context.get("review") or ""
     explanation = (latest.get("explanation") or {}) if latest else {}
     status = str(latest.get("status") or "")
-    syntax = explain_syntax(context.get("code") or "")
+    code = context.get("code") or ""
+    syntax = explain_syntax(code)
 
-    parts.append(_lead_for_question(problem, context, level))
-
-    if action in {"explain_review", "ask_review"}:
+    if action == "start":
+        parts.append(start_reply(problem))
+    elif action == "read":
+        parts.append(read_reply(problem))
+    elif action == "idea":
+        parts.append(idea_reply(problem))
+    elif action == "hint":
+        parts.append(hint_reply(problem, level))
+    elif action in {"explain_review", "ask_review"}:
         if review:
             parts.append(_simplify_review(review, level))
         else:
             parts.append("Разбор наставника ещё не готов. Пока опирайся на последнюю проверку.")
-
-    if selection or action == "selection":
-        parts.append(_comment_selection(selection or context.get("code") or "", context.get("code") or "", level))
-
-    wants_error = action in {"explain_error", "ask_error", "why_fail", "hint", "next_step"}
-    if syntax and (wants_error or not latest):
-        line = f" в строке {syntax.line}" if syntax.line else ""
-        parts.append(f"Python сейчас не читает программу{line}: {syntax.explanation}")
-        if syntax.snippet:
-            parts.append("Фрагмент с ошибкой:\n" + _limit_snippet(syntax.snippet))
-
-    if latest and status == "syntax" and not syntax and wants_error:
-        how = explanation.get("how") or latest.get("message") or ""
-        parts.append(_clip(str(how or "Сначала исправь синтаксис, потом проверяй логику."), 400))
-
-    if latest and status not in {"", "ok", "syntax"} and (wants_error or level >= 2):
-        headline = explanation.get("headline") or latest.get("message") or "Проверка не прошла"
-        parts.append(f"Последняя проверка: {headline}.")
-        counter = _public_counterexample(context.get("result_view") or {})
-        already = " ".join(parts)
-        if counter and counter not in already:
-            parts.append(counter)
-        runtime = _runtime_note(context.get("result_view") or {}, latest)
-        if runtime:
-            parts.append(runtime)
-        ege = _ege_note(problem, context.get("code") or "", context.get("result_view") or {})
-        if ege:
+            parts.append(hint_reply(problem, level))
+    elif action == "selection":
+        parts.append(_comment_selection(selection or code, code, level))
+        parts.append("После этой проверки строк сделай один шаг: " + code_discrepancy(problem, code))
+    elif action in {"why_fail", "ask_error", "explain_error", "next_step"}:
+        if syntax:
+            line = f" в строке {syntax.line}" if syntax.line else ""
+            parts.append(f"Python сейчас не читает программу{line}: {syntax.explanation}")
+            if syntax.snippet:
+                parts.append("Фрагмент с ошибкой:\n" + _limit_snippet(syntax.snippet))
+        elif latest and status not in {"", "ok"}:
+            headline = explanation.get("headline") or latest.get("message") or "Проверка не прошла"
+            parts.append(f"Последняя проверка: {headline}.")
+            what = str(explanation.get("what") or "").strip()
+            if what:
+                parts.append(what)
+        parts.append(code_discrepancy(problem, code))
+        if action == "next_step":
+            parts.append("Сделай только эту одну правку и снова нажми «Проверить».")
+        ege = _ege_note(problem, code, context.get("result_view") or {})
+        trivial = re.sub(r"\s+", "", code) in {"print(1)", "print(0)", "print(1.0)"}
+        if ege and action != "next_step" and not trivial:
             parts.append(ege)
+    else:
+        parts.append(start_reply(problem))
 
-    if action in {"start", "read"} or level == 1:
-        parts.append(_direction(problem, level))
-    if action in {"idea", "hint", "next_step"} or level >= 2:
-        parts.append(_technique(problem, level))
-    if (action in {"next_step", "why_fail", "ask_error"} or level >= 3) and latest:
-        parts.append(_plan(problem, context, explanation))
-    if level >= 4:
-        parts.append(_tiny_example(problem, context))
-
-    coach = _coach_note(problem, context, latest)
-    if coach and level >= 2 and action not in {"start", "read"}:
-        parts.append(coach)
+    if selection and action != "selection":
+        parts.append(_comment_selection(selection, code, level))
 
     text = "\n\n".join(_unique(parts))
-    text = text.strip() or _direction(problem, 1)
+    text = text.strip() or start_reply(problem)
+    statement = (problem.statement or "").strip()
+    if statement and action in {"start", "idea"} and statement in text:
+        text = text.replace(statement, "данные и вопрос этой задачи")
     return _clip(text, MAX_REPLY)
-
-
-def _lead_for_question(problem: Problem, context: dict[str, Any], level: int) -> str:
-    action = context.get("action") or ""
-    latest = context.get("latest") or {}
-    explanation = latest.get("explanation") or {}
-    code = context.get("code") or ""
-
-    if action == "read":
-        return (
-            f"По условию задачи «{problem.title}»: {_clip(problem.statement, 220)} "
-            f"Дано: {problem.input_format or 'смотри условие'}. "
-            f"Нужно получить: {problem.output_format or 'смотри условие'}."
-        )
-    if action == "idea":
-        return "Идея без готового кода: сначала пойми, какую величину считает программа, и только потом выбирай команды."
-    if action == "start":
-        return "Начни с требования задачи, а не с готовой строки кода."
-    if action in {"explain_review", "ask_review"}:
-        return "Разберём наставника простыми словами, без новой готовой программы."
-    if action == "selection":
-        return "Смотрим только выделенный фрагмент и сверяем его с условием."
-    if action in {"why_fail", "ask_error", "explain_error"}:
-        headline = explanation.get("headline") or latest.get("message") or ""
-        what = explanation.get("what") or ""
-        printed = ""
-        if "print" in code and "input" not in code:
-            printed = " Сейчас программа печатает готовое значение и не читает вход из условия."
-        detail = f" {what}" if what else (f" {headline}." if headline else "")
-        return (
-            f"Результат не совпал с условием.{printed}{detail} "
-            "Сверь, что именно программа печатает, с тем, что просит условие."
-        ).strip()
-    if action == "next_step":
-        return "Следующий шаг — одна правка, после которой снова нажми «Проверить»."
-    if action == "hint":
-        return "Дам следующую подсказку по этой задаче, без готового решения."
-    return _direction(problem, level)
 
 
 def sanitize_reply(text: str, problem: Problem, context: dict[str, Any] | None = None) -> str:
@@ -299,8 +224,7 @@ def sanitize_reply(text: str, problem: Problem, context: dict[str, Any] | None =
     source = solution_source(problem.id) or ""
     if source and (_compact(source) in _compact(raw) or source.strip() in raw):
         return ""
-    cleaned = _strip_solution_leak(raw, source)
-    cleaned = _limit_fenced_code(cleaned)
+    cleaned = _limit_fenced_code(raw)
     hidden = _hidden_answers(context or {})
     for secret in hidden:
         if secret and secret in cleaned:
@@ -308,6 +232,8 @@ def sanitize_reply(text: str, problem: Problem, context: dict[str, Any] | None =
     if source and _too_close_to_solution(cleaned, source):
         return ""
     if source and _too_close_to_solution(raw, source):
+        return ""
+    if source and (_compact(source) in _compact(cleaned)):
         return ""
     return _clip(cleaned, MAX_REPLY)
 
