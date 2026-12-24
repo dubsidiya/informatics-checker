@@ -19940,7 +19940,7 @@
       {
         "stdin": "",
         "stdout": "17 8437",
-        "hidden": false,
+        "hidden": true,
         "file": "ege26/26-82.txt"
       },
       {
@@ -19996,7 +19996,7 @@
       {
         "stdin": "",
         "stdout": "16391 65528",
-        "hidden": false,
+        "hidden": true,
         "file": "ege27/27-66a.txt"
       },
       {

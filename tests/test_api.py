@@ -238,6 +238,25 @@ class ApiTests(unittest.TestCase):
         blob = json.dumps(data, ensure_ascii=False)
         self.assertNotIn("792 -587", blob)
         self.assertNotIn("-587", blob)
+        self.assertEqual(data["tests"][0]["expected"].strip(), "2 -13")
+
+    def test_primary_ege_file_answers_are_private_on_an_incorrect_submission(self):
+        from checker.problems import get_problem
+
+        cookie, csrf = self._student("File feedback")
+        for pid in ("ege26-83", "ege27-66"):
+            with self.subTest(pid=pid):
+                status, _, result = self._request(
+                    "POST", "/api/check", {"problem_id": pid, "code": "print(-1, -1)"},
+                    cookie=cookie, csrf=csrf,
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(result["status"], "fail")
+                self.assertEqual(result["total"], 2)
+                self.assertFalse(result["trace"])
+                self.assertTrue(all(t["hidden"] and not t["expected"] for t in result["tests"]))
+                for case in get_problem(pid).tests:
+                    self.assertNotIn(case.stdout.strip(), json.dumps(result, ensure_ascii=False))
 
     def test_teacher_summary_needs_login(self):
         status, _, data = self._request("GET", "/api/teacher/summary")

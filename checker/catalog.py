@@ -61,6 +61,13 @@ def validate_exam_bank() -> list[str]:
             errors.append(f"{pid}: пустое пояснение к задаче")
         if any(case.stdin.strip() for case in problem.tests):
             errors.append(f"{pid}: вариант ЕГЭ не должен требовать ввода с клавиатуры")
+        # A visible test exposes its expected output on the first attempt.
+        # Only a separate sample already shown in the statement may be public.
+        examples = {_norm(item.stdout) for item in problem.examples}
+        if any(not case.hidden and (
+            not case.file or case.file in problem.files or _norm(case.stdout) not in examples
+        ) for case in problem.tests):
+            errors.append(f"{pid}: открытый тест выдаёт ответ к заданию ЕГЭ")
         if re.search(r"[\ue000-\uf8ff\ufffd]|\(cid:\d+\)", problem.statement):
             errors.append(f"{pid}: повреждён символ в условии")
         if number in {5, 9, 14, 15, 16, 27} and re.search(r"^([a-z0-9]+ )*[a-z0-9]+$", problem.statement, re.M):
