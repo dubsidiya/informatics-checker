@@ -67,7 +67,7 @@ class Problem:
     def self_check(self) -> str:
         return self.mistake_hints[1]["detail"]
 
-    def public_dict(self) -> dict[str, Any]:
+    def public_dict(self, *, practice_assist: bool = True) -> dict[str, Any]:
         return {
             "id": self.id,
             "title": self.title,
@@ -79,9 +79,10 @@ class Problem:
             "tags": self.tags,
             "provenance": self.provenance,
             "author_created": self.author_created,
-            "mistake_hints": self.mistake_hints,
-            "fast_path": self.fast_path,
-            "method": self.guide.method if self.guide else "",
+            "practice_assist": practice_assist,
+            "mistake_hints": self.mistake_hints if practice_assist else [],
+            "fast_path": self.fast_path if practice_assist else "",
+            "method": self.guide.method if self.guide and practice_assist else "",
             "archive_ref": self.archive_ref,
             "archived": self.archived,
             "examples": [asdict(item) for item in self.examples],
@@ -178,11 +179,13 @@ class GradeResult:
             tests.append(payload)
         hints = [asdict(item) for item in self.hints]
         explain = asdict(self.explanation) if self.explanation else None
+        message = self.message
         if not reveal_hidden:
             secrets = self._hidden_secrets()
+            message = self._scrub(message, secrets)
             for hint in hints:
-                hint["title"] = self._scrub(hint.get("title", ""), secrets)
-                hint["detail"] = self._scrub(hint.get("detail", ""), secrets)
+                for key in ("title", "detail", "advice"):
+                    hint[key] = self._scrub(hint.get(key, ""), secrets)
             if explain:
                 for key in (
                     "headline",
@@ -201,7 +204,7 @@ class GradeResult:
                     explain[key] = self._scrub(explain.get(key, "") or "", secrets)
         return {
             "status": self.status,
-            "message": self.message,
+            "message": message,
             "passed": self.passed,
             "total": self.total,
             "syntax": asdict(self.syntax) if self.syntax else None,

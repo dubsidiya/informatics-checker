@@ -1683,6 +1683,22 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
     return {"inserted": inserted, "skipped": skipped}
 
 
+def active_assessment(student_id: str) -> str:
+    """Check both modes without loading a pupil's drafts or recomputing progress."""
+    init_store()
+    with _LOCK:
+        row = _connect().execute(
+            """SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM control_sittings WHERE student_id = ? AND finished_at IS NULL)
+                    THEN 'control'
+                WHEN EXISTS (SELECT 1 FROM exams WHERE student_id = ? AND status = 'live')
+                    THEN 'exam'
+                ELSE '' END""",
+            (student_id, student_id),
+        ).fetchone()
+    return row[0]
+
+
 def get_control_sitting(student_id: str) -> dict[str, Any] | None:
     init_store()
     with _LOCK:

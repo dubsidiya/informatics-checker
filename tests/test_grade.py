@@ -690,6 +690,17 @@ class StoreTests(unittest.TestCase):
 
 
 class HiddenPayloadTests(unittest.TestCase):
+    def test_hidden_values_are_scrubbed_from_advice_and_message_without_mutation(self):
+        secret = "97352189"
+        result = GradeResult(
+            status="fail", message=f"Неверное значение {secret}.", passed=0, total=1,
+            tests=[TestResult(0, True, "WA", "", secret, "0")],
+            hints=[Hint("logic", "Проверка", "Сверь вывод.", advice=f"Сравни с `{secret}`.")],
+        )
+        self.assertNotIn(secret, json.dumps(result.to_dict(), ensure_ascii=False))
+        self.assertIn(secret, result.to_dict(reveal_hidden=True)["hints"][0]["advice"])
+        self.assertIn(secret, result.message)
+
     def test_ege17_hidden_answer_not_in_student_json(self):
         problem = get_problem("ege17-271")
         hidden = next(case.stdout for case in problem.tests if case.hidden)

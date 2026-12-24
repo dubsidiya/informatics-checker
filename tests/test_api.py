@@ -8,6 +8,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote
+from unittest.mock import patch
 
 os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
@@ -239,8 +240,63 @@ class ApiTests(unittest.TestCase):
         status, _, data = self._request("GET", "/api/teacher/summary")
         self.assertEqual(status, 401)
 
+    def test_practice_help_is_suspended_for_both_assessments(self):
+        from checker.problems import get_problem
+        from checker.store import finish_control_sitting
+
+        for mode in ("control", "exam"):
+            name = "Synthetic " + mode
+            cookie, csrf = self._student(name)
+            def post(path, body):
+                return self._request("POST", path, body, cookie=cookie, csrf=csrf)
+
+            _, _, me = self._request("GET", "/api/student/me", cookie=cookie)
+            sid = me["student_id"]
+            if mode == "control":
+                status, _, work = post("/api/control/start", {})
+                self.assertEqual(status, 200)
+                pid = "ege7-177"
+            else:
+                status, _, work = post("/api/exam", {"action": "start", "topic": "ЕГЭ 7"})
+                self.assertEqual(status, 200)
+                pid = work["problem_ids"][0]
+            p = get_problem(pid)
+            for _ in range(10):
+                record_attempt(name, pid, "fail", 0, 1, "Ошибка", "print(-1)", student_id=sid)
+            _, _, card = self._request("GET", "/api/problems/" + pid, cookie=cookie)
+            self.assertEqual(card["statement"], p.statement)
+            self.assertFalse(card["practice_assist"])
+            self.assertFalse(card["mistake_hints"] or card["method"] or card["fast_path"])
+            with patch("app.ans_review.queue_attempt") as queue, patch("app.add_mentor") as mentor:
+                status, _, result = post("/api/check", {"problem_id": pid, "code": "print(-1)"})
+                self.assertEqual(status, 200)
+                self.assertEqual(result["status"], "fail")
+                self.assertFalse(result["solution_available"] or result["hints"])
+                self.assertNotIn(p.pitfall, str(result))
+                self.assertNotIn(p.fast_path, str(result))
+                queue.assert_not_called()
+                mentor.assert_not_called()
+            status, _, denied = post("/api/solution/view", {"problem_id": pid})
+            self.assertEqual(status, 403)
+            self.assertNotIn("code", denied)
+            if mode == "control":
+                finish_control_sitting(sid, work["token"], {"finished": True})
+            else:
+                self.assertEqual(post("/api/exam", {"action": "leave", "exam_id": work["id"]})[0], 200)
+            status, _, solution = post("/api/solution/view", {"problem_id": pid})
+            self.assertEqual(status, 200)
+            self.assertEqual(solution["why"], p.guide.why)
+            with patch("app.ans_review.queue_attempt") as queue, patch("app.add_mentor") as mentor:
+                status, _, result = post("/api/check", {"problem_id": pid, "code": "print(-1)"})
+                self.assertEqual(status, 200)
+                self.assertTrue(result["practice_assist"])
+                queue.assert_called_once()
+                mentor.assert_called_once()
+
     def test_solution_unlocks_after_ten_failures_and_logs_view(self):
         cookie, csrf = self._student("Solution Student")
+        status, _, _ = self._request("POST", "/api/solution/view", [], cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 400)
         wrong = {"problem_id": "sum-two", "code": "print(0)"}
         last = None
         for _ in range(9):

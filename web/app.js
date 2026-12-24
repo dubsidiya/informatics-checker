@@ -187,7 +187,7 @@ function tableReader(name, letters) {
 }
 
 function starterFor(problem) {
-  if (examMode) {
+  if (examMode || problem.practice_assist === false) {
     return `# ${problem.title}\n# Напиши решение с нуля, как на экзамене.\n\n`;
   }
   const tags = problem.tags || [];
@@ -414,7 +414,7 @@ function renderCoach(topic) {
   els.coach.querySelector(".coach-fast-path")?.remove();
   const name = topic && topic !== "все" ? topic : (currentProblem && currentProblem.topic);
   const card = topicCards.find((item) => item.topic === name);
-  if (!card || examMode || currentProblem?.method) {
+  if (!card || !assistAllowed() || currentProblem?.method) {
     els.coach.classList.add("hidden");
     return;
   }
@@ -895,7 +895,7 @@ async function openProblem(id, updateHash) {
     if (els.readHelp) {
       const noInput = (problem.input_format || "").toLowerCase().includes("ввода нет");
       const tags = new Set(problem.tags || []);
-      if (examMode || (noInput && !tags.has("ip_restore"))) {
+      if (!assistAllowed() || (noInput && !tags.has("ip_restore"))) {
         els.readHelp.classList.add("hidden");
         els.readHelp.innerHTML = "";
       } else {
@@ -974,7 +974,7 @@ async function openProblem(id, updateHash) {
     const saved = loadSavedCode(id);
     setCode(saved && saved.trim() ? saved : starterFor(problem));
     els.run.disabled = examComplete();
-    const previous = loadResult(id);
+    const previous = !examMode && !assistAllowed() ? null : loadResult(id);
     if (previous && !resultMatchesCode(previous)) {
       localStorage.removeItem(resultKey(id));
     } else if (previous) {
@@ -986,7 +986,7 @@ async function openProblem(id, updateHash) {
         }
         renderResult(previous);
       }
-    } else if (!examMode && (problemStats[id]?.fails || 0) >= 10) {
+    } else if (assistAllowed() && (problemStats[id]?.fails || 0) >= 10) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
       setResultOpen(true);
       els.result.innerHTML = `
@@ -1073,12 +1073,18 @@ async function check() {
       els.result.innerHTML = `<div class="banner warn">${notice} Код изменился во время проверки. Проверь новую версию.</div>`;
       return;
     }
-    saveResult(currentId, data);
+    if (data.practice_assist === false && !examMode && currentProblem) {
+      currentProblem.practice_assist = false;
+      els.coach?.classList.add("hidden");
+      els.readHelp?.classList.add("hidden");
+      if (els.mistakeGuide) els.mistakeGuide.hidden = true;
+    }
+    if (examMode || assistAllowed()) saveResult(currentId, data);
     lastCheck = data;
     tutorReviewReady = false;
     renderResult(data, checkPagePosition);
     refreshTutorChrome();
-    if (data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
+    if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     setResultOpen(true);
@@ -1852,7 +1858,7 @@ if (els.onboardOk) {
 }
 
 function assistAllowed() {
-  return !examMode && Boolean(els.tutor);
+  return !examMode && currentProblem?.practice_assist !== false && Boolean(els.tutor);
 }
 
 function syncAssistVisibility() {

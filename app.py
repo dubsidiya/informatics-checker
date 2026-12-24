@@ -54,6 +54,7 @@ from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
     StudentAuthError,
+    active_assessment,
     claim_student,
     create_teacher_session,
     list_student_accounts,
@@ -811,6 +812,9 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError:
                 attempt_id = 0
             if session:
+                if active_assessment(session["student_id"]):
+                    self._send_json({"state": "none"}, head=method == "HEAD")
+                    return
                 attempt = get_attempt(attempt_id)
                 if not attempt or str(attempt.get("student_id") or "") != str(session["student_id"]):
                     self._send_json({"state": "none"}, head=method == "HEAD")
@@ -889,7 +893,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith("/api/problems/"):
             problem_id = path.removeprefix("/api/problems/").strip("/")
             try:
-                self._send_json(get_problem(problem_id).public_dict(), head=method == "HEAD")
+                session = self._student()
+                restricted = session and active_assessment(session["student_id"])
+                card = get_problem(problem_id).public_dict(practice_assist=not restricted)
+                self._send_json(card, head=method == "HEAD")
             except KeyError:
                 self._send_json({"detail": "Задача не найдена"}, 404, head=method == "HEAD")
             return
@@ -1420,6 +1427,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(payload, dict):
+                    raise TypeError("expected an object")
                 problem_id = str(payload.get("problem_id") or "").strip()
                 problem = get_problem(problem_id)
             except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
@@ -1428,8 +1437,10 @@ class Handler(SimpleHTTPRequestHandler):
             except KeyError:
                 self._send_json({"detail": "Задача не найдена"}, 404)
                 return
-            if live_exam(session["student_id"]):
-                self._send_json({"detail": "Подробные решения доступны после зачёта."}, 403)
+            assessment = active_assessment(session["student_id"])
+            if assessment:
+                after = "контрольной" if assessment == "control" else "зачёта"
+                self._send_json({"detail": f"Подробные решения доступны после {after}."}, 403)
                 return
             source = solution_source(problem_id)
             failed = failed_attempt_count(
@@ -1489,6 +1500,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("bad code")
             problem = get_problem(problem_id)
             exam = live_exam(session["student_id"])
+            restricted = bool(exam or active_assessment(session["student_id"]))
             exam_id = exam["id"] if exam else None
             if payload.get("exam_id", exam_id) != exam_id:
                 self._send_json({"detail": "Зачёт изменился. Обнови страницу."}, 409)
@@ -1505,7 +1517,10 @@ class Handler(SimpleHTTPRequestHandler):
             finally:
                 _gate().release()
             deepen_explanation(problem, result, tries)
-            add_mentor(problem, result, code)
+            # A different tab can start an assessment while the runner is busy.
+            restricted = restricted or bool(active_assessment(session["student_id"]))
+            if not restricted:
+                add_mentor(problem, result, code)
         except KeyError:
             self._send_json({"detail": "Задача не найдена"}, 404)
             return
@@ -1549,6 +1564,21 @@ class Handler(SimpleHTTPRequestHandler):
         payload_out["student"] = session["student"]
         if attempt_id is not None:
             payload_out["attempt_id"] = attempt_id
+        restricted = restricted or bool(active_assessment(session["student_id"]))
+        payload_out["practice_assist"] = not restricted
+        if restricted:
+            # Keep grading and the teacher's journal intact. Only the student's
+            # response is reduced to the verdict and the public test results.
+            payload_out["hints"] = []
+            payload_out["trace"] = []
+            payload_out["explanation"] = {
+                "kind": "ok" if result.status == "ok" else "assessment",
+                "headline": payload_out["message"],
+                "how": "" if result.status == "ok" else "Проверь свою программу и формат вывода по условию.",
+                "thought": "",
+                "retry": "Эта задача уже проверялась." if tries > 1 and result.status != "ok" else "",
+            }
+        elif attempt_id is not None:
             try:
                 ans_review.queue_attempt(
                     attempt_id, session["student_id"], problem, code, payload_out, tries
@@ -1560,7 +1590,7 @@ class Handler(SimpleHTTPRequestHandler):
         )
         payload_out["failed_attempts"] = failed_count
         payload_out["solution_available"] = bool(
-            result.status != "ok" and failed_count >= SOLUTION_UNLOCK_FAILURES and solution_source(problem_id)
+            not restricted and result.status != "ok" and failed_count >= SOLUTION_UNLOCK_FAILURES and solution_source(problem_id)
         )
         payload_out["solution_unlock_after"] = SOLUTION_UNLOCK_FAILURES
         if exam:
@@ -1579,10 +1609,10 @@ class Handler(SimpleHTTPRequestHandler):
             return "Помощник на контрольной недоступен."
         if not session:
             return ""
-        sitting = get_control_sitting(session["student_id"])
-        if sitting and not sitting.get("finished_at"):
+        assessment = active_assessment(session["student_id"])
+        if assessment == "control":
             return "Помощник на контрольной недоступен."
-        if live_exam(session["student_id"]):
+        if assessment == "exam":
             return "Помощник на зачёте недоступен."
         return ""
 
