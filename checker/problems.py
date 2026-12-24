@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import astuple
 from functools import lru_cache
 from pathlib import Path
 
@@ -40,6 +41,39 @@ def all_problems() -> list[Problem]:
     return [_load_problem(item) for item in payload]
 
 
+@lru_cache(maxsize=1)
+def _catalog_index() -> tuple[dict[str, Problem], dict[str, tuple[str, ...]]]:
+    """Group identical assignments, retaining every original ID for old journals and links."""
+    by_id = {}
+    groups = {}
+    for problem in all_problems():
+        by_id[problem.id] = problem
+        key = (
+            problem.topic, problem.statement, problem.input_format, problem.output_format,
+            tuple(problem.files), tuple(map(astuple, problem.tests)),
+        )
+        groups.setdefault(key, []).append(problem.id)
+    families = {}
+    for ids in groups.values():
+        members = tuple(ids)
+        for problem_id in ids:
+            families[problem_id] = members
+    return by_id, families
+
+
+def equivalent_ids(problem_id: str) -> tuple[str, ...]:
+    return _catalog_index()[1].get(problem_id, (problem_id,))
+
+
+def canonical_id(problem_id: str) -> str:
+    return equivalent_ids(problem_id)[0]
+
+
+@lru_cache(maxsize=1)
+def distinct_problems() -> tuple[Problem, ...]:
+    return tuple(p for p in all_problems() if p.id == canonical_id(p.id))
+
+
 def list_summaries() -> list[dict]:
     return [
         {
@@ -48,8 +82,9 @@ def list_summaries() -> list[dict]:
             "level": problem.level,
             "topic": problem.topic,
             "author_created": problem.author_created,
+            "aliases": list(equivalent_ids(problem.id)[1:]),
         }
-        for problem in all_problems()
+        for problem in distinct_problems()
     ]
 
 
@@ -62,7 +97,6 @@ def list_topics() -> list[str]:
 
 
 def get_problem(problem_id: str) -> Problem:
-    for problem in all_problems():
-        if problem.id == problem_id:
-            return problem
-    raise KeyError(problem_id)
+    if not isinstance(problem_id, str):
+        raise KeyError(problem_id)
+    return _catalog_index()[0][problem_id]

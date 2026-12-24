@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import hmac
@@ -1092,7 +1093,9 @@ def papers_text(records: list[dict]) -> str:
             right = expected_answer(row)
             if right:
                 lines.append("Верный ответ: " + right)
-            if row.get("needs_code"):
+            if row.get("code_issue") == "syntax":
+                lines.append("Не засчитано, ошибка синтаксиса")
+            elif row.get("needs_code"):
                 lines.append("Не засчитано, нет кода")
             else:
                 lines.append("Верно" if row.get("ok") else "Неверно")
@@ -1172,14 +1175,23 @@ def resume_variant(student_id: str, token: str) -> dict:
     }
 
 
-def solution_code_present(code: object) -> bool:
-    """A comment-only draft does not count as a solution."""
-    if not isinstance(code, str):
-        return False
-    for line in code.splitlines():
-        if line.split("#", 1)[0].strip():
-            return True
-    return False
+def _code_issue(code: object) -> str:
+    """Validate a draft without running it. The score still depends on the answer."""
+    if not isinstance(code, str) or not code.strip():
+        return "missing"
+    try:
+        tree = ast.parse(code)
+        # Parsing alone accepts e.g. a return outside a function.
+        compile(tree, "<контрольная>", "exec", dont_inherit=True)
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return "syntax"
+    for node in tree.body:
+        if isinstance(node, ast.Pass):
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, (ast.Constant, ast.Name)):
+            continue
+        return ""
+    return "missing"
 
 
 def _answer_was_entered(value: object) -> bool:
@@ -1198,7 +1210,8 @@ def reject_bare_answers(result: dict, given: object, drafts: object) -> dict:
     for item in result["results"]:
         draft = bag.get(item["id"])
         code = draft.get("code") if isinstance(draft, dict) else ""
-        if solution_code_present(code):
+        issue = _code_issue(code)
+        if not issue:
             if item["ok"]:
                 correct += 1
             continue
@@ -1207,6 +1220,7 @@ def reject_bare_answers(result: dict, given: object, drafts: object) -> dict:
             item["parts"] = [False] * len(item["parts"])
         if _answer_was_entered(answers.get(item["id"], "")):
             item["needs_code"] = True
+            item["code_issue"] = issue
     total = int(result["total"])
     percent = (correct * 100) // total if total else 0
     result["score"] = correct

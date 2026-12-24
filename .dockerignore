@@ -6,3 +6,14 @@ venv
 tests
 README.md
 PythonProject1
+secrets/
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+ege2027kp/

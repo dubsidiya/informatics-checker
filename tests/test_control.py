@@ -161,6 +161,19 @@ class ControlBankTests(unittest.TestCase):
         self.assertTrue(missed["needs_code"])
         self.assertFalse(missed["ok"])
 
+    def test_invalid_python_does_not_count_even_with_the_right_answer(self):
+        variant = new_variant("syntax")
+        answers = {task["id"]: BY_ID[task["id"]]["answer"] for task in variant["tasks"]}
+        for code, issue in [("if (", "syntax"), ("return 42", "syntax"), ("pass", "missing"),
+                            ("# only a comment", "missing"), ("42", "missing")]:
+            with self.subTest(code=code):
+                result = grade_variant("syntax", variant["token"], answers)
+                drafts = {key: {"code": code} for key in answers}
+                checked = reject_bare_answers(result, answers, drafts)
+                self.assertEqual(checked["score"], 0)
+                self.assertTrue(all(row["code_issue"] == issue for row in checked["results"]))
+                self.assertTrue(all(not any(row.get("parts", [])) for row in checked["results"]))
+
     def test_late_body_loses_to_the_saved_draft(self):
         from checker.control import answers_on_time, clean_progress
 
@@ -409,37 +422,38 @@ class ControlApiTests(unittest.TestCase):
         finally:
             os.environ.pop("CHECKER_CONTROL_SECONDS", None)
 
-    def test_same_browser_keeps_the_paper_under_a_new_name(self):
-        status, headers, session = self._request("POST", "/api/student/register", {"student": "Первый ученик", "password": "test-pass"})
+    def test_same_browser_isolates_control_papers_by_account(self):
+        def register(name):
+            status, headers, session = self._request(
+                "POST", "/api/student/register", {"student": name, "password": "test-pass"}
+            )
+            self.assertEqual(status, 200)
+            # Old deployments may still have the shared browser cookie.
+            return self._cookie(headers, "student") + "; control_client=" + "a" * 24, session["csrf"]
+
+        first_user = register("Первый ученик")
+        status, _, first = self._request("POST", "/api/control/start", {}, *first_user)
         self.assertEqual(status, 200)
-        cookie = self._cookie(headers, "student")
-        status, start_headers, first = self._request("POST", "/api/control/start", {}, cookie, session["csrf"])
+        task = first["tasks"][0]["id"]
+        payload = {"token": first["token"], "answers": {task: "777"}, "savedAt": 5}
+        status, _, saved = self._request("POST", "/api/control/progress", payload, *first_user)
+        self.assertTrue(saved["ok"])
+
+        second_user = register("Второй ученик")
+        status, _, second = self._request("POST", "/api/control/start", {}, *second_user)
         self.assertEqual(status, 200)
-        client = self._cookie(start_headers, "control_client")
-        self.assertTrue(client.startswith("control_client="))
-        status, headers, other = self._request("POST", "/api/student/register", {"student": "Второй ученик", "password": "test-pass"})
-        self.assertEqual(status, 200)
-        renamed = self._cookie(headers, "student") + "; " + client
-        status, _, second = self._request(
-            "POST", "/api/control/start", {"restart": True}, renamed, other["csrf"]
+        self.assertNotEqual(second["token"], first["token"])
+        self.assertNotIn("777", json.dumps(second.get("progress")))
+        for route in ("grade", "resume"):
+            status, _, _ = self._request("POST", "/api/control/" + route, payload, *second_user)
+            self.assertEqual(status, 400)
+        status, _, rejected = self._request(
+            "POST", "/api/control/progress", dict(payload, answers={task: "0"}), *second_user
         )
-        self.assertEqual(status, 200)
-        self.assertEqual(second["token"], first["token"])
-        self.assertNotIn("finished", second)
-        status, _, graded = self._request(
-            "POST",
-            "/api/control/grade",
-            {"token": first["token"], "answers": {first["tasks"][0]["id"]: "0"}},
-            renamed,
-            other["csrf"],
-        )
-        self.assertEqual(status, 200)
-        status, login_headers, login = self._request("POST", "/api/teacher/login", {"pin": "test-teacher-pin"})
-        teacher = self._cookie(login_headers, "teacher")
-        status, _, summary = self._request("GET", "/api/teacher/summary", cookie=teacher, csrf=login["csrf"])
-        names = [item["student"] for item in summary["controls"]["latest"]]
-        self.assertIn("Первый ученик", names)
-        self.assertNotIn("Второй ученик", names)
+        self.assertFalse(rejected["ok"])
+        status, _, restored = self._request("POST", "/api/control/start", {"restart": True}, *first_user)
+        self.assertEqual(restored["token"], first["token"])
+        self.assertEqual(restored["progress"]["answers"][task], "777")
 
     def test_answers_after_the_deadline_stay_as_saved(self):
         import sqlite3
@@ -448,8 +462,8 @@ class ControlApiTests(unittest.TestCase):
         status, headers, session = self._request("POST", "/api/student/register", {"student": "Опоздавший", "password": "test-pass"})
         cookie = self._cookie(headers, "student")
         csrf = session["csrf"]
-        status, start_headers, variant = self._request("POST", "/api/control/start", {}, cookie, csrf)
-        bound = cookie + "; " + self._cookie(start_headers, "control_client")
+        status, _, variant = self._request("POST", "/api/control/start", {}, cookie, csrf)
+        bound = cookie
         task_id = variant["tasks"][0]["id"]
         status, _, saved = self._request(
             "POST",

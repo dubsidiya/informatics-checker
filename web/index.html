@@ -7,7 +7,7 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261222bank">
+  <link rel="stylesheet" href="/static/style.css?v=20261224class">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -58,20 +58,20 @@
     <div id="onboard" class="onboard hidden">
       <div>
         <p class="eyebrow">Как работать на уроке</p>
-        <p>Войди в аккаунт, выбери тему слева и нажми «Проверить». Если ошибка — читай заголовок и «Что сделать».</p>
+        <p>Выбери тему, напиши программу и нажми «Проверить». Если тест не пройдёт, открой разбор ошибки.</p>
       </div>
       <button id="onboard-ok" type="button" class="ghost-btn">Понятно</button>
     </div>
 
     <div id="exam-bar" class="exam-bar hidden">
       <div>
-        <p class="eyebrow">Зачёт · 8 задач темы</p>
+        <p class="eyebrow">Зачёт · 8 задач</p>
         <h2 id="exam-heading">Экзамен</h2>
         <p id="exam-status" class="muted" aria-live="polite"></p>
       </div>
       <div class="exam-actions">
         <button id="exam-skip" type="button" class="ghost-btn">Пропустить</button>
-        <button id="exam-exit" type="button" class="ghost-btn">Выйти</button>
+        <button id="exam-exit" type="button" class="ghost-btn">Выйти из зачёта</button>
       </div>
     </div>
 
@@ -85,12 +85,14 @@
       </div>
       <div id="progress-recommendations" class="progress-recommendations"></div>
     </section>
-    <div class="filters">
+    <div class="filters practice-only">
+      <label class="filter-label" for="topic-filters">Тема
+        <select id="topic-filters"></select>
+      </label>
+      <label class="filter-label" for="task-search">Найти задачу
+        <input id="task-search" class="task-search" type="search" placeholder="Название, №17 или 17.243">
+      </label>
       <div>
-        <p class="filter-label" id="topic-label">Тема</p>
-        <div id="topic-filters" class="chips" role="group" aria-labelledby="topic-label"></div>
-      </div>
-      <div class="practice-only">
         <p class="filter-label" id="level-label">Уровень</p>
         <div id="level-filters" class="chips" role="group" aria-labelledby="level-label"></div>
       </div>
@@ -108,8 +110,6 @@
             <span id="topic-progress-bar"></span>
           </div>
         </div>
-        <label class="task-search-label practice-only" for="task-search">Найти задачу</label>
-        <input id="task-search" class="task-search practice-only" type="search" placeholder="Найти задачу" autocomplete="off">
         <label class="quiet-check practice-only"><input id="hide-solved" type="checkbox"> Скрыть сданные</label>
         <button id="repeat-errors" type="button" class="ghost-btn practice-only">Повторить ошибки</button>
         <button id="start-exam" type="button" class="exam-start">Начать зачёт · 8 задач</button>
@@ -118,13 +118,6 @@
 
       <section class="panel brief">
         <p id="level" class="level"></p>
-        <details id="coach" class="coach">
-          <summary id="coach-title">Как решать эту тему</summary>
-          <p id="coach-what"></p>
-          <ol id="coach-steps"></ol>
-          <p id="coach-watch" class="muted"></p>
-        </details>
-        <section id="mistake-guide" class="mistake-guide" aria-labelledby="mistake-guide-title"></section>
         <h2 id="title">Загрузка…</h2>
         <details id="statement-fold" open>
           <summary>Условие</summary>
@@ -144,6 +137,13 @@
           <h3>Примеры</h3>
           <div id="examples" class="examples"></div>
         </details>
+        <details id="coach" class="coach">
+          <summary id="coach-title">Как решать эту тему</summary>
+          <p id="coach-what"></p>
+          <ol id="coach-steps"></ol>
+          <p id="coach-watch" class="muted"></p>
+        </details>
+        <details id="mistake-guide" class="mistake-guide"></details>
       </section>
 
       <div class="work-column">
@@ -192,7 +192,7 @@
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/student-auth.js?v=20261219acc2"></script>
-  <script src="/static/app.js?v=20261222bank"></script>
+  <script src="/static/student-auth.js?v=20261224class"></script>
+  <script src="/static/app.js?v=20261224class"></script>
 </body>
 </html>

@@ -874,7 +874,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
           ? `<pre class="snippet control-code" data-title="${escapeHtml(entry.title || "")}">${escapeHtml(entry.code)}</pre>`
           : `<p class="muted">В редакторе кода не было.</p>`)
         : "";
-      const mark = entry.ok ? "верно" : (entry.needs_code ? "не засчитано, нет кода" : "неверно");
+      const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
       const right = entry.expected
         ? ` · <span class="control-right">верный: ${escapeHtml(entry.expected)}</span>`
         : "";

@@ -19,7 +19,7 @@ from checker.migrations import (
     _normalise_name,
     migrate,
 )
-from checker.problems import all_problems
+from checker.problems import canonical_id, distinct_problems, equivalent_ids
 from checker.runner import set_runner
 
 _LOCK = threading.Lock()
@@ -233,6 +233,7 @@ def record_attempt(
     student_id: str | None = None,
     student_session_id: str | None = None,
     explanation: dict[str, Any] | str | None = None,
+    expected_exam_id: int | None = None,
 ) -> int:
     init_store()
     stamp = float(ts) if ts else time.time()
@@ -241,12 +242,12 @@ def record_attempt(
         conn = _connect()
         sid = student_id or _get_or_create_student(conn, name)
         exam_id = None
-        if sid:
+        if sid and expected_exam_id is not None:
             exam = conn.execute(
                 "SELECT id FROM exams WHERE student_id = ? AND status = 'live' ORDER BY updated DESC LIMIT 1",
                 (sid,),
             ).fetchone()
-            if exam:
+            if exam and expected_exam_id == exam["id"]:
                 exam_id = int(exam["id"])
         row = conn.execute(
             "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
@@ -322,8 +323,9 @@ def list_attempts(
         where.append("student = ?")
         args.append(student)
     if problem_id:
-        where.append("problem_id = ?")
-        args.append(problem_id)
+        ids = equivalent_ids(problem_id)
+        where.append(f"problem_id IN ({','.join('?' for _ in ids)})")
+        args.extend(ids)
     fields = "id, ts, student, problem_id, status, passed, total, message, student_id, explanation_json"
     if include_code:
         fields += ", code"
@@ -412,56 +414,45 @@ def student_progress(student: str, student_id: str | None = None) -> dict[str, A
             ).fetchall()
     problems: dict[str, dict[str, Any]] = {}
     for row in rows:
-        cell = problems.setdefault(row["problem_id"], {"attempts": 0, "fails": 0, "solved": False})
+        cell = problems.setdefault(canonical_id(row["problem_id"]), {"attempts": 0, "fails": 0, "solved": False})
         cell["attempts"] += 1
         if row["status"] == "ok":
             cell["solved"] = True
         else:
             cell["fails"] += 1
     solved = sorted(pid for pid, cell in problems.items() if cell["solved"])
-    views = {str(row["problem_id"]): int(row["n"]) for row in view_rows}
+    views = {}
+    for row in view_rows:
+        pid = canonical_id(row["problem_id"])
+        views[pid] = views.get(pid, 0) + int(row["n"])
     return {"student": name, "solved": solved, "attempts": len(rows), "problems": problems, "solution_views": views}
 
 
-def problem_attempt_count(student: str, problem_id: str, student_id: str | None = None) -> int:
+def _problem_count(student: str, problem_id: str, student_id: str | None, *,
+                   views: bool = False, failures: bool = False) -> int:
     name = clean_student_name(student)
     if (name == "без имени" and student_id is None) or not problem_id:
         return 0
+    ids = equivalent_ids(problem_id)
+    table = "solution_views" if views else "attempts"
+    field = "student_id" if student_id is not None else "student"
+    condition = " AND status != 'ok'" if failures else ""
     init_store()
     with _LOCK:
-        conn = _connect()
-        if student_id is not None:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
-                (student_id, problem_id),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM attempts WHERE student = ? AND problem_id = ?",
-                (name, problem_id),
-            ).fetchone()
-    return int(row["n"] if row else 0)
+        row = _connect().execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {field} = ? "
+            f"AND problem_id IN ({','.join('?' for _ in ids)}){condition}",
+            (student_id if student_id is not None else name, *ids),
+        ).fetchone()
+    return int(row[0])
+
+
+def problem_attempt_count(student: str, problem_id: str, student_id: str | None = None) -> int:
+    return _problem_count(student, problem_id, student_id)
 
 
 def failed_attempt_count(student: str, problem_id: str, student_id: str | None = None) -> int:
-    """Count unsuccessful checks for one student/task, excluding successes."""
-    name = clean_student_name(student)
-    if (name == "без имени" and student_id is None) or not problem_id:
-        return 0
-    init_store()
-    with _LOCK:
-        conn = _connect()
-        if student_id is not None:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM attempts WHERE student_id = ? AND problem_id = ? AND status != 'ok'",
-                (student_id, problem_id),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM attempts WHERE student = ? AND problem_id = ? AND status != 'ok'",
-                (name, problem_id),
-            ).fetchone()
-    return int(row["n"] if row else 0)
+    return _problem_count(student, problem_id, student_id, failures=True)
 
 
 def record_solution_view(
@@ -491,23 +482,7 @@ def record_solution_view(
 
 
 def solution_view_count(student: str, problem_id: str, student_id: str | None = None) -> int:
-    name = clean_student_name(student)
-    if (name == "без имени" and student_id is None) or not problem_id:
-        return 0
-    init_store()
-    with _LOCK:
-        conn = _connect()
-        if student_id is not None:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM solution_views WHERE student_id = ? AND problem_id = ?",
-                (student_id, problem_id),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM solution_views WHERE student = ? AND problem_id = ?",
-                (name, problem_id),
-            ).fetchone()
-    return int(row["n"] if row else 0)
+    return _problem_count(student, problem_id, student_id, views=True)
 
 
 def list_solution_views(limit: int = 200) -> list[dict[str, Any]]:
@@ -609,10 +584,11 @@ def summarize() -> dict[str, Any]:
         )
         bucket["attempts"] += 1
         bucket["last_ts"] = row["ts"]
+        pid = canonical_id(row["problem_id"])
         cell = bucket["problems"].setdefault(
-            row["problem_id"],
+            pid,
             {
-                "problem_id": row["problem_id"],
+                "problem_id": pid,
                 "attempts": 0,
                 "status": row["status"],
                 "passed": row["passed"],
@@ -666,7 +642,7 @@ def summarize() -> dict[str, Any]:
                 }
             )
     stuck.sort(key=lambda item: (-item["attempts"], -item["ts"]))
-    catalog = all_problems()
+    catalog = distinct_problems()
     by_problem = {item.id: item for item in catalog}
     topic_stats: dict[str, dict[str, Any]] = {}
     for item in catalog:
@@ -903,7 +879,7 @@ def exam_board() -> dict[str, Any]:
 
 
 def pick_exam_ids(topic: str, student_id: str, seed: str) -> list[str]:
-    pool = [item for item in all_problems() if item.topic == topic]
+    pool = [item for item in distinct_problems() if item.topic == topic]
     if not pool:
         return []
 
@@ -932,22 +908,17 @@ def pick_exam_ids(topic: str, student_id: str, seed: str) -> list[str]:
     return [item.id for item in picked[:8]]
 
 
-def _exam_counts(conn: sqlite3.Connection, exam: sqlite3.Row) -> tuple[int, int, int]:
-    ids = json.loads(exam["problem_ids"] or "[]")
-    skipped = json.loads(exam["skipped_ids"] or "[]") if "skipped_ids" in exam.keys() else []
-    ids = [str(item) for item in ids]
-    skipped = [str(item) for item in skipped]
-    solved = 0
-    if exam["student_id"] is not None and ids:
-        rows = conn.execute(
-            """
-            SELECT DISTINCT problem_id FROM attempts
-            WHERE student_id = ? AND status = 'ok' AND ts >= ? AND problem_id IN ({})
-            """.format(",".join("?" * len(ids))),
-            [exam["student_id"], exam["ts"], *ids],
-        ).fetchall()
-        solved = len(rows)
-    return solved, len(set(skipped) & set(ids)), len(ids)
+def _exam_progress(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    exam = _exam_row(row)
+    solved = {item[0] for item in conn.execute(
+        "SELECT DISTINCT problem_id FROM attempts WHERE exam_id = ? AND student_id = ? AND status = 'ok'",
+        (row["id"], row["student_id"]),
+    )}
+    ids = exam["problem_ids"]
+    exam["solved_ids"] = [pid for pid in ids if pid in solved]
+    exam["skipped_ids"] = [pid for pid in ids if pid in exam["skipped_ids"] and pid not in solved]
+    exam.update(solved=len(exam["solved_ids"]), skipped=len(exam["skipped_ids"]), total=len(ids))
+    return exam
 
 
 def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, student_id: str | None = None) -> dict[str, Any]:
@@ -966,17 +937,7 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
             (sid,),
         ).fetchone()
         if live and live["topic"] == topic_name:
-            solved, skipped_n, total = _exam_counts(conn, live)
-            conn.execute(
-                "UPDATE exams SET solved = ?, skipped = ?, total = ?, updated = ? WHERE id = ?",
-                (solved, skipped_n, total, now, live["id"]),
-            )
-            conn.commit()
-            fresh = conn.execute(
-                "SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated FROM exams WHERE id = ?",
-                (live["id"],),
-            ).fetchone()
-            return _exam_row(fresh)
+            return _exam_progress(conn, live)
         conn.execute(
             "UPDATE exams SET status = 'left', updated = ?, finished_at = ? WHERE student_id = ? AND status = 'live'",
             (now, now, sid),
@@ -1002,6 +963,7 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
         "topic": topic_name,
         "status": "live",
         "solved": 0,
+        "solved_ids": [],
         "total": len(ids),
         "skipped": 0,
         "problem_ids": ids,
@@ -1018,6 +980,7 @@ def update_exam(
     status: str | None = None,
     student_id: str | None = None,
     skip_problem: str | None = None,
+    exam_id: int | None = None,
 ) -> dict[str, Any] | None:
     name = clean_student_name(student)
     if name == "без имени" and student_id is None:
@@ -1048,32 +1011,28 @@ def update_exam(
                 """,
                 (name,),
             ).fetchone()
-        if not row:
+        if not row or (exam_id is not None and row["id"] != exam_id):
             return None
-        skipped_ids = json.loads(row["skipped_ids"] or "[]")
-        ids = [str(item) for item in json.loads(row["problem_ids"] or "[]")]
-        if skip_problem and skip_problem in ids and skip_problem not in skipped_ids:
-            skipped_ids.append(skip_problem)
+        exam = _exam_progress(conn, row)
+        if (skip_problem in exam["problem_ids"] and skip_problem not in exam["solved_ids"]
+                and skip_problem not in exam["skipped_ids"]):
+            exam["skipped_ids"].append(skip_problem)
+            exam["skipped"] += 1
         new_status = status if status in {"live", "done", "left"} else row["status"]
-        solved_n, skipped_n, total_n = _exam_counts(conn, row)
-        skipped_n = len(set(skipped_ids) & set(ids))
-        if new_status == "live" and total_n and solved_n >= total_n:
+        if new_status == "live" and exam["total"] and exam["solved"] == exam["total"]:
             new_status = "done"
-        finished_at = now if new_status in {"done", "left"} else None
+        exam.update(status=new_status, updated=now)
         conn.execute(
             """
             UPDATE exams
-            SET solved = ?, skipped = ?, total = ?, status = ?, updated = ?, skipped_ids = ?, finished_at = COALESCE(?, finished_at)
+            SET solved = ?, skipped = ?, total = ?, status = ?, updated = ?, skipped_ids = ?, finished_at = ?
             WHERE id = ?
             """,
-            (solved_n, skipped_n, total_n, new_status, now, json.dumps(skipped_ids, ensure_ascii=False), finished_at, row["id"]),
+            (exam["solved"], exam["skipped"], exam["total"], new_status, now,
+             json.dumps(exam["skipped_ids"]), now if new_status != "live" else None, row["id"]),
         )
         conn.commit()
-        fresh = conn.execute(
-            "SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated FROM exams WHERE id = ?",
-            (row["id"],),
-        ).fetchone()
-    return _exam_row(fresh) if fresh else None
+        return exam
 
 
 def live_exam(student_id: str) -> dict[str, Any] | None:
@@ -1091,17 +1050,7 @@ def live_exam(student_id: str) -> dict[str, Any] | None:
         ).fetchone()
         if not row:
             return None
-        solved_n, skipped_n, total_n = _exam_counts(conn, row)
-        conn.execute(
-            "UPDATE exams SET solved = ?, skipped = ?, total = ?, updated = ? WHERE id = ?",
-            (solved_n, skipped_n, total_n, time.time(), row["id"]),
-        )
-        conn.commit()
-        fresh = conn.execute(
-            "SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated FROM exams WHERE id = ?",
-            (row["id"],),
-        ).fetchone()
-    return _exam_row(fresh) if fresh else None
+        return _exam_progress(conn, row)
 
 
 PASSWORD_MIN = 4
@@ -1740,27 +1689,6 @@ def student_display_name(student_id: str) -> str:
         conn = _connect()
         row = conn.execute("SELECT display_name FROM students WHERE id = ?", (student_id,)).fetchone()
     return str(row["display_name"]) if row else ""
-
-
-def get_control_sitting_by_client(client_key: str) -> dict[str, Any] | None:
-    if not client_key:
-        return None
-    init_store()
-    with _LOCK:
-        conn = _connect()
-        row = conn.execute(
-            """
-            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
-            FROM control_sittings
-            WHERE client_key = ?
-            ORDER BY (finished_at IS NULL) DESC, started DESC
-            LIMIT 1
-            """,
-            (client_key,),
-        ).fetchone()
-    if not row:
-        return None
-    return dict(row)
 
 
 def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:

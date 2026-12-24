@@ -168,7 +168,7 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: 
 
 .name-field input.missing {
   border-color: var(--bad);
-  background: #fff6f5;
+  background: var(--surface);
 }
 
 .task-search {
@@ -252,11 +252,38 @@ textarea:focus-visible,
 
 .filters {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(210px, 1fr) minmax(220px, 1.2fr) auto;
+  align-items: end;
   gap: 16px;
   margin-bottom: 16px;
 }
-
+.filters label.filter-label { margin: 0; min-width: 0; }
+.filters select, .filters .task-search {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  font: 15px var(--sans);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.filters .chips { min-height: 38px; }
+.editor-bar h2 { white-space: nowrap; margin: 0; }
+.progress-card.hidden { display: none; }
+.progress-card > div { min-width: 0; }
+.progress-card .ghost-btn { margin-top: 8px; }
+@media (max-width: 820px) {
+  .progress-card { flex-direction: column; }
+  .progress-card .progress-recommendations { justify-content: flex-start; }
+  .progress-task { flex: 1; }
+  .account-fields label, .account-fields input { min-width: 0; width: 100%; }
+}
 .filter-label {
   margin: 0 0 8px;
   font-size: 12px;
@@ -303,6 +330,7 @@ textarea:focus-visible,
 
 .tasks-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
@@ -821,7 +849,7 @@ body.editor-full .CodeMirror {
   align-items: center;
   margin-bottom: 16px;
   background: var(--info-bg);
-  border-color: #c5d7ea;
+  border-color: var(--line);
 }
 .progress-card h2 { margin-bottom: 4px; }
 .progress-recommendations {
@@ -936,7 +964,7 @@ body.editor-full .CodeMirror {
 }
 .exam-start:disabled { opacity: 0.6; cursor: default; }
 body.exam-on .practice-only { display: none !important; }
-body.exam-on .filters { grid-template-columns: 1fr; }
+body.exam-on .filters { display: none; }
 body.exam-on .editor-keys { display: none; }
 
 .onboard {
@@ -966,7 +994,7 @@ body.exam-on .onboard { display: none !important; }
 }
 .coach p, .coach ol { margin: 8px 0 0; }
 .coach ol { padding-left: 18px; }
-body.exam-on .coach { background: var(--info-bg); }
+body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .task-list button.skipped small { color: var(--muted); }
 .task-list button.stuck { box-shadow: inset 3px 0 0 var(--bad); }
 .classroom-strip {
@@ -1079,7 +1107,7 @@ body.exam-on .coach { background: var(--info-bg); }
   border-radius: 10px;
   background: var(--surface);
 }
-.mistake-guide h3 { margin: 0 0 8px; font-size: 15px; }
+.mistake-guide summary { cursor: pointer; font-weight: 650; }
 .mistake-guide ul { margin: 0; padding-left: 18px; }
 .mistake-guide li { margin: 6px 0; }
 .mistake-guide li span { display: block; color: var(--muted); font-size: 13px; }
@@ -1182,13 +1210,13 @@ body.exam-on .coach { background: var(--info-bg); }
   .layout { grid-template-columns: minmax(240px, 1fr) minmax(340px, 1.2fr); }
   .tasks { grid-column: 1 / -1; }
   .task-list { flex-direction: row; flex-wrap: wrap; max-height: 220px; }
-  .grid-2, .meta, .example, .filters, .stats { grid-template-columns: 1fr; }
+  .grid-2, .meta, .example, .stats { grid-template-columns: 1fr; }
   .teacher-page .stats { grid-template-columns: repeat(2, 1fr); }
   .top { flex-direction: column; align-items: start; }
 }
 
 @media (max-width: 820px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout, .filters { grid-template-columns: minmax(0, 1fr); }
   .editor-keys ul { columns: 1; }
   .editor-wrap .CodeMirror { min-height: 200px; height: 240px; }
   .page { padding: 16px 12px 80px; }
@@ -1265,6 +1293,7 @@ body.exam-on .coach { background: var(--info-bg); }
 .control-submit button:disabled { opacity: 0.55; cursor: wait; }
 .control-list { display: flex; flex-direction: column; gap: 14px; }
 .control-workspace { display: flex; flex-direction: column; gap: 14px; }
+.control-workspace.hidden { display: none; }
 .control-switch-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
 .control-switch { display: flex; flex-wrap: wrap; gap: 8px; }
 .control-clock {

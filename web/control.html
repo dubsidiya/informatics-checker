@@ -6,7 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261219acc1">
+  <link rel="stylesheet" href="/static/style.css?v=20261224class">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -54,7 +54,7 @@
       </form>
       <section class="panel control-intro">
         <p>Вариант — 10 задач, каждая в своём окне. Код справа можно запускать сколько угодно: это черновик, как в песочнице.</p>
-        <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. В зачёт идёт поле ответа, но без кода в редакторе оно не принимается. Сдал — от 80%.</p>
+        <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. Для зачёта нужны верный ответ и код Python без синтаксических ошибок. Проходной балл — 80%.</p>
         <div class="control-actions">
           <button id="start" type="button">Собрать вариант</button>
         </div>
@@ -73,10 +73,10 @@
           <section id="task-view" class="panel control-task"></section>
           <section class="panel control-lab">
             <div class="editor-bar">
-              <h2>Код для себя</h2>
+              <h2>Код решения</h2>
               <button id="run" type="button">Запустить</button>
             </div>
-            <p class="muted">Правильность смотрит поле ответа. Без кода в этом редакторе ответ не засчитывается. Учитель увидит и ответ, и код.</p>
+            <p class="muted">Запусти код перед сдачей и перенеси результат в поле ответа. Учитель увидит ответ и программу.</p>
             <textarea id="code" spellcheck="false" autocomplete="off"></textarea>
             <label class="control-field">Ввод для input()
               <textarea id="stdin" class="plain-input" placeholder="Если программа читает input()"></textarea>
@@ -119,7 +119,7 @@
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
   <script src="/vendor/codemirror/addon/search/search.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/student-auth.js?v=20261219acc2"></script>
-  <script src="/static/control.js?v=20261219acc1"></script>
+  <script src="/static/student-auth.js?v=20261224class"></script>
+  <script src="/static/control.js?v=20261224class"></script>
 </body>
 </html>

@@ -78,6 +78,8 @@ def _answer_text(task: dict, raw: object) -> str:
 
 
 def _mark_text(task: dict, item: dict) -> str:
+    if item.get("code_issue") == "syntax":
+        return "Не засчитано, ошибка синтаксиса"
     if item.get("needs_code"):
         return "Не засчитано, нет кода"
     parts = item.get("parts")

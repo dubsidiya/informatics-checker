@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from checker.models import Problem
-from checker.problems import all_problems
+from checker.problems import distinct_problems
 
 DEFAULT = {
     "title": "Как решать",
@@ -406,7 +406,7 @@ def problem_coaching(problem: Problem) -> dict:
 def list_topic_cards() -> list[dict]:
     counts: dict[str, int] = {}
     order: list[str] = []
-    for problem in all_problems():
+    for problem in distinct_problems():
         counts[problem.topic] = counts.get(problem.topic, 0) + 1
         if problem.topic not in order:
             order.append(problem.topic)
@@ -415,7 +415,7 @@ def list_topic_cards() -> list[dict]:
         card = topic_brief(name)
         card["count"] = counts[name]
         card["author_count"] = sum(
-            1 for problem in all_problems() if problem.topic == name and problem.author_created
+            1 for problem in distinct_problems() if problem.topic == name and problem.author_created
         )
         cards.append(card)
     return cards

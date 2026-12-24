@@ -19,7 +19,7 @@ const els = {
   handIn: document.getElementById("hand-in"),
 };
 
-const TOKEN_KEY = "control-token";
+let tokenKey = "";
 const PY_WORDS = ["False", "None", "True", "and", "as", "assert", "break", "class", "continue", "def", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "abs", "all", "any", "bin", "bool", "dict", "enumerate", "filter", "float", "input", "int", "len", "list", "map", "max", "min", "open", "ord", "pow", "print", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip"];
 
 let csrf = "";
@@ -299,9 +299,9 @@ function ensureEditor() {
 
 function starter(task) {
   if (task.file) {
-    return `# Черновик. На оценку не влияет.\n# Файл задачи уже лежит рядом: open("${task.file}")\n\n`;
+    return `# Напиши решение на Python.\n# Файл задачи уже лежит рядом: open("${task.file}")\n\n`;
   }
-  return "# Черновик. На оценку не влияет.\n\n";
+  return "# Напиши решение на Python.\n\n";
 }
 
 function rememberDraft() {
@@ -315,6 +315,7 @@ function applyDraft(task) {
   const saved = drafts[task.id] || {};
   silent = true;
   editor.setValue(typeof saved.code === "string" ? saved.code : starter(task));
+  editor.clearHistory();
   silent = false;
   els.stdin.value = typeof saved.stdin === "string" ? saved.stdin : "";
   els.output.textContent = "Здесь появится вывод программы.";
@@ -360,6 +361,7 @@ function renderTask() {
   const mark = marks[task.id];
   const taskOk = mark && mark.ok === true;
   const taskBad = mark && mark.ok === false;
+  const reason = mark?.code_issue === "syntax" ? "Ошибка синтаксиса" : mark?.needs_code ? "Нужен код" : "Неверно";
   const file = task.file
     ? `<p><a href="/api/control/file/${encodeURIComponent(task.file)}" download="${escapeHtml(task.file)}">Скачать файл к задаче</a></p>`
     : "";
@@ -369,7 +371,7 @@ function renderTask() {
       const partOk = mark && Array.isArray(mark.parts) ? mark.parts[index] : null;
       const state = partOk === true ? " is-right" : partOk === false ? " is-wrong" : "";
       const value = saved && typeof saved === "object" ? saved[part.key] || "" : "";
-      const partMark = partOk === true ? "Верно" : partOk === false ? (mark && mark.needs_code ? "Нужен код" : "Неверно") : "";
+      const partMark = partOk === true ? "Верно" : partOk === false ? reason : "";
       return `<label class="control-field${state}">
         <span>${escapeHtml(part.label)}. ${escapeHtml(part.hint)}</span>
         <div class="control-prompt">${escapeHtml(part.prompt)}</div>
@@ -380,7 +382,7 @@ function renderTask() {
     : `<label class="control-field${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}">
         <span>${escapeHtml(task.hint)}. Это поле идёт в зачёт</span>
         <input name="${escapeHtml(task.id)}" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="${escapeHtml(typeof saved === "string" ? saved : "")}"${locked ? " disabled" : ""}>
-        <p class="control-mark"${mark ? "" : " hidden"}>${taskOk ? "Верно" : (mark && mark.needs_code ? "Нужен код" : "Неверно")}</p>
+        <p class="control-mark"${mark ? "" : " hidden"}>${taskOk ? "Верно" : reason}</p>
       </label>`;
   els.taskView.className = `panel control-task${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}`;
   els.taskView.innerHTML = `
@@ -425,7 +427,7 @@ function showScore(data) {
         <p><span>Балл</span><strong>${data.score} из ${data.total}</strong></p>
         <p><span>Верных задач</span><strong>${data.percent}%</strong></p>
       </div>
-      <p class="muted">${data.expired ? "Время вышло, работа проверена." : "Зачёт ставится от 80%. Код в редакторе в балл не входит."}</p>`;
+      <p class="muted">${data.expired ? "Время вышло, работа проверена." : "Зачёт ставится от 80%. Для каждого ответа нужен код без синтаксических ошибок."}</p>`;
 }
 
 function showVariant(data) {
@@ -442,7 +444,7 @@ function showVariant(data) {
     finished = false;
     locked = false;
   }
-  localStorage.setItem(TOKEN_KEY, token);
+  localStorage.setItem(tokenKey, token);
   els.paper.classList.remove("hidden");
   ensureEditor();
   if (data.finished && Array.isArray(data.results)) {
@@ -463,7 +465,7 @@ function showVariant(data) {
   els.start.textContent = "Собрать вариант";
   renderTask();
   armTimer(data);
-  setStatus("4 часа с запуска. Код можно запускать сколько угодно. Ответ без кода в редакторе не засчитывается.");
+  setStatus("4 часа с запуска. Код можно запускать сколько угодно. Проверь синтаксис перед сдачей.");
   if (data.expired || remainingMs() <= 0) finishByTimer();
 }
 
@@ -472,7 +474,7 @@ async function loadVariant(fresh, restart) {
   els.start.disabled = true;
   setStatus(fresh ? "Собираю вариант…" : "Открываю вариант…");
   const path = fresh ? "/api/control/start" : "/api/control/resume";
-  const body = fresh ? { restart: Boolean(restart) } : { token: localStorage.getItem(TOKEN_KEY) || "" };
+  const body = fresh ? { restart: Boolean(restart) } : { token: localStorage.getItem(tokenKey) || "" };
   try {
     const response = await fetch(path, {
       method: "POST",
@@ -481,7 +483,7 @@ async function loadVariant(fresh, restart) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (!fresh) localStorage.removeItem(TOKEN_KEY);
+      if (!fresh) localStorage.removeItem(tokenKey);
       setStatus(data.detail || "Не удалось собрать вариант.");
       return;
     }
@@ -801,16 +803,18 @@ fetch("/api/site")
   .catch(() => {});
 
 csrf = readCookie("student_csrf");
+window.addEventListener("beforestudentlogout", flushProgress);
+window.addEventListener("accountreset", () => {
+  allowLeave = true;
+  locked = true;
+  clearTimeout(progressTimer);
+  stopClock();
+  runAbort?.abort();
+});
 window.addEventListener("pagehide", flushProgress);
 (async () => {
-  if (window.studentAccount) await window.studentAccount.ready;
-  if (window.studentAccount) {
-    window.studentAccount.onChange((next) => {
-      csrf = next.ok ? (next.csrf || readCookie("student_csrf")) : "";
-      if (next.ok && localStorage.getItem(TOKEN_KEY)) loadVariant(false, false);
-    });
-  }
-  if (window.studentAccount && window.studentAccount.loggedIn() && localStorage.getItem(TOKEN_KEY)) {
-    loadVariant(false, false);
-  }
+  const me = await window.studentAccount.ready;
+  if (!me?.ok) return;
+  tokenKey = "control-token:" + me.student_id;
+  if (localStorage.getItem(tokenKey)) loadVariant(false, false);
 })();

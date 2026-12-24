@@ -139,11 +139,11 @@ def main():
     status, _, exam = request(
         "POST",
         "/api/exam",
-        {"action": "start", "topic": "?????"},
+        {"action": "start", "topic": "ввод-вывод"},
         cookie=student_cookie,
         csrf=student_csrf,
     )
-    check("exam starts", status == 200 and exam.get("status") == "live", json.dumps(exam)[:200])
+    check("exam starts", status == 200 and exam.get("status") == "live" and exam.get("total") == 8 and exam.get("solved_ids") == [], json.dumps(exam)[:200])
     status, _, exam = request(
         "POST",
         "/api/exam",

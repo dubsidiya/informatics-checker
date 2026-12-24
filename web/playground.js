@@ -65,9 +65,23 @@ const upload = document.getElementById("upload");
 const fileName = document.getElementById("file-name");
 const output = document.getElementById("output");
 const run = document.getElementById("run");
-const saved = localStorage.getItem("playground-code");
-if (saved) code.setValue(saved);
-code.on("change", () => localStorage.setItem("playground-code", code.getValue()));
+// The public playground stays usable without sharing the last visitor's code.
+const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
+if (accountChannel) accountChannel.onmessage = () => location.reload();
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});
+const initialCode = code.getValue();
+fetch("/api/student/me").then((response) => response.json()).then((me) => {
+  if (!me.ok || !me.student_id) return;
+  const key = `student:${me.student_id}:playground`;
+  const saved = localStorage.getItem(key);
+  if (saved && code.getValue() === initialCode) {
+    code.setValue(saved);
+    code.clearHistory();
+  }
+  code.on("change", () => localStorage.setItem(key, code.getValue()));
+}).catch(() => { /* An offline editor still works without autosave. */ });
 
 upload.addEventListener("change", () => {
   const file = upload.files && upload.files[0];

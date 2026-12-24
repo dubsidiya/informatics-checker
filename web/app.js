@@ -72,7 +72,10 @@ let hideSolved = false;
 let repeatErrorsMode = false;
 let editor = null;
 let openGen = 0;
-let progressTimer = 0;
+let studentId = "";
+let examId = null;
+let examSolved = new Set();
+const aliases = new Map();
 let examMode = false;
 let examTopic = "";
 let examIds = [];
@@ -177,26 +180,22 @@ function csrfHeaders(extra) {
   return headers;
 }
 
-function studentName() {
-  return (els.student.value || "").trim();
-}
-
 function solvedSet() {
-  return solvedIds;
+  return examMode ? examSolved : solvedIds;
 }
 
-function markSolved(id) {
-  solvedIds.add(id);
+const guestDrafts = new Map();
+
+function workspaceKey(owner = studentId) {
+  return `student:${owner}:${examMode ? "exam:" + examId : "practice"}`;
 }
 
-function codeKey(id, name) {
-  return `draft:${name ?? (studentName() || "_")}:${id}`;
+function codeKey(id, owner = studentId) {
+  return `${workspaceKey(owner)}:draft:${id}`;
 }
 
 function loadSavedCode(id) {
-  return localStorage.getItem(codeKey(id))
-    || localStorage.getItem(codeKey(id, "_"))
-    || "";
+  return studentId ? localStorage.getItem(codeKey(id)) : guestDrafts.get(id);
 }
 
 function getCode() {
@@ -206,6 +205,7 @@ function getCode() {
 function setCode(value) {
   if (editor) {
     editor.setValue(value);
+    editor.clearHistory();
     editor.refresh();
   } else {
     els.code.value = value;
@@ -213,9 +213,29 @@ function setCode(value) {
 }
 
 function persistCode() {
-  if (!currentId) return;
-  localStorage.setItem(codeKey(currentId), getCode());
+  if (currentProblem?.id !== currentId || !currentId) return;
+  const code = getCode();
+  const reset = code === starterFor(currentProblem);
+  if (!studentId) {
+    if (reset) guestDrafts.delete(currentId);
+    else guestDrafts.set(currentId, code);
+  } else if (reset) localStorage.removeItem(codeKey(currentId));
+  else localStorage.setItem(codeKey(currentId), code);
 }
+
+// Only the tab where the student signed in can offer to keep guest edits.
+window.addEventListener("studentlogin", ({ detail: owner }) => {
+  if (studentId || !owner || examMode) return;
+  persistCode();
+  if (!guestDrafts.size || !confirm("Сохранить черновики из этой вкладки в твоём профиле на этом компьютере?")) return;
+  for (const [id, code] of guestDrafts) {
+    const key = codeKey(id, owner);
+    const old = localStorage.getItem(key);
+    if (!old || old === code || confirm(`Заменить сохранённое решение задачи «${id}» новым черновиком?`)) {
+      localStorage.setItem(key, code);
+    }
+  }
+});
 
 function starterFor(problem) {
   if (examMode) {
@@ -252,7 +272,7 @@ function starterFor(problem) {
 }
 
 function resultKey(id) {
-  return `result:${studentName() || "_"}:${id}`;
+  return `${workspaceKey()}:result:${id}`;
 }
 
 function codeStamp(text) {
@@ -275,7 +295,7 @@ function setResultOpen(open) {
 }
 
 function forgetStaleResult() {
-  if (!currentId) return;
+  if (!currentId || currentProblem?.id !== currentId) return;
   const saved = loadResult(currentId);
   if (!saved || resultMatchesCode(saved)) return;
   localStorage.removeItem(resultKey(currentId));
@@ -296,6 +316,7 @@ function saveResult(id, data) {
 }
 
 function loadResult(id) {
+  if (!studentId) return null;
   try {
     return JSON.parse(localStorage.getItem(resultKey(id)) || "null");
   } catch {
@@ -335,24 +356,8 @@ function renderProgress() {
 }
 
 async function ensureSession() {
-  if (window.studentAccount) await window.studentAccount.ready;
-  if (window.studentAccount && window.studentAccount.loggedIn()) {
-    const current = window.studentAccount.session();
-    sessionName = current.student || "";
-    studentCsrf = window.studentAccount.csrf();
-    if (sessionName) els.student.value = sessionName;
-    return Boolean(sessionName);
-  }
-  const meRes = await fetch("/api/student/me");
-  const me = await meRes.json().catch(() => ({}));
-  if (meRes.ok && me.ok && me.student) {
-    sessionName = me.student;
-    studentCsrf = studentCsrf || readCookie("student_csrf");
-    els.student.value = sessionName;
-    localStorage.setItem("student", sessionName);
-    return true;
-  }
-  return false;
+  await window.studentAccount.ready;
+  return Boolean(studentId && window.studentAccount.loggedIn());
 }
 
 function applyProgress(data) {
@@ -363,21 +368,19 @@ function applyProgress(data) {
 }
 
 function exportMyProgress() {
-  const name = studentName() || "ученик";
+  if (!studentId || examMode) return;
+  const name = sessionName;
   const drafts = {};
-  for (let i = 0; i < localStorage.length; i += 1) {
-    const key = localStorage.key(i);
-    if (key && key.startsWith("draft:")) {
-      const code = localStorage.getItem(key) || "";
-      if (code.trim()) drafts[key] = code;
-    }
+  for (const { id } of problems) {
+    const code = loadSavedCode(id);
+    if (code?.trim()) drafts[id] = code;
   }
   const payload = {
     format: "informatics-checker-progress",
     exported_at: new Date().toISOString(),
     student: name,
     solved: [...solvedIds].sort(),
-    attempts: Object.keys(problemStats).length,
+    attempts: Object.values(problemStats).reduce((sum, item) => sum + item.attempts, 0),
     problems: problemStats,
     drafts,
   };
@@ -395,7 +398,9 @@ function exportMyProgress() {
 }
 
 function renderLearningProgress() {
-  if (!els.progressCard || !studentName()) return;
+  if (!els.progressCard) return;
+  els.progressCard.classList.toggle("hidden", !studentId || examMode);
+  if (!studentId || examMode) return;
   const attempted = Object.keys(problemStats).length;
   const stuck = problems
     .filter((item) => !solvedIds.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3)
@@ -409,7 +414,6 @@ function renderLearningProgress() {
       return score(b) - score(a);
     })
     .slice(0, 3);
-  els.progressCard.classList.remove("hidden");
   els.progressHeading.textContent = stuck.length ? "Разберём то, где было сложно" : "Продолжим обучение?";
   els.progressSummary.textContent = `Сдано ${solvedIds.size} задач · начато ${attempted}.`;
   const items = [...stuck.slice(0, 1), ...recommendations]
@@ -422,40 +426,6 @@ function renderLearningProgress() {
     : `<span class="muted">Все доступные задачи решены — отличный результат.</span>`;
 }
 
-async function syncProgress() {
-  try {
-    if (!studentName() && !readCookie("student")) {
-      renderList();
-      renderProgress();
-      return;
-    }
-    const response = await fetch("/api/progress");
-    if (response.status === 401) {
-      solvedIds = new Set();
-      problemStats = {};
-      renderList();
-      renderProgress();
-      return;
-    }
-    if (!response.ok) return;
-    applyProgress(await response.json());
-    renderList();
-    renderProgress();
-    pingExamProgress();
-  } catch {
-    renderProgress();
-  }
-}
-
-function scheduleProgressSync() {
-  clearTimeout(progressTimer);
-  progressTimer = setTimeout(syncProgress, 400);
-}
-
-function examKey() {
-  return `exam-draft:${studentName() || "_"}`;
-}
-
 let examCache = null;
 let examCacheKey = "";
 
@@ -465,7 +435,10 @@ function examProblems() {
   if (examCache && examCacheKey === key) return examCache;
   examCacheKey = key;
   examCache = examIds.length
-    ? examIds.map((id) => problems.find((item) => item.id === id)).filter(Boolean)
+    ? examIds.map((id) => {
+        const item = problems.find((p) => p.id === (aliases.get(id) || id));
+        return item && { ...item, id };
+      }).filter(Boolean)
     : problems.filter((item) => item.topic === examTopic);
   return examCache;
 }
@@ -492,7 +465,7 @@ function renderCoach(topic) {
     els.coachSteps.innerHTML = (card.steps || []).map((step) => `<li>${escapeHtml(step)}</li>`).join("");
   }
   if (els.coachWatch) els.coachWatch.textContent = card.watch || "";
-  if (examMode) els.coach.open = true;
+  els.coach.open = false;
 }
 
 function renderOnboard() {
@@ -504,11 +477,14 @@ function renderOnboard() {
 function applyExam(exam) {
   if (!exam || exam.status !== "live") return false;
   examMode = true;
+  examId = exam.id;
+  examSolved = new Set(exam.solved_ids || []);
   examTopic = exam.topic;
   topicFilter = exam.topic;
   examIds = Array.isArray(exam.problem_ids) ? exam.problem_ids : [];
   examSkip = new Set(Array.isArray(exam.skipped_ids) ? exam.skipped_ids : []);
   examCache = null;
+  renderLearningProgress();
   return true;
 }
 
@@ -518,7 +494,7 @@ async function pingExam(action, extra) {
     const response = await fetch("/api/exam", {
       method: "POST",
       headers: csrfHeaders(),
-      body: JSON.stringify(Object.assign({ action, topic: examTopic }, extra || {})),
+      body: JSON.stringify(Object.assign({ action, topic: examTopic, exam_id: examId }, extra || {})),
     });
     if (!response.ok) return null;
     return await response.json();
@@ -527,15 +503,8 @@ async function pingExam(action, extra) {
   }
 }
 
-function pingExamProgress() {
-  if (!examMode) return;
-  const { items, done, skipped } = examCounts();
-  const finished = items.length && done >= items.length;
-  pingExam(finished ? "finish" : "progress", {
-    solved: done,
-    skipped,
-    total: items.length,
-  });
+function examComplete() {
+  return examMode && examIds.length > 0 && examIds.every((id) => examSolved.has(id));
 }
 
 function renderExamBar() {
@@ -549,7 +518,10 @@ function renderExamBar() {
   document.body.classList.add("exam-on");
   const { items, done } = examCounts();
   const idx = items.findIndex((item) => item.id === currentId);
+  if (els.startExam) els.startExam.textContent = examComplete() ? "Зачёт сдан" : "Идёт зачёт";
   if (els.examHeading) els.examHeading.textContent = examTopic;
+  els.examSkip.disabled = examSolved.has(currentId) || done === items.length;
+  els.examExit.textContent = done === items.length ? "К тренировкам" : "Выйти из зачёта";
   if (els.examStatus) {
     els.examStatus.textContent = items.length && done === items.length
       ? `Зачёт закрыт: сдано ${done} из ${items.length}`
@@ -571,20 +543,21 @@ async function startExam() {
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
-  const topic = topicFilter !== "все" ? topicFilter : (currentProblem && currentProblem.topic);
+  const selected = searchQuery.trim() ? filteredProblems()[0] : null;
+  const topic = topicFilter !== "все" ? topicFilter : selected?.topic || currentProblem?.topic;
   if (!topic || topic === "все") {
     setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Сначала выбери тему слева сверху. Экзамен — 8 задач одной темы, как зачёт.</div>`;
     return;
   }
+  persistCode();
   const exam = await pingExam("start", { topic });
   if (!exam || !applyExam(exam)) {
     setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Не удалось начать зачёт. Обнови страницу.</div>`;
     return;
   }
-  hideSolved = false;
-  if (els.hideSolved) els.hideSolved.checked = false;
+  currentId = null;
   renderCoach(topic);
   renderChips();
   renderList();
@@ -596,30 +569,39 @@ async function startExam() {
   renderOnboard();
 }
 
-function stopExam() {
-  if (examMode) {
-    const { items, done, skipped } = examCounts();
-    pingExam("leave", { solved: done, skipped, total: items.length });
+async function stopExam() {
+  if (!examMode) return;
+  const { items, done } = examCounts();
+  if (done !== items.length && !await pingExam("leave")) {
+    els.examStatus.textContent = "Не удалось выйти из зачёта. Обнови страницу.";
+    return;
   }
+  persistCode();
+  const nextId = aliases.get(currentId) || currentId;
+  currentId = null;
   examMode = false;
+  examId = null;
   examTopic = "";
   examIds = [];
-  examSkip = new Set();
+  examSolved.clear();
+  examSkip.clear();
   examCache = null;
-  localStorage.removeItem(examKey());
-  setResultOpen(false);
-  els.result.innerHTML = "";
-  renderExamBar();
   renderChips();
-  renderList();
-  renderCoach(topicFilter);
+  renderLearningProgress();
   renderOnboard();
+  if (nextId) await openProblem(nextId, true);
 }
 
-function skipExamTask() {
-  if (!examMode || !currentId) return;
-  examSkip.add(currentId);
-  pingExam("skip", { problem_id: currentId });
+async function skipExamTask() {
+  if (!examMode || !currentId || examSolved.has(currentId)) return;
+  const previous = currentId;
+  const updated = await pingExam("skip", { problem_id: previous });
+  if (!examMode || previous !== currentId) return;
+  if (!updated || updated.id !== examId) {
+    els.examStatus.textContent = "Не удалось пропустить задачу. Попробуй ещё раз.";
+    return;
+  }
+  examSkip = new Set(updated.skipped_ids);
   const solved = solvedSet();
   const items = examProblems();
   const later = items.slice(items.findIndex((item) => item.id === currentId) + 1);
@@ -632,58 +614,28 @@ function skipExamTask() {
 }
 
 
-function pathProblems() {
-  const rank = new Map(PATH_TOPICS.map((topic, index) => [topic, index]));
-  return problems
-    .filter((item) => rank.has(item.topic))
-    .sort((a, b) => rank.get(a.topic) - rank.get(b.topic));
-}
-
-function pathFrontier() {
-  return pathProblems().find((item) => !solvedSet().has(item.id)) || null;
-}
-
-function pathAllows(id) {
-  const items = pathProblems();
-  const known = items.find((item) => item.id === id);
-  if (!known) return false;
-  if (solvedSet().has(id)) return true;
-  const frontier = items.find((item) => !solvedSet().has(item.id));
-  return !!frontier && frontier.id === id;
-}
-
-function pathVisible() {
-  const items = pathProblems();
-  const solved = solvedSet();
-  const frontier = items.findIndex((item) => !solved.has(item.id));
-  const currentIndex = items.findIndex((item) => item.id === currentId);
-  let end = frontier === -1 ? items.length : frontier + 1;
-  // The next unsolved stays closed until «Следующая нерешённая» opens it.
-  if (currentIndex >= 0 && (frontier === -1 || frontier > currentIndex)) {
-    end = currentIndex + 1;
+function matchesSearch(item, query) {
+  if (!query) return true;
+  const number = query.match(/^(?:егэ\s*|№\s*)?(\d{1,2})(?:[.\-](\d+))?$/);
+  if (number) {
+    const n = Number(number[1]);
+    const topic = n >= 19 && n <= 21 ? "ЕГЭ 19–21" : "ЕГЭ " + n;
+    if (item.topic !== topic) return false;
+    return !number[2] || item.id === `ege${n}-${number[2]}`
+      || item.title.includes(`${n}.${number[2]} `);
   }
-  const shown = items.slice(0, end);
-  const q = searchQuery.trim().toLowerCase();
-  return shown.filter((item) => {
-    const searchOk = !q || item.title.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
-    const solvedOk = !hideSolved || !solved.has(item.id);
-    const errorsOk = !repeatErrorsMode || ((problemStats[item.id]?.fails || 0) > 0 && !solved.has(item.id));
-    return searchOk && solvedOk && errorsOk;
-  });
+  return item.title.toLowerCase().includes(query) || item.id.includes(query)
+    || item.topic.toLowerCase().includes(query) || aliases.get(query) === item.id;
 }
 
 function filteredProblems() {
   const q = searchQuery.trim().toLowerCase();
   const solved = solvedSet();
-  const pool = examMode ? examProblems() : problems;
-  const examTopicNow = examMode ? examTopic : topicFilter;
-  return pool.filter((item) => {
-    const topicOk = examMode || examTopicNow === "все" || item.topic === examTopicNow;
-    const levelOk = examMode || levelFilter === "все" || item.level === levelFilter;
-    const searchOk = !q
-      || item.title.toLowerCase().includes(q)
-      || item.id.toLowerCase().includes(q)
-      || (item.topic || "").toLowerCase().includes(q);
+  if (examMode) return examProblems();
+  return problems.filter((item) => {
+    const topicOk = topicFilter === "все" || item.topic === topicFilter;
+    const levelOk = levelFilter === "все" || item.level === levelFilter;
+    const searchOk = matchesSearch(item, q);
     const solvedOk = !hideSolved || !solved.has(item.id);
     const errorsOk = !repeatErrorsMode || ((problemStats[item.id]?.fails || 0) > 0 && !solved.has(item.id));
     return topicOk && levelOk && searchOk && solvedOk && errorsOk;
@@ -691,13 +643,19 @@ function filteredProblems() {
 }
 
 function renderChips() {
-  const topics = examMode
-    ? [examTopic]
-    : ["все", ...[...new Set(problems.map((item) => item.topic))]];
-  const activeTopic = examMode ? examTopic : topicFilter;
-  els.topics.innerHTML = topics.map((topic) => `
-    <button type="button" data-topic="${escapeAttr(topic)}" aria-pressed="${topic === activeTopic}" class="${topic === activeTopic ? "active" : ""}">${escapeHtml(topic)}</button>
-  `).join("");
+  const counts = new Map();
+  for (const { topic } of problems) counts.set(topic, (counts.get(topic) || 0) + 1);
+  const basic = PATH_TOPICS.filter((topic) => counts.has(topic));
+  const ege = [...counts.keys()].filter((topic) => !basic.includes(topic))
+    .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }));
+  els.topics.replaceChildren(new Option(`Все темы · ${problems.length}`, "все"));
+  for (const [label, topics] of [["Основы Python", basic], ["Подготовка к ЕГЭ", ege]]) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const topic of topics) group.append(new Option(`${topic} · ${counts.get(topic)}`, topic));
+    els.topics.append(group);
+  }
+  els.topics.value = topicFilter;
   if (els.levels) {
     els.levels.innerHTML = LEVELS.map((level) => `
       <button type="button" data-level="${escapeAttr(level)}" aria-pressed="${level === levelFilter}" class="${level === levelFilter ? "active" : ""}">${escapeHtml(level)}</button>
@@ -725,9 +683,9 @@ function renderList() {
     button.className = [
       item.id === currentId ? "active" : "",
       examSkip.has(item.id) ? "skipped" : "",
-      !solved.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3 ? "stuck" : "",
+      !examMode && !solved.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3 ? "stuck" : "",
     ].filter(Boolean).join(" ");
-    const fails = problemStats[item.id]?.fails || 0;
+    const fails = examMode ? 0 : problemStats[item.id]?.fails || 0;
     const mark = solved.has(item.id) ? "<i>✓</i>" : examSkip.has(item.id) ? "<i>~</i>" : "";
     const authorMark = item.author_created ? " · тренировка" : "";
     const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${ruPlural(fails, "попытка", "попытки", "попыток")}` : ""}`;
@@ -753,6 +711,9 @@ async function boot() {
     ]);
     if (!problemRes.ok) throw new Error("bad");
     problems = await problemRes.json();
+    for (const item of problems) {
+      for (const alias of item.aliases || []) aliases.set(alias, item.id);
+    }
     if (topicRes.ok) topicCards = await topicRes.json();
   } catch {
     els.title.textContent = "Не удалось загрузить задачи";
@@ -768,37 +729,15 @@ async function boot() {
   if (me && me.ok) {
     sessionName = me.student || "";
     els.student.value = sessionName;
-    localStorage.setItem("student", sessionName);
+    studentId = me.student_id || "";
     studentCsrf = (window.studentAccount && window.studentAccount.csrf()) || studentCsrf || readCookie("student_csrf");
     applyProgress(me.progress || {});
     applyExam(me.exam);
   }
   markNameState();
-  if (window.studentAccount) {
-    window.studentAccount.onChange(async (next) => {
-      sessionName = next.ok ? next.student : "";
-      studentCsrf = next.ok ? (next.csrf || readCookie("student_csrf")) : "";
-      els.student.value = sessionName;
-      markNameState();
-      if (next.ok) {
-        await syncProgress();
-        const meRes = await fetch("/api/student/me");
-        const fresh = await meRes.json().catch(() => ({}));
-        if (fresh.ok) {
-          applyProgress(fresh.progress || {});
-          applyExam(fresh.exam);
-        }
-      } else {
-        solvedIds = new Set();
-        problemStats = {};
-        renderList();
-        renderProgress();
-      }
-    });
-  }
   renderOnboard();
   if (!examMode) {
-    const savedTopic = localStorage.getItem("lesson-topic");
+    const savedTopic = studentId && localStorage.getItem(workspaceKey() + ":topic");
     if (savedTopic === "все" || problems.some((item) => item.topic === savedTopic)) {
       topicFilter = savedTopic;
     }
@@ -806,9 +745,9 @@ async function boot() {
   renderChips();
   renderProgress();
   renderCoach(examMode ? examTopic : topicFilter);
-  if (!me || !me.ok) await syncProgress();
-  const fromHash = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-  const savedTask = localStorage.getItem("lesson-task") || "";
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const fromHash = examMode ? hash : aliases.get(hash) || hash;
+  const savedTask = studentId && localStorage.getItem(workspaceKey() + ":task") || "";
   let start = problems.some((item) => item.id === fromHash)
     ? fromHash
     : (!examMode && problems.some((item) => item.id === savedTask) ? savedTask : problems[0]?.id);
@@ -1323,7 +1262,7 @@ function setupEditor() {
       F11: toggleEditorFull,
     },
     configureMouse(_cm, _repeat, event) {
-      if (event.altKey) return { addNew: true };
+      return event.altKey ? { addNew: true } : {};
     },
   });
   const wrap = editor.getWrapperElement();
@@ -1374,6 +1313,7 @@ function setupEditor() {
 }
 
 async function openProblem(id, updateHash) {
+  if (examMode && !examIds.includes(id)) return;
   if (currentId && currentId !== id) {
     persistCode();
   }
@@ -1384,7 +1324,11 @@ async function openProblem(id, updateHash) {
   checkGeneration += 1;
   const gen = ++openGen;
   currentId = id;
-  if (!examMode && id) localStorage.setItem("lesson-task", id);
+  currentProblem = null;
+  els.run.disabled = true;
+  els.run.textContent = "Проверить";
+  setCode("");
+  if (studentId && !examMode && id) localStorage.setItem(workspaceKey() + ":task", id);
   if (updateHash) {
     history.replaceState(null, "", `#${id}`);
   }
@@ -1473,12 +1417,15 @@ async function openProblem(id, updateHash) {
     }
     if (els.mistakeGuide) {
       const items = (problem.mistake_hints || []).slice(0, 3);
+      els.mistakeGuide.open = false;
+      els.mistakeGuide.hidden = !items.length;
       els.mistakeGuide.innerHTML = items.length
-        ? `<h3 id="mistake-guide-title">Типичные ошибки именно здесь</h3><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
+        ? `<summary>Типичные ошибки</summary><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
         : "";
     }
     const saved = loadSavedCode(id);
     setCode(saved && saved.trim() ? saved : starterFor(problem));
+    els.run.disabled = examComplete();
     const previous = loadResult(id);
     if (previous && !resultMatchesCode(previous)) {
       localStorage.removeItem(resultKey(id));
@@ -1486,12 +1433,12 @@ async function openProblem(id, updateHash) {
       if (previous.status === "solution_viewed" && previous.solution) {
         renderSolution(previous.solution, { scroll: false });
       } else {
-        if (previous.status !== "ok" && (problemStats[id]?.fails || 0) >= 10) {
+        if (!examMode && previous.status !== "ok" && (problemStats[id]?.fails || 0) >= 10) {
           previous.solution_available = true;
         }
         renderResult(previous);
       }
-    } else if ((problemStats[id]?.fails || 0) >= 10) {
+    } else if (!examMode && (problemStats[id]?.fails || 0) >= 10) {
       const priorViews = Number(solutionViewsByProblem[id] || 0);
       setResultOpen(true);
       els.result.innerHTML = `
@@ -1514,7 +1461,7 @@ async function openProblem(id, updateHash) {
 }
 
 async function check() {
-  if (!currentId) return;
+  if (!currentId || currentProblem?.id !== currentId || els.run.disabled) return;
   const requestGeneration = ++checkGeneration;
   // Capture before any session/focus work.  Focusing the name field or
   // replacing the result must not choose a new page position in another
@@ -1534,6 +1481,8 @@ async function check() {
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
+  if (requestGeneration !== checkGeneration) return;
+  const submittedCode = getCode();
   els.run.disabled = true;
   els.run.textContent = "Проверяю…";
   const controller = new AbortController();
@@ -1546,7 +1495,8 @@ async function check() {
       signal: controller.signal,
       body: JSON.stringify({
         problem_id: currentId,
-        code: getCode(),
+        exam_id: examId,
+        code: submittedCode,
       }),
     });
     const data = await response.json();
@@ -1555,14 +1505,28 @@ async function check() {
       throw new Error(data.detail || "Ошибка проверки");
     }
     if (data.status === "ok") {
-      markSolved(currentId);
-      examSkip.delete(currentId);
+      solvedIds.add(aliases.get(currentId) || currentId);
+      if (examMode && data.exam?.id === examId) {
+        examSolved = new Set(data.exam.solved_ids);
+        examSkip = new Set(data.exam.skipped_ids);
+      }
       localStorage.removeItem(ladderKey());
       renderList();
       renderProgress();
-      pingExamProgress();
     } else {
-      data.tries = sameErrorTries(data);
+      data.sameErrorCount = sameErrorTries(data);
+    }
+    const pid = aliases.get(currentId) || currentId;
+    problemStats[pid] = { attempts: data.tries, fails: data.failed_attempts, solved: solvedIds.has(pid) };
+    renderLearningProgress();
+    if (data.status !== "ok") renderList();
+    if (submittedCode !== getCode()) {
+      setResultOpen(true);
+      const notice = data.status === "ok"
+        ? "Предыдущая версия принята."
+        : "Предыдущая версия не прошла проверку.";
+      els.result.innerHTML = `<div class="banner warn">${notice} Код изменился во время проверки. Проверь новую версию.</div>`;
+      return;
     }
     saveResult(currentId, data);
     renderResult(data, checkPagePosition);
@@ -1579,9 +1543,11 @@ async function check() {
     restorePageScroll(checkPagePosition);
   } finally {
     clearTimeout(timeout);
-    if (checkController === controller) checkController = null;
-    els.run.disabled = false;
-    els.run.textContent = "Проверить";
+    if (checkController === controller) {
+      checkController = null;
+      els.run.disabled = examComplete();
+      els.run.textContent = "Проверить";
+    }
   }
 }
 
@@ -1710,7 +1676,7 @@ function focusWithoutScrolling(cm) {
 }
 
 function replacedLineBlock(data) {
-  if (!data || Number(data.tries) < 3 || !editor) return "";
+  if (!data || Number(data.sameErrorCount ?? data.tries) < 3 || !editor) return "";
   const how = (data.explanation && data.explanation.how) || "";
   const match = /Замени `([^`]+)` на `([^`]+)`/.exec(how);
   if (!match) return "";
@@ -1724,7 +1690,7 @@ function replacedLineBlock(data) {
 }
 
 function ladderKey() {
-  return `ladder:${studentName() || "_"}:${currentId}`;
+  return `${workspaceKey()}:ladder:${currentId}`;
 }
 
 function sameErrorTries(data) {
@@ -2048,11 +2014,11 @@ function markNameState() {
   els.student.classList.toggle("missing", !loggedIn);
 }
 
-els.topics.addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-topic]");
-  if (!button) return;
-  topicFilter = button.dataset.topic;
-  localStorage.setItem("lesson-topic", topicFilter);
+els.topics.addEventListener("change", () => {
+  topicFilter = els.topics.value;
+  searchQuery = "";
+  els.search.value = "";
+  if (studentId && !examMode) localStorage.setItem(workspaceKey() + ":topic", topicFilter);
   renderChips();
   renderList();
   renderCoach(topicFilter);
@@ -2074,6 +2040,10 @@ els.levels.addEventListener("click", (event) => {
 if (els.search) {
   els.search.addEventListener("input", () => {
     searchQuery = els.search.value || "";
+    if (/^(?:егэ|№|[0-9])/.test(searchQuery.trim().toLowerCase())) {
+      topicFilter = "все";
+      els.topics.value = topicFilter;
+    }
     renderList();
   });
 }
@@ -2100,8 +2070,9 @@ els.code.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("hashchange", () => {
-  const id = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-  if (id && id !== currentId && problems.some((item) => item.id === id)) {
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const id = examMode ? hash : aliases.get(hash) || hash;
+  if (id && id !== currentId && (examMode ? examIds.includes(id) : problems.some((item) => item.id === id))) {
     openProblem(id, false);
   }
 });
@@ -2138,13 +2109,7 @@ function resetCode() {
 
 function nextUnsolvedItem() {
   const solved = solvedSet();
-  const pool = examMode ? examProblems() : problems;
-  const topic = examMode ? examTopic : topicFilter;
-  const items = pool.filter((item) => {
-    const topicOk = examMode || topic === "все" || item.topic === topic;
-    const levelOk = examMode || levelFilter === "все" || item.level === levelFilter;
-    return topicOk && levelOk;
-  });
+  const items = filteredProblems();
   if (!items.length) return null;
   const idx = items.findIndex((item) => item.id === currentId);
   const wanted = (item) => !solved.has(item.id) && (!examMode || !examSkip.has(item.id));
@@ -2203,7 +2168,8 @@ els.result.addEventListener("click", (event) => {
 });
 
 async function viewSolution(button) {
-  if (!currentId) return;
+  if (!currentId || examMode) return;
+  const generation = openGen;
   button.disabled = true;
   button.textContent = "Открываю решение…";
   try {
@@ -2213,6 +2179,7 @@ async function viewSolution(button) {
       body: JSON.stringify({ problem_id: currentId }),
     });
     const data = await response.json().catch(() => ({}));
+    if (generation !== openGen) return;
     if (!response.ok) throw new Error(data.detail || "Не удалось открыть решение");
     renderSolution(data);
     saveResult(currentId, { status: "solution_viewed", solution: data, tries: data.failed_attempts });
@@ -2228,7 +2195,18 @@ async function viewSolution(button) {
 if (els.progressRecommendations) {
   els.progressRecommendations.addEventListener("click", (event) => {
     const button = event.target.closest("[data-progress-task]");
-    if (button) openProblem(button.dataset.progressTask, true);
+    if (button) {
+      const item = problems.find((p) => p.id === button.dataset.progressTask);
+      if (!item || examMode) return;
+      topicFilter = item.topic;
+      levelFilter = "все";
+      searchQuery = els.search.value = "";
+      repeatErrorsMode = false;
+      els.repeatErrors.classList.remove("active");
+      els.repeatErrors.setAttribute("aria-pressed", "false");
+      renderChips();
+      openProblem(item.id, true);
+    }
   });
 }
 

@@ -15,7 +15,8 @@ os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 
 from checker.explain import deepen_explanation
 from checker.grade import grade_solution
-from checker.problems import get_problem
+from checker.problems import canonical_id, distinct_problems, get_problem, list_summaries, list_topics
+from checker.solutions import solution_source
 from checker.migrations import CURRENT_SCHEMA_VERSION, _MIGRATIONS, migrate, schema_version
 from checker.store import (
     create_student_session,
@@ -26,6 +27,9 @@ from checker.store import (
     reset_ready,
     revoke_student_session,
     start_exam,
+    live_exam,
+    pick_exam_ids,
+    failed_attempt_count,
     student_progress,
     summarize,
     update_exam,
@@ -34,6 +38,21 @@ from checker.topics import list_topic_cards, retry_how, topic_brief
 
 
 class TopicBriefTests(unittest.TestCase):
+    def test_catalog_and_new_exams_have_no_identical_tasks(self):
+        summaries = list_summaries()
+        self.assertEqual(len(summaries), sum(card["count"] for card in list_topic_cards()))
+        self.assertEqual(len(summaries), len(distinct_problems()))
+        displayed = {item["id"] for item in summaries}
+        for topic in list_topics():
+            for seed in range(100):
+                ids = pick_exam_ids(topic, "test", str(seed))
+                self.assertEqual(len(ids), 8, (topic, seed))
+                self.assertTrue(set(ids) <= displayed)
+                tasks = [get_problem(pid) for pid in ids]
+                signatures = {(p.statement, p.input_format, p.output_format, tuple(p.files),
+                               tuple((t.stdin, t.stdout, t.file) for t in p.tests)) for p in tasks}
+                self.assertEqual(len(signatures), 8, (topic, seed, ids))
+
     def test_ege17_has_pair_hint(self):
         card = topic_brief("\u0415\u0413\u042d 17")
         blob = card["what"] + " ".join(card["steps"]) + card["watch"]
@@ -213,6 +232,41 @@ class StoreClassroomTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_duplicate_attempts_are_merged_without_rewriting_history(self):
+        old = "author-ege26-39"
+        current = canonical_id(old)
+        self.assertNotEqual(old, current)
+        attempt = record_attempt("Иван", old, "fail", 0, 3, "", "")
+        record_attempt("Иван", current, "ok", 3, 3, "", "")
+        self.assertEqual(get_attempt(attempt)["problem_id"], old)
+        self.assertEqual(student_progress("Иван")["solved"], [current])
+        self.assertEqual(failed_attempt_count("Иван", current), 1)
+        self.assertEqual(summarize()["students"][0]["problems"][current]["attempts"], 2)
+
+    def test_exam_counts_only_this_sitting_and_restores_solved_ids(self):
+        name = "Пробный ученик"
+        sid = create_student_session(name)["student_id"]
+        topic = "ввод-вывод"
+        for p in distinct_problems():
+            if p.topic == topic:
+                record_attempt(name, p.id, "ok", 1, 1, "", "", student_id=sid)
+        exam = start_exam(name, topic, student_id=sid)
+        self.assertEqual(exam["solved_ids"], [])
+        first = exam["problem_ids"][0]
+        update_exam(name, student_id=sid, skip_problem=first)
+        record_attempt(name, first, "ok", 1, 1, "", "", student_id=sid, expected_exam_id=exam["id"])
+        for view in (update_exam(name, student_id=sid), live_exam(sid), start_exam(name, topic, student_id=sid)):
+            self.assertEqual(view["solved_ids"], [first])
+            self.assertEqual(view["solved"], 1)
+            self.assertEqual(view["skipped_ids"], [])
+        for pid in exam["problem_ids"][1:]:
+            record_attempt(name, pid, "ok", 1, 1, "", "", student_id=sid, expected_exam_id=exam["id"])
+        self.assertEqual(update_exam(name, student_id=sid)["status"], "done")
+        new = start_exam(name, topic, student_id=sid)
+        self.assertNotEqual(new["id"], exam["id"])
+        self.assertIsNone(update_exam(name, student_id=sid, status="left", exam_id=exam["id"]))
+        self.assertEqual(live_exam(sid)["solved_ids"], [])
+
     def test_exam_live_and_finish(self):
         exam = start_exam("Anya", "\u0415\u0413\u042d 17")
         self.assertEqual(exam["status"], "live")
@@ -310,6 +364,34 @@ class ClassroomApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreaterEqual(len(data), 8)
         self.assertIn("steps", data[0])
+
+    def test_exam_completion_and_stale_submission(self):
+        cookie, csrf = self._student("Exam Retake")
+
+        def post(path, body, expected=200):
+            status, _, data = self._request("POST", path, body, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, expected, data)
+            return data
+
+        post("/api/exam", {"action": "start", "topic": "unknown"}, 400)
+        start = {"action": "start", "topic": "ввод-вывод"}
+        exam = post("/api/exam", start)
+        ids = exam["problem_ids"]
+        self.assertEqual(len(ids), 8)
+        for index, pid in enumerate(ids, 1):
+            submission = {"exam_id": exam["id"], "problem_id": pid, "code": solution_source(pid)}
+            result = post("/api/check", submission)
+            self.assertEqual(result["status"], "ok", pid)
+            self.assertEqual(result["exam"]["solved_ids"], ids[:index])
+            self.assertEqual(result["exam"]["status"], "live" if index < 8 else "done")
+            _, _, me = self._request("GET", "/api/student/me", cookie=cookie)
+            self.assertTrue(me["student_id"])
+            self.assertEqual(me["exam"], result["exam"] if index < 8 else None)
+
+        retake = post("/api/exam", start)
+        self.assertNotEqual(retake["id"], exam["id"])
+        post("/api/check", submission, 409)
+        self.assertEqual(post("/api/exam", start)["solved_ids"], [])
 
     def test_exam_start_and_tries(self):
         cookie, csrf = self._student("Exam User")

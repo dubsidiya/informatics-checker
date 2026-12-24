@@ -122,7 +122,7 @@ def _state_path() -> Path:
 
 
 def _empty_state() -> dict:
-    return {"sessions": {}, "clients": {}, "papers": {}, "accounts": {}}
+    return {"sessions": {}, "papers": {}, "accounts": {}}
 
 
 def _load() -> dict:
@@ -136,7 +136,6 @@ def _load() -> dict:
     if not isinstance(data, dict):
         return _empty_state()
     data.setdefault("sessions", {})
-    data.setdefault("clients", {})
     data.setdefault("papers", {})
     data.setdefault("accounts", {})
     return data
@@ -201,39 +200,13 @@ def _still_open(sitting: dict | None) -> bool:
     return bool(sitting) and not sitting.get("finished") and not past_grace(float(sitting["deadline"]))
 
 
-def _bound(state: dict, client: str) -> dict | None:
-    student_id = state["clients"].get(client)
-    if not student_id:
-        return None
-    paper = state["papers"].get(student_id)
-    return paper if isinstance(paper, dict) else None
-
-
-def _store_paper(state: dict, sitting: dict, client: str) -> None:
-    state["papers"][sitting["student_id"]] = sitting
-    state["clients"][client] = sitting["student_id"]
-    _save(state)
-
-
-def _start(state: dict, session: dict, client: str, restart: bool) -> dict:
+def _start(state: dict, session: dict, restart: bool) -> dict:
     own = state["papers"].get(session["id"])
-    bound = _bound(state, client)
-    if not isinstance(own, dict):
-        own = None
-    if not restart:
-        for sitting in (bound, own):
-            if sitting and not sitting.get("finished"):
-                return _view(sitting)
-        for sitting in (bound, own):
-            if sitting:
-                return _view(sitting)
-    else:
-        for sitting in (bound, own):
-            if _still_open(sitting):
-                return _view(sitting)
-        for sitting in (bound, own):
-            if sitting and not sitting.get("finished") and past_grace(float(sitting["deadline"])):
-                _finish(state, sitting, sitting.get("progress", {}).get("answers") or {}, None)
+    if isinstance(own, dict):
+        if not own.get("finished") and not _still_open(own):
+            _finish(state, own, own.get("progress", {}).get("answers") or {}, None)
+        if not restart or not own.get("finished"):
+            return _view(own)
     variant = new_variant(session["id"])
     sitting = {
         "student_id": session["id"],
@@ -241,27 +214,21 @@ def _start(state: dict, session: dict, client: str, restart: bool) -> dict:
         "token": variant["token"],
         "started": variant["started"],
         "deadline": variant["deadline"] / 1000,
-        "client": client,
         "finished": False,
         "result": None,
         "progress": {},
         "reported": False,
     }
-    _store_paper(state, sitting, client)
+    state["papers"][session["id"]] = sitting
+    _save(state)
     return variant
 
 
-def _resume(state: dict, session: dict, client: str, token: str) -> dict:
+def _resume(state: dict, session: dict, token: str) -> dict:
     own = state["papers"].get(session["id"])
-    bound = _bound(state, client)
-    for sitting in (own, bound):
-        if isinstance(sitting, dict) and sitting.get("token") == token:
-            return _view(sitting)
-    if isinstance(own, dict):
+    if isinstance(own, dict) and own["token"] == token:
         return _view(own)
-    if isinstance(bound, dict):
-        return _view(bound)
-    raise ControlError("Собери вариант заново.")
+    raise ControlError("Войди в свой аккаунт и открой свой вариант.")
 
 
 def _drafts_for(sitting: dict, submitted: object) -> dict:
@@ -481,12 +448,6 @@ class Handler(BaseHTTPRequestHandler):
         sent = self.headers.get("X-CSRF-Token") or ""
         return secrets.compare_digest(sent, str(session.get("csrf") or ""))
 
-    def _client(self, state: dict) -> tuple[str, bool]:
-        key = self._cookies().get("control_client", "")
-        if key and key in state["clients"] or (key and len(key) >= 16):
-            return key, False
-        return secrets.token_hex(16), True
-
     def do_GET(self) -> None:
         try:
             self._get()
@@ -510,8 +471,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/", "/control"}:
             html = (WEB / "control.html").read_text(encoding="utf-8")
             html = html.replace(
-                "Сдал — от 80%.",
-                "Сдал — от 80%. После сдачи код сохранится текстовым файлом на рабочий стол. Когда появится интернет, копия работы уйдёт учителю.",
+                "Проходной балл — 80%.",
+                "Проходной балл — 80%. После сдачи код сохранится текстовым файлом на рабочий стол. Когда появится интернет, копия работы уйдёт учителю.",
             )
             self._bytes(html.encode("utf-8"), "text/html; charset=utf-8")
             return
@@ -524,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             if not session:
                 self._json({"ok": False})
                 return
-            self._json({"ok": True, "student": session.get("name") or ""})
+            self._json({"ok": True, "student": session.get("name") or "", "student_id": session["id"]})
             return
         if path == "/api/student/account":
             name = " ".join(((parse_qs(urlparse(self.path).query).get("student") or [""])[0]).split())
@@ -612,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
                 token, csrf = _open_session(state, name)
                 _save(state)
                 self._json(
-                    {"ok": True, "student": name, "csrf": csrf},
+                    {"ok": True, "student": name, "student_id": _student_id(name), "csrf": csrf},
                     cookies=[("student", token, True), ("student_csrf", csrf, False)],
                 )
                 return
@@ -633,19 +594,17 @@ class Handler(BaseHTTPRequestHandler):
             if not self._csrf_ok(session):
                 self._json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
                 return
-            client, fresh_client = self._client(state)
-            extra = [("control_client", client, True)] if fresh_client else None
             if path == "/api/control/start":
-                result = _start(state, session, client, bool(payload.get("restart")))
-                self._json(result, cookies=extra)
+                result = _start(state, session, bool(payload.get("restart")))
+                self._json(result)
                 return
             if path == "/api/control/resume":
-                result = _resume(state, session, client, str(payload.get("token") or ""))
-                self._json(result, cookies=extra)
+                result = _resume(state, session, str(payload.get("token") or ""))
+                self._json(result)
                 return
             if path == "/api/control/progress":
                 result = _progress(state, session, str(payload.get("token") or ""), payload)
-                self._json(result, cookies=extra)
+                self._json(result)
                 return
             if path == "/api/control/grade":
                 result = _grade(
@@ -655,7 +614,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.get("answers"),
                     payload.get("drafts"),
                 )
-                self._json(result, cookies=extra)
+                self._json(result)
                 return
         self._json({"detail": "Страница не найдена"}, 404)
 

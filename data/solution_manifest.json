@@ -6765,7 +6765,7 @@
   },
   {
     "id": "ege6-166",
-    "source": "_printed = []\n_show = print\ndef print(*args, **kwargs):\n    _printed.append(' '.join(str(item) for item in args))\nG = 263542\nn0 = 357\ntarget = 214\ndx = 2\ndn = 7\nkMax = ((target+1)*1000 - 1 - n0) // dn\nnMax = n0 + kMax*dn\nx0 = G*1000 - nMax + kMax*dx\n\nprint(x0)\n\nx0 = x0 - 10\n\nres = []\nwhile True:\n  x = x0\n  n = n0\n  while (x+n)//1000 < G:\n    x -= dx\n    n += dn\n  #print( n//1000 )\n  if n//1000 == target:\n    res.append( x0 )\n  if n//1000 < target:\n    break\n  x0 += 1\n\nprint( min(res), max(res), max(res)-min(res)+1 )\n_answer = '15'\n_blob = '\\n'.join(_printed)\nif _answer not in _blob and ' '.join(_answer.split()) not in ' '.join(_blob.split()):\n    raise SystemExit('reference answer mismatch')\n_show(_answer)\n"
+    "source": "from math import gcd\n\npoints = {(0, 0)}\nx, y = 0, 0\n\ndef move_to(a, b):\n    global x, y\n    dx, dy = a - x, b - y\n    # НОД даёт число шагов между соседними целыми точками на отрезке.\n    n = gcd(abs(dx), abs(dy))\n    for i in range(1, n + 1):\n        points.add((x + i * (dx // n), y + i * (dy // n)))\n    x, y = a, b\n\nfor _ in range(10):\n    move_to(x + 6, y + 15)\n    move_to(x + 4, y - 6)\n    move_to(2, 2)\n    move_to(x + 3, y + 9)\n\nprint(len(points))\n"
   },
   {
     "id": "ege6-160",

@@ -23,7 +23,17 @@
 
   let mode = "login";
   let session = { ok: false, student: "", csrf: "" };
-  const listeners = [];
+  // Reset the whole page, including editor undo stacks, on every account change.
+  const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
+  function resetPage() {
+    window.dispatchEvent(new Event("accountreset"));
+    document.body.hidden = true;
+    location.reload();
+  }
+  if (channel) channel.onmessage = resetPage;
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) resetPage();
+  });
 
   function readCookie(name) {
     const parts = document.cookie.split(";");
@@ -75,10 +85,6 @@
     }
   }
 
-  function notify() {
-    for (const listener of listeners) listener(session);
-  }
-
   async function lookup() {
     const name = (nameInput.value || "").trim();
     if (!name || session.ok) return;
@@ -101,14 +107,14 @@
         session = {
           ok: true,
           student: data.student,
+          student_id: data.student_id,
           csrf: readCookie("student_csrf"),
           progress: data.progress || {},
           exam: data.exam || null,
         };
-        localStorage.setItem("student", data.student);
       } else {
         session = { ok: false, student: "", csrf: "" };
-        nameInput.value = localStorage.getItem("student") || "";
+        nameInput.value = "";
       }
     } catch {
       session = { ok: false, student: "", csrf: "" };
@@ -153,14 +159,9 @@
         setError(data.detail || "Не удалось войти.");
         return;
       }
-      session = {
-        ok: true,
-        student: data.student || name,
-        csrf: data.csrf || readCookie("student_csrf"),
-      };
-      localStorage.setItem("student", session.student);
-      paint();
-      notify();
+      channel?.postMessage("login");
+      window.dispatchEvent(new CustomEvent("studentlogin", { detail: data.student_id }));
+      resetPage();
     } catch {
       setError("Сервер недоступен. Обнови страницу.");
     } finally {
@@ -169,20 +170,20 @@
   }
 
   async function logout() {
+    logoutBtn.disabled = true;
     try {
-      await fetch("/api/student/logout", { method: "POST" });
+      window.dispatchEvent(new Event("beforestudentlogout"));
+      const response = await fetch("/api/student/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
     } catch {
-      /* cookies still clear on the next restore */
+      logoutBtn.disabled = false;
+      logoutBtn.textContent = "Не удалось выйти. Повторить";
+      return;
     }
-    session = { ok: false, student: "", csrf: "" };
-    passwordInput.value = "";
-    if (repeatInput) repeatInput.value = "";
-    nameInput.value = localStorage.getItem("student") || "";
-    paint();
-    setMode("login");
-    notify();
-    lookup();
-    nameInput.focus();
+    localStorage.removeItem("student");
+    history.replaceState(null, "", location.pathname + location.search);
+    channel?.postMessage("logout");
+    resetPage();
   }
 
   form.addEventListener("submit", submitForm);
@@ -207,6 +208,5 @@
       form.classList.remove("hidden");
       nameInput.focus();
     },
-    onChange: (listener) => listeners.push(listener),
   };
 })();
