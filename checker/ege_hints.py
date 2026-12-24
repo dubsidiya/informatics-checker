@@ -299,12 +299,20 @@ def _punctuation_stuck(source: str, statement: str) -> bool:
 
 def _ege10(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     found: list[tuple[int, Hint]] = []
-    statement = problem.statement.lower()
+    statement = " ".join(problem.statement.lower().split())
     src = facts.source
     ignores_case = "без учёта регистра" in statement or "без учета регистра" in statement
+    embedded = "в составе других слов" in statement or "слова с сочетанием букв" in statement
     if not facts.has_open:
-        found.append(hint("Текст не открыт", "Для №10 открой подключённый файл через open('10.txt').read().", weight=94))
-    if ".count(" in src and "findall" not in src and "split(" not in src:
+        name = problem.files[0].rsplit("/", 1)[-1] if problem.files else "10.txt"
+        found.append(hint("Текст не открыт", f"Прочитай файл через `open('{name}').read()`.", weight=94))
+    if embedded and ".count(" in src and "findall" not in src and "split(" not in src:
+        found.append(hint(
+            "Проверь границы слова",
+            "Нужны вхождения внутри других слов. При подсчёте через text.count проверь, исключены ли отдельные слова.",
+            weight=96,
+        ))
+    elif ".count(" in src and "findall" not in src and "split(" not in src:
         found.append(hint(
             "Слово ищется как подстрока",
             "text.count считает кусок внутри другого слова. Замени его на сравнение целого слова из findall.",
@@ -868,26 +876,29 @@ def _ege9(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[in
             "Замени `or` на `and`: неравенство треугольника и равные стороны проверяются вместе.",
             weight=97,
         ))
-    if not facts.has_open:
+    if not facts.has_open and problem.files:
+        name = problem.files[0].rsplit("/", 1)[-1]
         found.append(hint(
-            "Файл таблицы не открывается",
-            "Строки №9 лежат в csv/txt. Обычно: for line in open('9-160.csv'): a = list(map(int, line.split(';'))).",
+            "Файл таблицы не открыт",
+            f"Читай таблицу построчно через `for line in open('{name}'):`. Разделитель указан в описании ввода.",
             weight=92,
         ))
     csv_file = ".csv" in files
     txt_file = ".txt" in files
-    if csv_file and facts.has_open and ("split(',')" in src or 'split(",")' in src):
+    if csv_file and facts.has_open and ("split(',')" in src or 'split(",")' in src or ("split()" in src and ";" not in src)):
         found.append(hint(
             "В csv нужна точка с запятой",
-            "Числа в этом csv разделены ';'. split(',') оставляет всю строку одним куском, и int падает.",
+            "Поля в этом файле разделены точкой с запятой. Попробуй `line.strip().split(';')`.",
             weight=96,
         ))
-    if txt_file and facts.has_open and ("split(',')" in src or "split(';')" in src or 'split(";")' in src):
+    if txt_file and facts.has_open and any(call in src for call in ("split(',')", 'split(",")', "split(';')", 'split(";")')):
         found.append(hint(
-            "В txt нужны пробелы",
-            "В этом txt числа разделены пробелом. split(';') или split(',') здесь не режет строку.",
+            "Числа разделены табуляцией",
+            "Используй `line.split()` без аргументов. Этот метод разделяет строку и по табуляции.",
             weight=96,
         ))
+    if "letter_cells" in problem.tags:
+        return _ensure(found, "Проверь частоты букв", "Оставь буквы строками и проверь, сколько раз встречается каждая из них.")
     if "макс" in problem.statement.lower() and facts.uses_min and not facts.uses_max:
         found.append(hint("Ищется минимум, не максимум", "В условии просят максимальную сумму/значение, а в коде min.", weight=86))
     return _ensure(

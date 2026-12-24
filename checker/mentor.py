@@ -696,7 +696,7 @@ def _topic_fix(problem: Problem, source: str) -> tuple[str, int, str, str, str] 
                 found[0],
                 look,
                 "split(';')",
-                "В файле числа через точку с запятой, а в коде другой split.",
+                "В файле поля разделены точкой с запятой, а в коде другой split.",
             )
     return None
 

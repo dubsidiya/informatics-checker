@@ -419,7 +419,7 @@ def _generic_how(problem: Problem, visible: bool) -> str:
     if "ege7" in tags:
         return "Если в условии цвета, бери `math.ceil(math.log2(c))`, не само c. Байты — это `(биты + 7) // 8`. Секунды вверх: `(s + v - 1) // v`."
     if "ege10" in tags:
-        return "Открой `10.txt`. Точное слово бери из `re.findall`, не через `text.count`. Без учёта регистра допиши `.lower()`, запятую сними через `strip`."
+        return "Проверь границы нужных глав и регистр букв. Уточни, требуется отдельное слово или вхождение внутри другого слова."
     if "ege3" in tags:
         return "Открой `3.txt` и дели строку через `split(';')`. Сумма груза — `sum(int(груз) for ...)`, привоз оставь фильтром `k == 'in'`."
     if "ege1" in tags:
@@ -433,7 +433,7 @@ def _generic_how(problem: Problem, visible: bool) -> str:
     if "ege17" in tags:
         return _ege17_how(problem)
     if "ege9" in tags:
-        return "Проверь split: в csv чаще `;`, в txt — пробел. Затем оба условия из формулировки на одной строке таблицы."
+        return "Сверь разделитель с описанием ввода. В CSV используй `split(';')`, в TXT — `split()`. Проверь условия на одной строке таблицы."
     if "ege8" in tags:
         return "Перебор — product или permutations по алфавиту. Сверь длину слова, можно ли повторять буквы и нумерацию с 1."
     if "ege13" in tags:

@@ -180,6 +180,12 @@ window.addEventListener("studentlogin", ({ detail: owner }) => {
   }
 });
 
+function tableReader(name, letters) {
+  const fields = name.endsWith(".txt") ? "line.split()" : "line.strip().split(';')";
+  const row = letters ? fields : `list(map(int, ${fields}))`;
+  return `for line in open('${name}'):\n    a = ${row}`;
+}
+
 function starterFor(problem) {
   if (examMode) {
     return `# ${problem.title}\n# Напиши решение с нуля, как на экзамене.\n\n`;
@@ -194,10 +200,7 @@ function starterFor(problem) {
     return `# ${problem.title}\ntext = open('${name}').read()\n\n`;
   }
   if (tags.includes("ege9") && name) {
-    if (name.endsWith(".txt")) {
-      return `# ${problem.title}\nfor line in open('${name}'):\n    a = [int(x) for x in line.split()]\n\n`;
-    }
-    return `# ${problem.title}\nfor line in open('${name}'):\n    a = [int(x) for x in line.replace(',', ';').split(';') if x.strip()]\n\n`;
+    return `# ${problem.title}\n${tableReader(name, tags.includes("letter_cells"))}\n\n`;
   }
   if (name && tags.includes("ege27")) {
     const names = dataFiles.map(file => file.name);
@@ -1430,24 +1433,27 @@ function readingGuide(problem) {
   if (file) {
     const name = alias && alias !== file ? alias : file;
     if (tags.has("ege9")) {
+      const letters = tags.has("letter_cells");
       return {
         title: "Как читать таблицу",
-        text: "Данные уже лежат в файле. Каждая строка таблицы — отдельная строка файла. Сначала открой файл, потом раздели строку.",
-        code: `for line in open('${name}'):\n    parts = line.strip().split(';')`,
+        text: letters
+          ? "В списке a будут буквы одной строки. Оставь их строками, чтобы сравнивать между собой."
+          : "На каждом шаге цикла в списке a будут числа одной строки таблицы.",
+        code: tableReader(file, letters),
       };
     }
     if (tags.has("ege3")) {
       return {
         title: "Как читать таблицу",
         text: "Каждая строка файла — запись с полями через точку с запятой. Сначала раздели строку, затем преобразуй числовые поля.",
-        code: `for line in open('${name}'):\n    fields = line.strip().split(';')`,
+        code: `for line in open('${file}'):\n    fields = line.strip().split(';')`,
       };
     }
     if (tags.has("ege10")) {
       return {
         title: "Как читать текст",
-        text: "Файл содержит сплошной текст. Прочитай его целиком, нормализуй регистр и только потом ищи слова.",
-        code: `text = open('${name}').read().lower()`,
+        text: "Прочитай текст и выдели нужные главы. Проверь, какие варианты написания слова указаны в условии.",
+        code: `text = open('${file}').read()`,
       };
     }
     return {

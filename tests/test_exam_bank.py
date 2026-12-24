@@ -6,7 +6,7 @@ from itertools import permutations, product
 from math import comb
 
 from checker.catalog import validate_exam_bank
-from checker.problems import archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
+from checker.problems import DATA_PATH, archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
 from checker.store import pick_exam_ids
 from checker.solutions import solution_source
 from checker.mentor_topics import topic_guide
@@ -47,6 +47,42 @@ def possible_orders(statement):
 
 
 class ExamBankTests(unittest.TestCase):
+    def test_combinatorics_interpretations(self):
+        words = map("".join, product("ABCD", repeat=3))
+        valid = [s for s in words if "BC" not in s and "CB" not in s
+                 and all("D" in s[max(0, i-1):i+2] for i, c in enumerate(s) if c == "A")]
+        self.assertTrue(any("A" not in word for word in valid))
+        self.assertEqual(len(valid), int(get_problem("ege8-32").tests[0].stdout))
+        # Two independent nondecreasing triples from a five-letter alphabet.
+        self.assertEqual(comb(5 + 3 - 1, 3) ** 2, int(get_problem("ege8-300").tests[0].stdout))
+        task = get_problem("ege8-450")
+        self.assertIn("Другие вхождения буквы А разрешены", task.statement)
+        words = map("".join, product("УНЛИГБА", repeat=6))
+        matches = [s for i, s in enumerate(words, 1)
+                   if i % 2 and s.count("Н") >= 2 and re.search("А[^А]{2}А", s)]
+        self.assertEqual([sum(s.count("А") == n for s in matches) for n in (2, 3, 4)], [261, 54, 3])
+        self.assertEqual(len(matches), int(task.tests[0].stdout))
+
+    def test_table_instructions_match_files(self):
+        for pid, number in exam_bank().items():
+            if number != 9:
+                continue
+            p = get_problem(pid)
+            path = DATA_PATH.parent / p.files[0]
+            sep, label = (";", "точка с запятой") if path.suffix == ".csv" else ("\t", "табуляция")
+            letters = "letter_cells" in p.tags
+            self.assertIn(path.name, p.input_format, pid)
+            self.assertIn(label, p.input_format, pid)
+            self.assertIn("букв" if letters else "целых", p.input_format, pid)
+            with path.open(encoding="utf-8") as file:
+                width = len(file.readline().strip().split(sep))
+                self.assertIn(f"строке {width} ", p.input_format, pid)
+                self.assertGreater(width, 1, pid)
+                file.seek(0)
+                cell = "[A-Z]" if letters else r"-?\d+"
+                row = re.compile(sep.join([cell] * width))
+                self.assertTrue(all(row.fullmatch(line.rstrip("\n")) for line in file), pid)
+
     def test_exam_2027_fixes(self):
         for pid in ("ege1-162", "ege15-583", "ege18-95", "ege22-134", "ege25-329", "ege26-173", "ege27-98"):
             self.assertTrue(get_problem(pid).archived, pid)

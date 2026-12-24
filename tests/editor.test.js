@@ -2,6 +2,24 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { analyze, complete, callAt } = require("../web/python-tools.js");
 
+test("table starter and reading help use the same delimiter, file and cell type", () => {
+  const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
+  const dom = { addEventListener() {}, getElementById() { return this; } };
+  const ctx = { document: dom, window: dom };
+  // Load page functions without starting the network client or mounting the tutor.
+  require("node:vm").runInNewContext(app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
+  for (const [name, tags, row] of [
+    ["9-187.csv", ["ege9", "letter_cells"], "line.strip().split(';')"],
+    ["9-160.csv", ["ege9"], "list(map(int, line.strip().split(';')))"],
+    ["9-228.txt", ["ege9"], "list(map(int, line.split()))"],
+  ]) {
+    const problem = { files: [{ name }], tags, title: "Задача" };
+    const code = `for line in open('${name}'):\n    a = ${row}`;
+    assert.equal(ctx.readingGuide(problem).code, code);
+    assert.ok(ctx.starterFor(problem).includes(code));
+  }
+});
+
 function hints(source, files = []) {
   return complete(analyze(source), source.length, files)?.items.map(item => item.name) || [];
 }
