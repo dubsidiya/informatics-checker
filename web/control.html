@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
-  <link rel="icon" href="/favicon.svg?v=studio" type="image/svg+xml">
+  <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224studio">
+  <link rel="stylesheet" href="/static/style.css?v=20261224paper">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -18,15 +18,15 @@
   <a class="skip-link" href="#main">К заданиям</a>
   <header class="masthead">
     <div class="top">
-      <div class="brand"><img src="/favicon.svg?v=studio" width="36" height="36" alt="">Проверяльщик</div>
+      <div class="brand"><img src="/favicon.svg?v=paper" width="30" height="30" alt="">Проверяльщик</div>
       <nav class="site-nav practice-only" aria-label="Разделы">
-        <a href="/" id="tasks-link"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg>К задачам</a>
+        <a href="/" id="tasks-link"><span aria-hidden="true">←</span> К задачам</a>
       </nav>
       <div class="top-tools">
         <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
           <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
-        <button id="account-open" class="primary" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#user"/></svg>Войти</button>
+        <button id="account-open" class="ghost-link" type="button" aria-haspopup="dialog">Войти</button>
         <div id="account-signed" class="account-signed hidden">
           <strong id="account-name"></strong>
           <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
@@ -41,8 +41,7 @@
       <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-title">
       <button type="button" id="account-close" class="icon-btn" title="Закрыть" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button>
       <form id="account-form" class="panel account-panel">
-        <img src="/favicon.svg?v=studio" width="44" height="44" alt="">
-      <h2 id="account-title">Вход ученика</h2>
+        <h2 id="account-title">Вход ученика</h2>
         <p id="account-hint" class="muted">Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».</p>
         <div class="account-fields">
           <label class="name-field">Имя
@@ -62,15 +61,19 @@
     </dialog>
       <section class="panel control-intro">
         <div class="control-overview">
-          <p class="eyebrow">ЕГЭ · 14, 16, 17, 19–21, 23</p>
-          <h2>Контрольная</h2>
-          <div class="facts"><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sheet"/></svg>10 задач</span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#clock"/></svg>4 часа</span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#target"/></svg>От 80%</span></div>
+          <h2>Контрольная работа</h2>
+          <p class="muted">Задания ЕГЭ по информатике <span>№ 14, 16, 17, 19–21 и 23</span></p>
+          <dl class="facts">
+            <div><dt>Вариант</dt><dd>10 задач</dd></div>
+            <div><dt>Время</dt><dd>4 часа</dd></div>
+            <div><dt>Для зачёта</dt><dd>8 из 10</dd></div>
+          </dl>
         </div>
         <div class="control-rules">
-          <h3>Как сдавать работу</h3>
-          <p>Напиши программу на Python, запусти её и перенеси результат в поле ответа. Код можно запускать сколько угодно раз.</p>
-          <p>Для зачёта нужны верный ответ и код без синтаксических ошибок. Проходной балл — 80%.</p>
-          <p class="muted">Отсчёт начнётся после запуска варианта. Когда время истечёт, ответы отправятся на проверку автоматически.</p>
+          <p>Напиши программу на Python и перенеси результат в поле ответа. Код можно запускать сколько угодно раз.</p>
+          <p>Для каждой задачи нужны верный ответ и код без синтаксических ошибок.</p>
+          <!--OFFLINE_NOTE-->
+          <p class="muted">Отсчёт начнётся при открытии варианта. Когда время истечёт, ответы отправятся на проверку автоматически.</p>
         </div>
         <div class="control-actions">
           <button id="start" type="button">Собрать вариант</button>

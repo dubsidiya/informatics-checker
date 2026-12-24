@@ -6,9 +6,9 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
-  <link rel="icon" href="/favicon.svg?v=studio" type="image/svg+xml">
+  <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/theme.js?v=20261224studio"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261224studio">
+  <link rel="stylesheet" href="/static/style.css?v=20261224paper">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -19,18 +19,18 @@
   <a class="skip-link" href="#main">К задачам</a>
   <header class="masthead">
     <div class="top">
-      <div class="brand"><img src="/favicon.svg?v=studio" width="36" height="36" alt="">Проверяльщик</div>
+      <div class="brand"><img src="/favicon.svg?v=paper" width="30" height="30" alt="">Проверяльщик</div>
       <nav class="site-nav practice-only" aria-label="Разделы">
-        <a href="/" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg>Задачи</a>
-        <a href="/control"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sheet"/></svg>Контрольная</a>
-        <a href="/playground"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#term"/></svg>Песочница</a>
-        <a href="/teacher"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#cap"/></svg>Кабинет учителя</a>
+        <a href="/" aria-current="page">Задачи</a>
+        <a href="/control">Контрольная</a>
+        <a href="/playground">Песочница</a>
+        <a href="/teacher">Кабинет учителя</a>
       </nav>
       <div class="top-tools">
         <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
           <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
-        <button id="account-open" class="primary" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#user"/></svg>Войти</button>
+        <button id="account-open" class="ghost-link" type="button" aria-haspopup="dialog">Войти</button>
         <div id="account-signed" class="account-signed hidden">
           <strong id="account-name"></strong>
           <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
@@ -44,7 +44,6 @@
     <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-title">
       <button type="button" id="account-close" class="icon-btn" title="Закрыть" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button>
       <form id="account-form" class="panel account-panel">
-      <img src="/favicon.svg?v=studio" width="44" height="44" alt="">
       <h2 id="account-title">Вход ученика</h2>
       <p id="account-hint" class="muted">Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».</p>
       <div class="account-fields">
@@ -65,11 +64,8 @@
     </dialog>
 
     <div id="onboard" class="onboard hidden">
-      <div>
-        <h2>Практика Python</h2>
-        <p>Выбери задачу, напиши решение и проверь его на тестах.</p>
-      </div>
-      <button type="button" id="onboard-ok" class="icon-btn" title="Скрыть приветствие" aria-label="Скрыть приветствие"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button>
+      <p>Войди в аккаунт, чтобы проверить решение и сохранить прогресс.</p>
+      <button type="button" id="onboard-ok" class="icon-btn" title="Скрыть подсказку" aria-label="Скрыть подсказку"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button>
     </div>
 
     <div id="exam-bar" class="exam-bar hidden">
@@ -195,7 +191,7 @@
             <span class="editor-meta">Python 3</span>
           </div>
           <div class="run-bar">
-            <button id="tutor-open" type="button" class="ghost-btn practice-assist"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#spark"/></svg>Помощник</button>
+            <button id="tutor-open" type="button" class="ghost-btn practice-assist">Помощник</button>
             <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
             <button id="run" type="button" title="Проверить решение (Ctrl + Enter)">Проверить</button>
           </div>
@@ -208,7 +204,7 @@
         <section id="tutor" class="panel tutor-panel practice-assist" aria-labelledby="tutor-title">
           <div class="tutor-head">
             <div>
-              <h2 id="tutor-title"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#spark"/></svg>Помощник</h2>
+              <h2 id="tutor-title">Помощник</h2>
             </div>
             <button id="tutor-toggle" type="button" class="ghost-btn" aria-expanded="true" aria-controls="tutor-body">Свернуть</button>
           </div>

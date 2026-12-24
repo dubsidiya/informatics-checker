@@ -471,8 +471,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in {"/", "/control"}:
             html = (WEB / "control.html").read_text(encoding="utf-8")
             html = html.replace(
-                "Проходной балл — 80%.",
-                "Проходной балл — 80%. После сдачи код сохранится текстовым файлом на рабочий стол. Когда появится интернет, копия работы уйдёт учителю.",
+                "<!--OFFLINE_NOTE-->",
+                "<p>После сдачи код сохранится текстовым файлом на рабочий стол. "
+                "Когда появится интернет, копия работы уйдёт учителю.</p>",
             )
             self._bytes(html.encode("utf-8"), "text/html; charset=utf-8")
             return
