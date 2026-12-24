@@ -82,11 +82,12 @@
 
     <main id="main">
     <details id="progress-card" class="progress-card panel hidden" aria-live="polite">
-      <summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#target"/></svg> Мой прогресс <span id="progress-summary" class="muted"></span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></summary>
+      <summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#target"/></svg> Мой маршрут <span id="progress-summary" class="muted"></span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></summary>
       <div class="progress-title">
         <h2 id="progress-heading">Продолжим обучение?</h2>
         <button id="export-progress" type="button" class="ghost-btn">Скачать мой прогресс</button>
       </div>
+      <p id="learning-focus" class="muted"></p>
       <div id="progress-recommendations" class="progress-recommendations"></div>
     </details>
     <button id="catalog-toggle" class="ghost-btn" type="button" aria-expanded="false" aria-controls="catalog"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#list"/></svg>Выбрать задачу<svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></button>
@@ -234,6 +235,7 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261224dbg"></script>
   <script src="/static/editor.js?v=20261224dbg"></script>
-  <script src="/static/app.js?v=20261224bank"></script>
+  <script src="/static/learning-plan.js?v=1"></script>
+  <script src="/static/app.js?v=20261224mentor"></script>
 </body>
 </html>

@@ -52,6 +52,7 @@ let refreshTimer = 0;
 let lastLoadedAt = 0;
 let loadingSummary = false;
 let accountsCache = [];
+const mentorAliases = new Map();
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -164,7 +165,7 @@ function loadPrefs() {
   } catch {
     view = "now";
   }
-  if (!["now", "journal", "controls", "analytics", "accounts", "archive"].includes(view)) view = "now";
+  if (!["now", "journal", "controls", "analytics", "mentor", "accounts", "archive"].includes(view)) view = "now";
   if (boardPeriod) boardPeriod.value = period;
   if (boardSort) boardSort.value = sortMode;
   if (boardCols) boardCols.value = colMode;
@@ -190,6 +191,7 @@ function openDrawer() {
 }
 
 function clearTeacherState() {
+  mentorAliases.clear();
   teacherCsrf = "";
   summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
@@ -197,7 +199,7 @@ function clearTeacherState() {
   closeDrawer();
   if (grid) grid.innerHTML = "";
   if (stats) stats.innerHTML = "";
-  for (const id of ["now", "analytics", "controls-board"]) {
+  for (const id of ["now", "analytics", "controls-board", "mentor-plans", "mentor-export-note"]) {
     const box = document.getElementById(id);
     if (box) box.innerHTML = "";
   }
@@ -465,6 +467,8 @@ function setView(next, persist) {
   if (boardCols) boardCols.disabled = journalOnly;
   if (boardSort) boardSort.disabled = journalOnly;
   if (view === "accounts") loadAccounts();
+  if (view === "mentor") renderMentor();
+  for (const filter of [boardSearch, boardTopic, boardPeriod]) if (filter) filter.disabled = view === "mentor";
   if (persist !== false) savePrefs();
 }
 
@@ -521,6 +525,7 @@ function renderAll() {
   renderGrid();
   renderControls();
   renderAnalytics();
+  if (view === "mentor") renderMentor();
 }
 
 function listOrEmpty(items, empty, render) {
@@ -747,6 +752,40 @@ function renderAnalytics() {
     </article>
   `;
 }
+
+function mentorRows() {
+  return window.CheckerLearningPlan.teacherRows(problems, summary.students || [], mentorAliases);
+}
+
+function renderMentor() {
+  const box = document.getElementById("mentor-plans");
+  if (!box) return;
+  const rows = mentorRows();
+  const button = document.getElementById("export-mentor-report");
+  if (button) button.disabled = !rows.length;
+  box.innerHTML = rows.length ? rows.map(({ name, alias, plan }) => `
+    <article class="classroom-card">
+      <h3>${escapeHtml(name)} <small class="muted">· ${escapeHtml(alias)}</small></h3>
+      <p>${escapeHtml(plan.reason)}</p>
+      ${plan.steps.length ? `<ol>${plan.steps.map(step => `<li><b>${escapeHtml(step.title)}</b> · ${escapeHtml(step.level)}<br><small>${escapeHtml(step.reason)}</small></li>`).join("")}</ol>` : ""}
+    </article>`).join("") : '<p class="muted">Пока нет сдач. Дождись первых попыток, чтобы собрать план.</p>';
+}
+
+document.getElementById("export-mentor-report")?.addEventListener("click", () => {
+  const rows = mentorRows();
+  if (!rows.length) return;
+  const payload = window.CheckerLearningPlan.report(rows);
+  const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = "mentor-report.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  document.getElementById("mentor-export-note").textContent =
+    "Файл подготовлен. Привязка псевдонимов видна в кабинете до перезагрузки страницы.";
+});
 
 function renderGrid() {
   if (!grid) return;

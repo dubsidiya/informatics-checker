@@ -357,28 +357,17 @@ function renderLearningProgress() {
   if (!studentId || examMode) return;
   const attempted = problems.filter(item => problemStats[item.id]?.attempts).length;
   const completed = problems.filter(item => solvedIds.has(item.id)).length;
-  const stuck = problems
-    .filter((item) => !solvedIds.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3)
-    .sort((a, b) => (problemStats[b.id]?.fails || 0) - (problemStats[a.id]?.fails || 0));
-  const topic = currentProblem?.topic || (topicFilter !== "все" ? topicFilter : "");
-  const recommendations = problems
-    .filter((item) => !solvedIds.has(item.id) && item.id !== currentId)
-    .sort((a, b) => {
-      const score = (item) => (item.topic === topic ? 100 : 0) + (item.level === currentProblem?.level ? 20 : 0)
-        + Math.min(30, (problemStats[item.id]?.fails || 0) * 5);
-      return score(b) - score(a);
-    })
-    .slice(0, 3);
-  els.progressHeading.textContent = stuck.length ? "Разберём то, где было сложно" : "Продолжим обучение?";
+  const preferredTopic = currentProblem?.topic || (topicFilter !== "все" ? topicFilter : "");
+  const plan = window.CheckerLearningPlan.build(problems, problemStats, { preferredTopic });
+  els.progressHeading.textContent = "Твой маршрут практики";
   els.progressSummary.textContent = `Решено ${completed} из ${problems.length} · начато ${attempted}`;
-  const items = [...stuck.slice(0, 1), ...recommendations]
-    .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
-    .slice(0, 3);
-  els.progressRecommendations.innerHTML = items.length
-    ? items.map((item) => `<button type="button" class="progress-task" data-progress-task="${escapeAttr(item.id)}">
-        <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${problemStats[item.id]?.fails ? ` · ${ruPlural(problemStats[item.id].fails, "ошибка", "ошибки", "ошибок")}` : ""}</small>
+  document.getElementById("learning-focus").textContent = plan.reason;
+  els.progressRecommendations.innerHTML = plan.steps.length
+    ? plan.steps.map((item, index) => `<button type="button" class="progress-task" data-progress-task="${escapeAttr(item.id)}">
+        <strong>${index + 1}. ${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}</small>
+        <small>${escapeHtml(item.reason)}</small>
       </button>`).join("")
-    : `<span class="muted">Все доступные задачи решены — отличный результат.</span>`;
+    : `<span class="muted">${escapeHtml(plan.reason)}</span>`;
 }
 
 let archivedExamItems = new Map();
