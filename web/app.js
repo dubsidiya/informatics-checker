@@ -52,9 +52,6 @@ const els = {
   tutorNote: document.getElementById("tutor-note"),
   tutorChips: document.getElementById("tutor-chips"),
   tutorHistory: document.getElementById("tutor-history"),
-  tutorForm: document.getElementById("tutor-form"),
-  tutorInput: document.getElementById("tutor-input"),
-  tutorSend: document.getElementById("tutor-send"),
   tutorSelection: document.getElementById("tutor-selection"),
   ideaSteps: document.getElementById("idea-steps"),
   ideaCover: document.getElementById("idea-cover"),
@@ -2286,7 +2283,7 @@ els.result.addEventListener("click", (event) => {
   }
   const tutorAsk = event.target.closest("[data-tutor-ask]");
   if (tutorAsk) {
-    askTutor("", tutorAsk.dataset.tutorAsk);
+    askTutor(tutorAsk.dataset.tutorAsk);
     return;
   }
   const solutionButton = event.target.closest("[data-view-solution]");
@@ -2410,31 +2407,17 @@ function renderTutorHistory() {
 function tutorChipList() {
   const selection = editorSelection().trim();
   const status = lastCheck && lastCheck.status;
-  if (tutorReviewReady) {
-    return [
-      ["explain_review", "Поясни разбор проще"],
-      ["next_step", "Следующий шаг"],
-      ["hint", "Дай подсказку"],
-    ];
-  }
+  const chips = [];
+  if (tutorReviewReady) chips.push(["explain_review", "Поясни разбор проще"]);
   if (status === "syntax" || (lastCheck && /Error/.test(String(lastCheck.message || "")))) {
-    const chips = [["explain_error", "Объясни ошибку"]];
-    if (selection) chips.push(["selection", "Разбери выделенные строки"]);
-    chips.push(["hint", "Дай подсказку"]);
-    return chips;
+    chips.push(["explain_error", "Объясни ошибку"], ["hint", "Дай подсказку"]);
+  } else if (status && status !== "ok") {
+    chips.push(["why_fail", "Почему не проходит?"], ["next_step", "Следующий шаг"], ["hint", "Дай подсказку"]);
+  } else {
+    chips.push(["start", "С чего начать?"], ["read", "Разбери условие"], ["idea", "Дай идею"]);
   }
-  if (status && status !== "ok") {
-    return [
-      ["why_fail", "Почему не проходит?"],
-      ["next_step", "Следующий шаг"],
-      ["hint", "Дай подсказку"],
-    ];
-  }
-  return [
-    ["start", "С чего начать?"],
-    ["read", "Разбери условие"],
-    ["idea", "Дай идею"],
-  ];
+  if (selection) chips.push(["selection", "Разбери выделенные строки"]);
+  return chips;
 }
 
 function renderTutorChips() {
@@ -2497,11 +2480,11 @@ function openTutorPanel() {
   }
 }
 
-async function askTutor(question, action) {
+async function askTutor(action) {
   if (!assistAllowed() || !currentId || tutorBusy) return;
+  const preset = String(action || "").trim();
+  if (!preset) return;
   openTutorPanel();
-  const text = (question || "").trim();
-  if (!text && !action) return;
   const loggedIn = await ensureSession().catch(() => false);
   if (!loggedIn) {
     const items = loadTutorHistory(currentId);
@@ -2511,9 +2494,8 @@ async function askTutor(question, action) {
     return;
   }
   tutorBusy = true;
-  if (els.tutorSend) els.tutorSend.disabled = true;
   const history = loadTutorHistory(currentId);
-  history.push({ role: "student", text: text || chipLabel(action) });
+  history.push({ role: "student", text: chipLabel(preset) });
   saveTutorHistory(currentId, history);
   renderTutorHistory();
   try {
@@ -2522,8 +2504,7 @@ async function askTutor(question, action) {
       headers: csrfHeaders(),
       body: JSON.stringify({
         problem_id: currentId,
-        question: text,
-        action: action || "",
+        action: preset,
         code: getCode(),
         selection: editorSelection(),
         attempt_id: lastCheck && lastCheck.attempt_id ? lastCheck.attempt_id : 0,
@@ -2550,8 +2531,6 @@ async function askTutor(question, action) {
     renderTutorHistory();
   } finally {
     tutorBusy = false;
-    if (els.tutorSend) els.tutorSend.disabled = false;
-    if (els.tutorInput) els.tutorInput.value = "";
   }
 }
 
@@ -2631,13 +2610,6 @@ function bindTutorUi() {
   if (els.tutorOpen) {
     els.tutorOpen.addEventListener("click", () => {
       openTutorPanel();
-      if (els.tutorInput) els.tutorInput.focus();
-    });
-  }
-  if (els.tutorForm) {
-    els.tutorForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      askTutor(els.tutorInput ? els.tutorInput.value : "", "");
     });
   }
   if (els.tutorChips) {
@@ -2646,7 +2618,7 @@ function bindTutorUi() {
       if (!button) return;
       const action = button.dataset.tutorChip;
       if (action === "idea") revealIdeaStep();
-      askTutor("", action);
+      askTutor(action);
     });
   }
   if (els.ideaReveal) els.ideaReveal.addEventListener("click", revealIdeaStep);

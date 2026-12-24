@@ -1581,34 +1581,6 @@ body.exam-on .practice-assist { display: none !important; }
   overflow-x: auto;
   white-space: pre-wrap;
 }
-.tutor-form { display: flex; flex-direction: column; gap: 8px; }
-.tutor-ask-label { font-size: 13px; color: var(--muted); }
-#tutor-input {
-  width: 100%;
-  min-height: 64px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
-  font: 14px/1.45 var(--sans);
-  background: var(--surface);
-  color: var(--ink);
-  resize: vertical;
-}
-.tutor-form-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-#tutor-send {
-  background: var(--ink);
-  color: var(--paper);
-  border: 0;
-  border-radius: 999px;
-  padding: 8px 14px;
-  font: 600 14px var(--sans);
-  cursor: pointer;
-}
 .tutor-inline {
   margin-top: 8px;
 }

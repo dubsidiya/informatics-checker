@@ -7,7 +7,7 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261223tutor">
+  <link rel="stylesheet" href="/static/style.css?v=20261224tutor2">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -196,16 +196,9 @@
               <span id="tutor-depth" class="tutor-depth">Шаг 1 · Направление</span>
               <span id="tutor-note" class="muted">Подсказываю по шагам, готовый ответ не выдаю</span>
             </div>
-            <div id="tutor-chips" class="chips tutor-chips" role="group" aria-label="Быстрые вопросы"></div>
+            <div id="tutor-chips" class="chips tutor-chips" role="group" aria-label="Готовые вопросы помощнику"></div>
+            <p id="tutor-selection" class="muted hidden">Учтены выделенные строки</p>
             <div id="tutor-history" class="tutor-history" aria-live="polite"></div>
-            <form id="tutor-form" class="tutor-form">
-              <label class="tutor-ask-label" for="tutor-input">Свой вопрос</label>
-              <textarea id="tutor-input" maxlength="1200" rows="2" placeholder="Например: почему цикл берёт не те числа?"></textarea>
-              <div class="tutor-form-actions">
-                <span id="tutor-selection" class="muted hidden">Учтены выделенные строки</span>
-                <button id="tutor-send" type="submit">Спросить</button>
-              </div>
-            </form>
           </div>
         </section>
         <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
@@ -231,6 +224,6 @@
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
   <script src="/static/student-auth.js?v=20261223fix"></script>
-  <script src="/static/app.js?v=20261223tutor"></script>
+  <script src="/static/app.js?v=20261224tutor2"></script>
 </body>
 </html>

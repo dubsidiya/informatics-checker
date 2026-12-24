@@ -37,7 +37,7 @@ from checker.mentor import add_mentor
 from checker.grade import grade_solution
 from checker.mailer import ingest_report, report_text, schedule_control_mail
 from checker import ans_review
-from checker.tutor import ask_tutor, build_idea_steps, tutor_status
+from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.sandbox import run_playground
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
@@ -1615,6 +1615,11 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8") or "{}")
             if not isinstance(payload, dict):
                 raise ValueError("bad payload")
+            action = payload.get("action")
+            if not isinstance(action, str) or action.strip() not in ALLOWED_ACTIONS:
+                raise ValueError("bad action")
+            # Client free-text is discarded: the assistant answers only preset actions.
+            payload.pop("question", None)
             problem_id = str(payload.get("problem_id") or "").strip()
             problem = get_problem(problem_id)
             result = ask_tutor(session, problem, payload)
