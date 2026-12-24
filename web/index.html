@@ -7,7 +7,7 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261224tutor2">
+  <link rel="stylesheet" href="/static/style.css?v=20261224tutor3">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
@@ -198,6 +198,10 @@
             </div>
             <div id="tutor-chips" class="chips tutor-chips" role="group" aria-label="Готовые вопросы помощнику"></div>
             <p id="tutor-selection" class="muted hidden">Учтены выделенные строки</p>
+            <div id="tutor-loading" class="tutor-loading hidden" role="status" aria-live="polite">
+              <div class="tutor-loading-track" aria-hidden="true"><span class="tutor-loading-bar"></span></div>
+              <p>Помощник готовит ответ…</p>
+            </div>
             <div id="tutor-history" class="tutor-history" aria-live="polite"></div>
           </div>
         </section>
@@ -224,6 +228,6 @@
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/static/theme.js?v=20261121b"></script>
   <script src="/static/student-auth.js?v=20261223fix"></script>
-  <script src="/static/app.js?v=20261224tutor2"></script>
+  <script src="/static/app.js?v=20261224tutor3"></script>
 </body>
 </html>

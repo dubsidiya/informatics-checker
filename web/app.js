@@ -52,6 +52,7 @@ const els = {
   tutorNote: document.getElementById("tutor-note"),
   tutorChips: document.getElementById("tutor-chips"),
   tutorHistory: document.getElementById("tutor-history"),
+  tutorLoading: document.getElementById("tutor-loading"),
   tutorSelection: document.getElementById("tutor-selection"),
   ideaSteps: document.getElementById("idea-steps"),
   ideaCover: document.getElementById("idea-cover"),
@@ -102,6 +103,9 @@ let checkGeneration = 0;
 let lastCheck = null;
 let tutorBusy = false;
 let tutorReviewReady = false;
+let tutorChipKey = "";
+let tutorChipPointer = false;
+let tutorActiveAction = "";
 let ideaStepsCache = [];
 let ideaShown = 0;
 
@@ -2393,14 +2397,19 @@ function renderSafeMarkdown(text) {
   return html.replace(/@@CODE(\d+)@@/g, (_, index) => blocks[Number(index)] || "");
 }
 
-function renderTutorHistory() {
+function renderTutorHistory(options = {}) {
   if (!els.tutorHistory) return;
   const items = loadTutorHistory(currentId);
-  els.tutorHistory.innerHTML = items.map((item) => `
-    <article class="tutor-msg ${item.role === "student" ? "student" : "assistant"}">
+  const pending = options.pending
+    ? `<article class="tutor-msg assistant pending"><p>Помощник готовит ответ…</p></article>`
+    : "";
+  els.tutorHistory.innerHTML = items.map((item, index) => {
+    const fresh = options.fresh && index === items.length - 1 && item.role !== "student";
+    return `
+    <article class="tutor-msg ${item.role === "student" ? "student" : "assistant"}${fresh ? " fresh" : ""}">
       ${renderSafeMarkdown(item.text || "")}
-    </article>
-  `).join("");
+    </article>`;
+  }).join("") + pending;
   els.tutorHistory.scrollTop = els.tutorHistory.scrollHeight;
 }
 
@@ -2420,14 +2429,52 @@ function tutorChipList() {
   return chips;
 }
 
-function renderTutorChips() {
+function tutorChipsSignature() {
+  return tutorChipList().map(([action, label]) => `${action}:${label}`).join("|");
+}
+
+function syncTutorChipState() {
   if (!els.tutorChips) return;
-  els.tutorChips.innerHTML = tutorChipList().map(([action, label]) => (
-    `<button type="button" data-tutor-chip="${escapeAttr(action)}">${escapeHtml(label)}</button>`
-  )).join("");
+  els.tutorChips.querySelectorAll("button[data-tutor-chip]").forEach((button) => {
+    const active = tutorBusy && button.dataset.tutorChip === tutorActiveAction;
+    button.disabled = tutorBusy;
+    button.classList.toggle("busy", active);
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-busy", String(active));
+  });
   if (els.tutorSelection) {
     els.tutorSelection.classList.toggle("hidden", !editorSelection().trim());
   }
+}
+
+function renderTutorChips() {
+  if (!els.tutorChips) return;
+  const key = tutorChipsSignature();
+  const hasButtons = els.tutorChips.childElementCount > 0;
+  if (hasButtons && (tutorChipPointer || tutorBusy || key === tutorChipKey)) {
+    syncTutorChipState();
+    return;
+  }
+  tutorChipKey = key;
+  els.tutorChips.innerHTML = tutorChipList().map(([action, label]) => (
+    `<button type="button" data-tutor-chip="${escapeAttr(action)}">${escapeHtml(label)}</button>`
+  )).join("");
+  syncTutorChipState();
+}
+
+function setTutorLoading(on) {
+  if (!els.tutorLoading) return;
+  els.tutorLoading.classList.toggle("hidden", !on);
+}
+
+function scrollNodeIntoPage(node) {
+  if (!node) return;
+  const top = node.getBoundingClientRect().top + (window.pageYOffset || window.scrollY || 0) - 16;
+  window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function localSeesLine() {
@@ -2480,25 +2527,44 @@ function openTutorPanel() {
   }
 }
 
+function pushTutorMessage(text) {
+  const items = loadTutorHistory(currentId);
+  items.push({ role: "assistant", text });
+  saveTutorHistory(currentId, items);
+  renderTutorHistory({ fresh: true });
+  scrollNodeIntoPage(els.tutorHistory && els.tutorHistory.lastElementChild);
+}
+
 async function askTutor(action) {
-  if (!assistAllowed() || !currentId || tutorBusy) return;
+  if (!assistAllowed() || !currentId) return;
   const preset = String(action || "").trim();
   if (!preset) return;
-  openTutorPanel();
-  const loggedIn = await ensureSession().catch(() => false);
-  if (!loggedIn) {
-    const items = loadTutorHistory(currentId);
-    items.push({ role: "assistant", text: "Сначала войди в аккаунт — тогда помощник увидит твои проверки." });
-    saveTutorHistory(currentId, items);
-    renderTutorHistory();
+  if (tutorBusy) {
+    pushTutorMessage("Помощник ещё готовит предыдущий ответ. Подожди секунду.");
     return;
   }
+  openTutorPanel();
   tutorBusy = true;
-  const history = loadTutorHistory(currentId);
-  history.push({ role: "student", text: chipLabel(preset) });
-  saveTutorHistory(currentId, history);
-  renderTutorHistory();
+  tutorActiveAction = preset;
+  setTutorLoading(true);
+  renderTutorChips();
+  const started = Date.now();
   try {
+    let loggedIn = false;
+    try {
+      loggedIn = await ensureSession();
+    } catch (error) {
+      pushTutorMessage((error && error.message) || "Не удалось проверить вход. Обнови страницу и попробуй ещё раз.");
+      return;
+    }
+    if (!loggedIn) {
+      pushTutorMessage("Сначала войди в аккаунт — тогда помощник увидит твои проверки.");
+      return;
+    }
+    const history = loadTutorHistory(currentId);
+    history.push({ role: "student", text: chipLabel(preset) });
+    saveTutorHistory(currentId, history);
+    renderTutorHistory({ pending: true });
     const response = await fetch("/api/tutor/ask", {
       method: "POST",
       headers: csrfHeaders(),
@@ -2514,6 +2580,8 @@ async function askTutor(action) {
     const reply = response.ok
       ? (data.reply || "Помощник не смог ответить.")
       : (data.detail || "Помощник сейчас недоступен.");
+    const elapsed = Date.now() - started;
+    if (elapsed < 450) await waitMs(450 - elapsed);
     history.push({ role: "assistant", text: reply });
     saveTutorHistory(currentId, history);
     if (response.ok) {
@@ -2523,14 +2591,17 @@ async function askTutor(action) {
       if (els.tutorSees && data.sees_line) els.tutorSees.textContent = data.sees_line;
       if (els.tutorNote && data.anti_spoiler) els.tutorNote.textContent = data.anti_spoiler;
     }
-    renderTutorHistory();
-    renderTutorChips();
+    renderTutorHistory({ fresh: true });
+    scrollNodeIntoPage(els.tutorHistory && els.tutorHistory.lastElementChild);
   } catch {
-    history.push({ role: "assistant", text: "Не удалось связаться с помощником. Попробуй ещё раз." });
-    saveTutorHistory(currentId, history);
-    renderTutorHistory();
+    const elapsed = Date.now() - started;
+    if (elapsed < 450) await waitMs(450 - elapsed);
+    pushTutorMessage("Не удалось связаться с помощником. Попробуй ещё раз.");
   } finally {
     tutorBusy = false;
+    tutorActiveAction = "";
+    setTutorLoading(false);
+    renderTutorChips();
   }
 }
 
@@ -2610,13 +2681,29 @@ function bindTutorUi() {
   if (els.tutorOpen) {
     els.tutorOpen.addEventListener("click", () => {
       openTutorPanel();
+      scrollNodeIntoPage(els.tutor);
     });
   }
   if (els.tutorChips) {
+    const holdChips = () => { tutorChipPointer = true; };
+    const releaseChips = () => {
+      window.setTimeout(() => {
+        tutorChipPointer = false;
+        if (!tutorBusy) renderTutorChips();
+      }, 0);
+    };
+    els.tutorChips.addEventListener("pointerdown", holdChips);
+    els.tutorChips.addEventListener("mousedown", holdChips);
+    els.tutorChips.addEventListener("touchstart", holdChips, { passive: true });
+    document.addEventListener("pointerup", releaseChips);
+    document.addEventListener("mouseup", releaseChips);
+    document.addEventListener("touchend", releaseChips);
+    document.addEventListener("pointercancel", releaseChips);
     els.tutorChips.addEventListener("click", (event) => {
       const button = event.target.closest("[data-tutor-chip]");
-      if (!button) return;
+      if (!button || button.disabled) return;
       const action = button.dataset.tutorChip;
+      button.classList.add("active", "busy");
       if (action === "idea") revealIdeaStep();
       askTutor(action);
     });
@@ -2625,6 +2712,10 @@ function bindTutorUi() {
   if (els.ideaNext) els.ideaNext.addEventListener("click", revealIdeaStep);
   document.addEventListener("selectionchange", () => {
     if (!assistAllowed()) return;
+    if (tutorChipPointer || tutorBusy) {
+      if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
+      return;
+    }
     renderTutorChips();
     if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
   });

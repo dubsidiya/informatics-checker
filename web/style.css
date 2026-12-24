@@ -1567,6 +1567,53 @@ body.exam-on .practice-assist { display: none !important; }
 }
 .tutor-msg.student { background: var(--chip); }
 .tutor-msg.assistant { background: var(--info-bg); }
+.tutor-msg.pending { opacity: 0.78; }
+.tutor-msg.fresh { animation: tutor-reply-in 0.45s ease; }
+.tutor-chips button:disabled { opacity: 0.62; cursor: wait; }
+.tutor-chips button.busy,
+.tutor-chips button.active {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+.tutor-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+.tutor-loading.hidden { display: none; }
+.tutor-loading p { margin: 0; color: var(--muted); font-size: 13px; }
+.tutor-loading-track {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--chip);
+}
+.tutor-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--info);
+  animation: tutor-loading-slide 1s ease-in-out infinite;
+}
+@keyframes tutor-loading-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+@keyframes tutor-reply-in {
+  from { opacity: 0.25; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tutor-loading-bar,
+  .tutor-msg.fresh { animation: none; }
+  .tutor-loading-bar { width: 100%; transform: none; }
+}
 .tutor-msg p { margin: 0; }
 .tutor-msg p + p, .tutor-msg pre { margin-top: 8px; }
 .tutor-msg code, .tutor-msg pre {
