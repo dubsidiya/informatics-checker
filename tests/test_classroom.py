@@ -451,6 +451,42 @@ class ClassroomApiTests(unittest.TestCase):
         self.assertNotEqual(fail2["explanation"]["retry"], fail2["explanation"]["thought"])
         self.assertEqual(fail2["explanation"]["how"], fail["explanation"]["how"])
 
+    def test_teacher_period_excludes_older_successes_and_counts_retries(self):
+        path = "/api/teacher/summary"
+        start = 2_500_000_000.5
+        url = f"{path}?since={start}"
+        self.assertEqual(self._request("GET", url)[0], 401)
+        cookie, _ = self._login()
+        for invalid in ("-1", "nan", "inf", "yesterday"):
+            self.assertEqual(self._request("GET", f"{path}?since={invalid}", cookie=cookie)[0], 400)
+        pid = "ege7-177"
+
+        def save(name, status, delta):
+            return record_attempt(name, pid, status, int(status == "ok"), 1, status, "", ts=start + delta)
+
+        previous = save("Earlier", "ok", -0.01)
+        save("Earlier", "fail", 0)
+        save("Earlier", "syntax", 1)
+        latest = save("Earlier", "fail", 1)
+        save("Retried", "fail", 2)
+        save("Retried", "ok", 3)
+        save("Retried", "ok", 4)
+        status, _, board = self._request("GET", url, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(board["total_attempts"], 6)
+        self.assertEqual(board["total_students"], 2)
+        self.assertEqual([s["student"] for s in board["stuck"]], ["Earlier"])
+        self.assertNotIn(previous, [r["id"] for r in board["recent"]])
+        cells = {s["name"]: s["problems"][pid] for s in board["students"]}
+        self.assertEqual(cells["Earlier"]["best_attempt_id"], latest)
+        self.assertEqual(cells["Retried"]["failures"], 1)
+        task = board["hard_tasks"][0]
+        self.assertEqual((task["solved"], task["successful_attempts"], task["fails"]), (1, 2, 4))
+        self.assertEqual(task["success_rate"], 33)
+        _, _, board = self._request("GET", path, cookie=cookie)
+        cell = next(s for s in board["students"] if s["name"] == "Earlier")["problems"][pid]
+        self.assertEqual((cell["best_attempt_id"], cell["attempts"], cell["failures"]), (previous, 4, 3))
+
     def test_teacher_import_json(self):
         cookie, csrf = self._login()
         payload = [

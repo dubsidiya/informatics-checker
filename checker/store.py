@@ -580,7 +580,7 @@ def export_backup_json() -> dict[str, Any]:
     }
 
 
-def summarize() -> dict[str, Any]:
+def summarize(*, since: float = 0.0) -> dict[str, Any]:
     init_store()
     with _LOCK:
         conn = _connect()
@@ -588,8 +588,10 @@ def summarize() -> dict[str, Any]:
             """
             SELECT id, ts, student, problem_id, status, passed, total, message, student_id
             FROM attempts
-            ORDER BY ts ASC
-            """
+            WHERE ts >= ?
+            ORDER BY ts ASC, id ASC
+            """,
+            (since,),
         ).fetchall()
         labels = _student_display_labels(conn)
         total_attempts = len(rows)
@@ -618,6 +620,7 @@ def summarize() -> dict[str, Any]:
             {
                 "problem_id": pid,
                 "attempts": 0,
+                "failures": 0,
                 "status": row["status"],
                 "passed": row["passed"],
                 "total": row["total"],
@@ -630,6 +633,7 @@ def summarize() -> dict[str, Any]:
             },
         )
         cell["attempts"] += 1
+        cell["failures"] += int(row["status"] != "ok")
         cell["status"] = row["status"]
         cell["passed"] = row["passed"]
         cell["total"] = row["total"]
@@ -673,54 +677,44 @@ def summarize() -> dict[str, Any]:
     catalog = distinct_problems()
     by_problem = {item.id: item for item in catalog}
     topic_stats: dict[str, dict[str, Any]] = {}
+    task_stats: dict[str, dict[str, Any]] = {}
     for item in catalog:
-        topic_stats[item.topic] = {
+        topic_stats.setdefault(item.topic, {
             "topic": item.topic,
             "tasks": 0,
             "attempted": 0,
             "solved": 0,
             "attempts": 0,
-        }
+        })["tasks"] += 1
     for bucket in roster:
         for problem_id, cell in bucket["problems"].items():
             problem = by_problem.get(problem_id)
             if not problem:
                 continue
-            stat = topic_stats.setdefault(problem.topic, {
-                "topic": problem.topic, "tasks": 0, "attempted": 0, "solved": 0, "attempts": 0,
-            })
-            stat["attempted"] += 1
-            stat["attempts"] += int(cell.get("attempts") or 0)
-            if cell.get("best_status") == "ok":
-                stat["solved"] += 1
-    for stat in topic_stats.values():
-        stat["tasks"] = sum(1 for item in catalog if item.topic == stat["topic"])
-        stat["success_rate"] = round(stat["solved"] / stat["attempted"] * 100) if stat["attempted"] else 0
-    hard_tasks: list[dict[str, Any]] = []
-    for problem_id, problem in by_problem.items():
-        attempts = 0
-        fails = 0
-        solved = 0
-        for bucket in roster:
-            cell = bucket["problems"].get(problem_id)
-            if not cell:
-                continue
-            attempts += int(cell.get("attempts") or 0)
-            if cell.get("best_status") == "ok":
-                solved += 1
-            else:
-                fails += int(cell.get("attempts") or 0)
-        if attempts:
-            hard_tasks.append({
+            stat = topic_stats[problem.topic]
+            task = task_stats.setdefault(problem_id, {
                 "problem_id": problem_id,
                 "title": problem.title,
                 "topic": problem.topic,
                 "level": problem.level,
-                "attempts": attempts,
-                "fails": fails,
-                "solved": solved,
-                "success_rate": round(solved / max(1, solved + fails) * 100),
+                "attempts": 0,
+                "fails": 0,
+                "solved": 0,
             })
+            task["attempts"] += cell["attempts"]
+            task["fails"] += cell["failures"]
+            stat["attempted"] += 1
+            stat["attempts"] += cell["attempts"]
+            if cell.get("best_status") == "ok":
+                stat["solved"] += 1
+                task["solved"] += 1
+    for stat in topic_stats.values():
+        stat["success_rate"] = round(stat["solved"] / stat["attempted"] * 100) if stat["attempted"] else 0
+    hard_tasks = list(task_stats.values())
+    for task in hard_tasks:
+        # "solved" counts pupils. The rate counts submissions, including retries.
+        task["successful_attempts"] = task["attempts"] - task["fails"]
+        task["success_rate"] = int(100 * task["successful_attempts"] / task["attempts"] + 0.5)
     hard_tasks.sort(key=lambda item: (-item["fails"], item["success_rate"], -item["attempts"]))
     now = time.time()
     inactive = [

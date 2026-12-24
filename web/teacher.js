@@ -50,6 +50,8 @@ let openStudent = "";
 let openStudentId = "";
 let refreshTimer = 0;
 let lastLoadedAt = 0;
+let summaryGeneration = 0;
+let loadedSince = 0;
 let loadingSummary = false;
 let accountsCache = [];
 
@@ -98,9 +100,9 @@ function clockLeft(deadline) {
   return `${min}:${String(sec % 60).padStart(2, "0")}`;
 }
 
-function periodStart() {
-  if (period === "all") return 0;
-  if (period === "lesson") return Date.now() / 1000 - 45 * 60;
+function periodStart(value = period) {
+  if (value === "all") return 0;
+  if (value === "lesson") return Date.now() / 1000 - 45 * 60;
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   return start.getTime() / 1000;
@@ -109,7 +111,7 @@ function periodStart() {
 function inPeriod(ts) {
   if (period === "all") return true;
   if (!ts) return false;
-  return ts >= periodStart();
+  return ts >= loadedSince;
 }
 
 function readCookie(name) {
@@ -190,6 +192,12 @@ function openDrawer() {
 }
 
 function clearTeacherState() {
+  summaryGeneration += 1;
+  loadingSummary = false;
+  board.removeAttribute("aria-busy");
+  boardPeriod.value = period;
+  loadedSince = 0;
+  solutionViews = [];
   teacherCsrf = "";
   summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
@@ -279,10 +287,21 @@ async function showBoard() {
 }
 
 async function loadSummary() {
-  if (loadingSummary) return;
+  const generation = ++summaryGeneration;
+  const requestedPeriod = boardPeriod.value || "all";
+  const since = periodStart(requestedPeriod);
   loadingSummary = true;
+  board.setAttribute("aria-busy", "true");
   try {
-    summary = await api("/api/teacher/summary");
+    const data = await api(since ? `/api/teacher/summary?since=${since}` : "/api/teacher/summary");
+    if (generation !== summaryGeneration) return;
+    if (period !== requestedPeriod) {
+      closeDrawer();
+      period = requestedPeriod;
+      savePrefs();
+    }
+    loadedSince = since;
+    summary = data;
     const hadArchive = problems.some(item => item.archived);
     problems = problems.filter(item => !item.archived);
     for (const item of summary.archived_problems || []) {
@@ -293,8 +312,15 @@ async function loadSummary() {
     lastLoadedAt = Date.now();
     renderAll();
     if (boardUpdated) boardUpdated.textContent = `Обновлено ${when(lastLoadedAt / 1000)}`;
+  } catch (error) {
+    if (generation !== summaryGeneration) return;
+    boardPeriod.value = period;
+    throw error;
   } finally {
-    loadingSummary = false;
+    if (generation === summaryGeneration) {
+      loadingSummary = false;
+      board.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -676,11 +702,12 @@ function renderControls() {
 
 function periodTopicStats() {
   const map = new Map();
-  for (const problem of topicProblems()) {
+  const selected = topicProblems();
+  for (const problem of selected) {
     map.set(problem.topic, { topic: problem.topic, attempted: 0, solved: 0, attempts: 0 });
   }
   for (const student of roster()) {
-    for (const problem of topicProblems()) {
+    for (const problem of selected) {
       const cell = student.problems?.[problem.id];
       if (!cell) continue;
       if (period !== "all" && !inPeriod(cell.ts)) continue;
@@ -699,17 +726,16 @@ function periodTopicStats() {
 
 function periodHardTasks() {
   const rows = [];
+  const students = roster();
   for (const problem of topicProblems()) {
     let attempts = 0;
     let fails = 0;
-    let solved = 0;
-    for (const student of roster()) {
+    for (const student of students) {
       const cell = student.problems?.[problem.id];
       if (!cell) continue;
       if (period !== "all" && !inPeriod(cell.ts)) continue;
       attempts += cell.attempts || 0;
-      if (cell.best_status === "ok") solved += 1;
-      else fails += cell.attempts || 0;
+      fails += cell.failures;
     }
     if (!attempts) continue;
     rows.push({
@@ -717,8 +743,7 @@ function periodHardTasks() {
       title: problem.title,
       attempts,
       fails,
-      solved,
-      success_rate: Math.round(solved / Math.max(1, solved + fails) * 100),
+      success_rate: Math.round(100 * (attempts - fails) / attempts),
     });
   }
   return rows.sort((a, b) => b.fails - a.fails || a.success_rate - b.success_rate || b.attempts - a.attempts).slice(0, 10);
@@ -739,7 +764,7 @@ function renderAnalytics() {
     </article>
     <article class="classroom-card">
       <h3>Самые сложные задачи</h3>
-      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · ${item.success_rate}% успеха · ${item.fails} неудач</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
+      ${hardTasks.length ? `<ul>${hardTasks.map((item) => `<li><button type="button" class="ghost-link" data-find-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.title)}</button> · успешных попыток ${item.attempts - item.fails} из ${item.attempts} (${item.success_rate}%) · ${ruPlural(item.fails, "ошибка", "ошибки", "ошибок")}</li>`).join("")}</ul>` : `<p class="muted">Пока недостаточно попыток.</p>`}
     </article>
     <article class="classroom-card">
       <h3>Нет активности 45+ минут</h3>
@@ -754,7 +779,7 @@ function renderGrid() {
   const top = wrap.scrollTop;
   const left = wrap.scrollLeft;
   const rowsData = roster();
-  if (!summary.students.length) {
+  if (!summary.students.length && period === "all") {
     wrap.innerHTML = `<p class="muted">Пока никто не отправлял решения. Пусть ученики укажут имя и нажмут «Проверить».</p>`;
     return;
   }
@@ -824,7 +849,7 @@ function showStudent(name, studentId) {
       return `<li><button type="button" class="history-item ${klass}" data-id="${cell.best_attempt_id || cell.attempt_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)} · ${label} · ${triesLabel(cell.attempts)}</button></li>`;
     }).join("")}</ul>`
     : `<p class="muted">В этом срезе у ученика нет сдач.</p>`;
-  const control = ((summary.controls && summary.controls.latest) || []).find((item) => item.student === name);
+  const control = ((summary.controls && summary.controls.latest) || []).find((item) => item.student === name && inPeriod(item.ts));
   const controlHtml = control
     ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}">Контрольная · ${control.passed} из ${control.total}</button></p>`
     : "";
@@ -836,7 +861,7 @@ function showStudent(name, studentId) {
       </div>
       <button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>
     </div>
-    <p class="muted">${student.solved} сдано всего · ${triesLabel(student.attempts)} · ${ago(student.last_ts)}</p>
+    <p class="muted">${student.solved} сдано за выбранный период · ${triesLabel(student.attempts)} · ${ago(student.last_ts)}</p>
     ${controlHtml}
     <h3>Задачи в срезе</h3>
     ${list}
@@ -844,7 +869,8 @@ function showStudent(name, studentId) {
 }
 
 async function openAttempt(student, problemId, attemptId, studentId) {
-  openCell = { student, problemId, attemptId, studentId };
+  const requested = { student, problemId, attemptId, studentId };
+  openCell = requested;
   openStudent = "";
   openStudentId = "";
   openDrawer();
@@ -859,6 +885,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         : api(`/api/teacher/latest?${identity}&problem_id=${encodeURIComponent(problemId)}`),
       api(`/api/teacher/attempts?${identity}&problem_id=${encodeURIComponent(problemId)}`),
     ]);
+    if (openCell !== requested) return;
     const problem = problems.find((entry) => entry.id === item.problem_id);
     const isControl = item.problem_id === "control";
     let review = [];
@@ -892,7 +919,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       </li>`;
     }).join("");
     const currentId = String(item.id);
-    const historyHtml = (history || []).map((entry) => {
+    const historyHtml = (history || []).filter((entry) => inPeriod(entry.ts)).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
       const active = String(entry.id) === currentId ? " active" : "";
       return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
@@ -931,6 +958,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
     `;
   } catch (error) {
+    if (openCell !== requested) return;
     attemptBox.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>`;
   }
 }
@@ -962,6 +990,7 @@ function stopAuto() {
 function startAuto() {
   stopAuto();
   refreshTimer = setInterval(() => {
+    if (loadingSummary) return;
     loadSummary().catch((error) => {
       note(error.message || "Автообновление не удалось.");
     });
@@ -1111,7 +1140,7 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.closest("[data-export-controls]")) {
-    const since = Math.floor(periodStart());
+    const since = loadedSince;
     downloadExport(`/api/teacher/controls.txt?since=${since}`, "controls.txt").catch((error) => {
       note(error.message || "Не удалось скачать работы.");
     });
@@ -1165,9 +1194,7 @@ boardCols.addEventListener("change", () => {
 });
 
 boardPeriod.addEventListener("change", () => {
-  period = boardPeriod.value || "all";
-  savePrefs();
-  renderAll();
+  loadSummary().catch((error) => note(error.message || "Не удалось обновить журнал за выбранный период."));
 });
 
 if (boardSort) {

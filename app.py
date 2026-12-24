@@ -911,8 +911,15 @@ class Handler(SimpleHTTPRequestHandler):
             if not self._teacher():
                 self._send_json({"detail": "Нужен вход учителя"}, 401)
                 return
+            try:
+                since = float((query.get("since") or ["0"])[0])
+                if not 0 <= since <= 1e12:
+                    raise ValueError
+            except ValueError:
+                self._send_json({"detail": "Некорректное начало периода."}, 400)
+                return
             self._sweep_expired_controls()
-            self._send_json(summarize())
+            self._send_json(summarize(since=since))
             return
         if path == "/api/teacher/attempts":
             if not self._teacher():
