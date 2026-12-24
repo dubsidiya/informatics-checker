@@ -5,34 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Журнал сдач проверяльщика решений.">
   <title>Кабинет учителя</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261224class">
+  <link rel="icon" href="/favicon.svg?v=studio" type="image/svg+xml">
+  <script src="/static/theme.js?v=20261224studio"></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261224studio">
 </head>
 <body class="teacher-page">
   <a class="skip-link" href="#main">К журналу</a>
-  <div class="page">
-    <header class="top">
-      <div>
-        <p class="eyebrow">Проверяльщик</p>
-        <h1>Кабинет учителя</h1>
-        <p class="app-version" id="app-version"><!--APP_VERSION--></p>
-      </div>
+  <header class="masthead">
+    <div class="top">
+      <div class="brand"><img src="/favicon.svg?v=studio" width="36" height="36" alt="">Проверяльщик</div>
+      <nav class="site-nav practice-only" aria-label="Разделы">
+        <a href="/"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg>Задачи</a>
+        <a href="/control"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sheet"/></svg>Контрольная</a>
+        <a href="/playground"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#term"/></svg>Песочница</a>
+        <a href="/teacher" aria-current="page"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#cap"/></svg>Кабинет учителя</a>
+      </nav>
       <div class="top-tools">
-        <a class="ghost-link" href="/">К задачам</a>
-        <button id="logout" class="ghost-link hidden" type="button">Выйти</button>
-        <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Переключить тему">
-          <span class="icon" aria-hidden="true"></span><span class="label">Тема</span>
+        <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
+        <button id="logout" class="ghost-link hidden" type="button">Выйти</button>
       </div>
-    </header>
+    </div>
+  </header>
+  <div class="page">
+    <h1 class="sr-only">Кабинет учителя</h1>
 
     <main id="main">
     <section id="login-panel" class="panel login-panel">
-      <h2>Вход</h2>
-      <p class="muted">Пин задаётся на сервере. После урока скачай журнал во вкладке «Копии», чтобы оценки не пропали при выкладке.</p>
+      <div class="login-art" aria-hidden="true"></div>
+      <h2>Кабинет учителя</h2>
+      <p class="muted">Войдите, чтобы открыть журнал, посмотреть решения и управлять доступом к заданиям.</p>
       <form id="login-form" class="login-form">
-        <label class="name-field" for="pin">Пин учителя
-          <input id="pin" type="password" autocomplete="current-password" placeholder="Пин учителя" required autofocus>
+        <label class="name-field" for="pin">ПИН-код
+          <input id="pin" type="password" autocomplete="current-password" placeholder="Введите ПИН-код" required autofocus>
         </label>
         <button type="submit">Войти</button>
       </form>
@@ -141,6 +147,7 @@
       </section>
     </section>
     </main>
+    <footer class="app-version" id="app-version"><!--APP_VERSION--></footer>
   </div>
 
   <div id="teacher-drawer" class="teacher-drawer hidden" hidden>
@@ -148,7 +155,6 @@
     <section id="attempt" class="panel result teacher-drawer-panel" aria-live="polite" tabindex="-1"></section>
   </div>
 
-  <script src="/static/theme.js?v=20261007c"></script>
-  <script src="/static/teacher.js?v=20261224class"></script>
+  <script src="/static/teacher.js?v=20261224studio"></script>
 </body>
 </html>

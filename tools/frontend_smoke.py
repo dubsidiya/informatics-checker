@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import re
+from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -14,6 +17,20 @@ def main() -> None:
     teacher_js = (WEB / "teacher.js").read_text(encoding="utf-8")
     style = (WEB / "style.css").read_text(encoding="utf-8")
     errors = []
+    icons = {node.get("id") for node in ElementTree.parse(WEB / "icons.svg").iter()}
+    for path in WEB.glob("*.html"):
+        html = path.read_text(encoding="utf-8")
+        ids = Counter(re.findall(r'\sid="([^"]+)"', html))
+        for name, count in ids.items():
+            if count > 1:
+                errors.append(f"{path.name}: duplicate id {name}")
+        for name in re.findall(r'\s(?:for|aria-controls|aria-labelledby)="([^"]+)"', html):
+            for target in name.split():
+                if target not in ids:
+                    errors.append(f"{path.name}: missing control {target}")
+        for icon in re.findall(r'href="/static/icons.svg#([^"]+)"', html):
+            if icon not in icons:
+                errors.append(f"{path.name}: missing icon {icon}")
     if "cdnjs.cloudflare.com" in index or "cdnjs.cloudflare.com" in teacher:
         errors.append("CDN leftover in HTML")
     vendor = WEB / "vendor" / "codemirror" / "lib" / "codemirror.min.js"

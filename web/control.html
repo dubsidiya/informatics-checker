@@ -5,45 +5,51 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Cache-Control" content="no-store">
   <title>Контрольная</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css?v=20261224class">
+  <link rel="icon" href="/favicon.svg?v=studio" type="image/svg+xml">
+  <script src="/static/theme.js?v=20261224studio"></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261224studio">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/theme/material.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/dialog/dialog.min.css">
 </head>
-<body>
+<body class="control-page">
   <a class="skip-link" href="#main">К заданиям</a>
-  <div class="page">
-    <header class="top">
-      <div>
-        <p class="eyebrow">Информатика · ЕГЭ 14, 16, 17, 19–21, 23</p>
-        <h1>Контрольная</h1>
-        <p class="app-version" id="app-version"><!--APP_VERSION--></p>
-      </div>
+  <header class="masthead">
+    <div class="top">
+      <div class="brand"><img src="/favicon.svg?v=studio" width="36" height="36" alt="">Проверяльщик</div>
+      <nav class="site-nav practice-only" aria-label="Разделы">
+        <a href="/" id="tasks-link"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#book"/></svg>К задачам</a>
+      </nav>
       <div class="top-tools">
-        <div id="account-signed" class="account-signed hidden">
-          <span>Ты вошёл как <strong id="account-name"></strong></span>
-          <button id="account-logout" type="button" class="ghost-link">Выйти</button>
-        </div>
-        <a id="tasks-link" class="ghost-link" href="/">К задачам</a>
-        <button id="theme-toggle" type="button" class="theme-toggle" aria-label="Переключить тему">
-          <span class="icon" aria-hidden="true"></span><span class="label">Тема</span>
+        <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
+        <button id="account-open" class="primary" type="button" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#user"/></svg>Войти</button>
+        <div id="account-signed" class="account-signed hidden">
+          <strong id="account-name"></strong>
+          <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
+        </div>
       </div>
-    </header>
+    </div>
+  </header>
+  <div class="page">
+    <h1 class="sr-only">Контрольная</h1>
 
     <main id="main">
+      <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-title">
+      <button type="button" id="account-close" class="icon-btn" title="Закрыть" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#close"/></svg></button>
       <form id="account-form" class="panel account-panel">
-        <h2>Вход ученика</h2>
+        <img src="/favicon.svg?v=studio" width="44" height="44" alt="">
+      <h2 id="account-title">Вход ученика</h2>
         <p id="account-hint" class="muted">Войди своим именем и паролем. На общем компьютере после урока нажми «Выйти».</p>
         <div class="account-fields">
           <label class="name-field">Имя
-            <input id="student" type="text" maxlength="80" placeholder="Как в журнале" autocomplete="username">
+            <input id="student" type="text" maxlength="80" autofocus placeholder="Как в журнале" autocomplete="username">
           </label>
           <label class="name-field">Пароль
-            <input id="student-password" type="password" maxlength="72" autocomplete="current-password">
+            <input id="student-password" type="password" maxlength="72" placeholder="Введи пароль" autocomplete="current-password">
           </label>
           <label id="account-repeat" class="name-field hidden">Ещё раз
             <input id="student-password2" type="password" maxlength="72" autocomplete="new-password">
@@ -53,9 +59,19 @@
         </div>
         <p id="account-error" class="banner bad hidden" role="alert"></p>
       </form>
+    </dialog>
       <section class="panel control-intro">
-        <p>Вариант — 10 задач, каждая в своём окне. Код справа можно запускать сколько угодно: это черновик, как в песочнице.</p>
-        <p class="muted">На работу даётся 4 часа с момента запуска. Когда время выйдет, ответы проверятся сами. Для зачёта нужны верный ответ и код Python без синтаксических ошибок. Проходной балл — 80%.</p>
+        <div class="control-overview">
+          <p class="eyebrow">ЕГЭ · 14, 16, 17, 19–21, 23</p>
+          <h2>Контрольная</h2>
+          <div class="facts"><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sheet"/></svg>10 задач</span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#clock"/></svg>4 часа</span><span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#target"/></svg>От 80%</span></div>
+        </div>
+        <div class="control-rules">
+          <h3>Как сдавать работу</h3>
+          <p>Напиши программу на Python, запусти её и перенеси результат в поле ответа. Код можно запускать сколько угодно раз.</p>
+          <p>Для зачёта нужны верный ответ и код без синтаксических ошибок. Проходной балл — 80%.</p>
+          <p class="muted">Отсчёт начнётся после запуска варианта. Когда время истечёт, ответы отправятся на проверку автоматически.</p>
+        </div>
         <div class="control-actions">
           <button id="start" type="button">Собрать вариант</button>
         </div>
@@ -67,7 +83,7 @@
           <nav id="task-switch" class="control-switch" aria-label="Задачи варианта"></nav>
           <div class="control-status-side">
             <p id="filled" class="control-filled" aria-live="polite"></p>
-            <p id="clock" class="control-clock" aria-live="polite">04:00:00</p>
+            <p id="clock" class="control-clock" role="timer" aria-label="Оставшееся время">04:00:00</p>
           </div>
         </div>
         <div class="control-stage">
@@ -85,7 +101,7 @@
             <p id="file-note" class="muted"></p>
             <p id="timer" class="muted">Время: —</p>
             <h2>Вывод</h2>
-            <pre id="output" class="program-output">Здесь появится вывод программы.</pre>
+            <pre id="output" aria-live="polite" class="program-output">Здесь появится вывод программы.</pre>
           </section>
         </div>
         <div class="control-nav-row">
@@ -97,6 +113,7 @@
 
       <section id="result" class="panel result hidden" aria-live="polite"></section>
     </main>
+    <footer class="app-version" id="app-version"><!--APP_VERSION--></footer>
   </div>
   <div id="leave" class="leave-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="leave-title">
     <div class="panel leave-card">
@@ -119,8 +136,7 @@
   <script src="/vendor/codemirror/addon/dialog/dialog.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
   <script src="/vendor/codemirror/addon/search/search.min.js"></script>
-  <script src="/static/theme.js?v=20261121b"></script>
-  <script src="/static/student-auth.js?v=20261224class"></script>
-  <script src="/static/control.js?v=20261224class"></script>
+  <script src="/static/student-auth.js?v=20261224studio"></script>
+  <script src="/static/control.js?v=20261224studio"></script>
 </body>
 </html>

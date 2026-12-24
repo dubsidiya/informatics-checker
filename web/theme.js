@@ -23,10 +23,7 @@
       root.removeAttribute("data-theme");
     }
     document.querySelectorAll("#theme-toggle").forEach((btn) => {
-      const icon = btn.querySelector(".icon");
-      const label = btn.querySelector(".label");
-      if (icon) icon.textContent = mode === "dark" ? "☾" : "☀";
-      if (label) label.textContent = mode === "dark" ? "Тёмная" : "Светлая";
+      btn.title = mode === "dark" ? "Включить светлую тему" : "Включить тёмную тему";
       btn.setAttribute("aria-pressed", String(mode === "dark"));
     });
   }
@@ -52,6 +49,7 @@
     }
   }
 
+  render();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
   } else {

@@ -439,13 +439,13 @@ function renderLearningProgress() {
     })
     .slice(0, 3);
   els.progressHeading.textContent = stuck.length ? "Разберём то, где было сложно" : "Продолжим обучение?";
-  els.progressSummary.textContent = `Сдано ${solvedIds.size} задач · начато ${attempted}.`;
+  els.progressSummary.textContent = `Решено ${solvedIds.size} из ${problems.length} · начато ${attempted}`;
   const items = [...stuck.slice(0, 1), ...recommendations]
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)
     .slice(0, 3);
   els.progressRecommendations.innerHTML = items.length
     ? items.map((item) => `<button type="button" class="progress-task" data-progress-task="${escapeAttr(item.id)}">
-        <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${problemStats[item.id]?.fails ? ` · ${problemStats[item.id].fails} ошибок` : ""}</small>
+        <strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${problemStats[item.id]?.fails ? ` · ${ruPlural(problemStats[item.id].fails, "ошибка", "ошибки", "ошибок")}` : ""}</small>
       </button>`).join("")
     : `<span class="muted">Все доступные задачи решены — отличный результат.</span>`;
 }
@@ -495,7 +495,7 @@ function renderCoach(topic) {
 function renderOnboard() {
   if (!els.onboard) return;
   const seen = localStorage.getItem("onboard") === "1";
-  els.onboard.classList.toggle("hidden", seen || examMode);
+  els.onboard.classList.toggle("hidden", seen || examMode || Boolean(studentId));
 }
 
 function applyExam(exam) {
@@ -558,8 +558,6 @@ async function startExam() {
     if (!await ensureSession()) {
       markNameState();
       if (window.studentAccount) window.studentAccount.focus();
-      setResultOpen(true);
-      els.result.innerHTML = `<div class="banner warn">Сначала войди в аккаунт — учитель увидит, кто пишет зачёт.</div>`;
       return;
     }
   } catch (error) {
@@ -582,6 +580,7 @@ async function startExam() {
     return;
   }
   currentId = null;
+  catalogToggle.setAttribute("aria-expanded", "false");
   renderCoach(topic);
   renderChips();
   renderList();
@@ -694,34 +693,84 @@ function renderChips() {
   }
 }
 
+const catalogToggle = document.getElementById("catalog-toggle");
+const filterToggle = document.getElementById("filter-toggle");
+const moreFilters = document.getElementById("more-filters");
+
+catalogToggle.addEventListener("click", () => {
+  catalogToggle.setAttribute("aria-expanded", String(catalogToggle.getAttribute("aria-expanded") !== "true"));
+});
+filterToggle.addEventListener("click", () => {
+  moreFilters.hidden = !moreFilters.hidden;
+  filterToggle.setAttribute("aria-expanded", String(!moreFilters.hidden));
+});
+
 function renderList() {
   const items = filteredProblems();
   const solved = solvedSet();
-  els.count.textContent = `${items.length} · сдано ${items.filter((item) => solved.has(item.id)).length}`;
+  const passed = items.filter((item) => solved.has(item.id)).length;
+  els.count.textContent = passed ? passed + " / " + items.length : String(items.length);
+  els.count.title = "Сдано " + passed + " из " + items.length;
+  filterToggle.classList.toggle("active", hideSolved || repeatErrorsMode);
   renderProgress();
-  els.list.innerHTML = "";
-  for (const item of items) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.id = item.id;
-    button.setAttribute("aria-pressed", String(item.id === currentId));
-    if (item.id === currentId) button.setAttribute("aria-current", "true");
-    button.className = [
-      item.id === currentId ? "active" : "",
-      examSkip.has(item.id) ? "skipped" : "",
-      !examMode && !solved.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3 ? "stuck" : "",
-    ].filter(Boolean).join(" ");
-    const fails = examMode ? 0 : problemStats[item.id]?.fails || 0;
-    const mark = solved.has(item.id) ? "<i>✓</i>" : examSkip.has(item.id) ? "<i>~</i>" : "";
-    const authorMark = item.author_created ? " · тренировка" : "";
-    const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${ruPlural(fails, "попытка", "попытки", "попыток")}` : ""}`;
-    button.innerHTML = `
-      <span class="task-title">${mark}${escapeHtml(item.title)}</span>
-      <small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${extra}</small>
-    `;
-    button.addEventListener("click", () => openProblem(item.id, true));
-    els.list.appendChild(button);
+  const pageSize = 40;
+  const active = items.findIndex((item) => item.id === currentId);
+  let page = Math.max(0, Math.floor(active / pageSize));
+  function displayPage() {
+    els.list.replaceChildren();
+    const start = page * pageSize;
+    for (const [offset, item] of items.slice(start, start + pageSize).entries()) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.id = item.id;
+      button.setAttribute("aria-pressed", String(item.id === currentId));
+      if (item.id === currentId) button.setAttribute("aria-current", "true");
+      button.className = [
+        item.id === currentId ? "active" : "",
+        examSkip.has(item.id) ? "skipped" : "",
+        !examMode && !solved.has(item.id) && (problemStats[item.id]?.fails || 0) >= 3 ? "stuck" : "",
+      ].filter(Boolean).join(" ");
+      const fails = examMode ? 0 : problemStats[item.id]?.fails || 0;
+      const mark = solved.has(item.id) ? "✓" : examSkip.has(item.id) ? "–" : String(start + offset + 1).padStart(2, "0");
+      if (solved.has(item.id)) button.classList.add("solved");
+      const authorMark = item.author_created && item.topic.startsWith("ЕГЭ") ? " · тренировка" : "";
+      const extra = `${authorMark}${fails && !solved.has(item.id) ? ` · ${ruPlural(fails, "попытка", "попытки", "попыток")}` : ""}`;
+      button.innerHTML = `
+        <span class="task-index">${mark}</span><span class="task-title">${escapeHtml(item.title)}</span>
+        <small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${extra}</small>
+      `;
+      button.addEventListener("click", () => {
+        if (catalogToggle.getAttribute("aria-expanded") === "true") {
+          catalogToggle.setAttribute("aria-expanded", "false");
+          els.title.focus({ preventScroll: true });
+        }
+        openProblem(item.id, true);
+      });
+      els.list.appendChild(button);
+    }
+    const selected = els.list.querySelector(".active");
+    if (selected) {
+      const row = selected.getBoundingClientRect();
+      const list = els.list.getBoundingClientRect();
+      if (row.bottom > list.bottom || row.top < list.top) els.list.scrollTop += row.top - list.top - 12;
+    } else {
+      els.list.scrollTop = 0;
+    }
+    const pager = document.getElementById("task-pages");
+    const pages = Math.ceil(items.length / pageSize);
+    pager.hidden = pages <= 1;
+    pager.querySelector("span").textContent = (page + 1) + " / " + pages;
+    for (const btn of pager.querySelectorAll("button")) {
+      const target = page + Number(btn.dataset.step);
+      btn.disabled = target < 0 || target >= pages;
+      btn.onclick = () => {
+        page = target;
+        displayPage();
+        els.list.querySelector("button")?.focus({ preventScroll: true });
+      };
+    }
   }
+  displayPage();
   if (!items.length) {
     els.list.innerHTML = `<p class="muted">Нет задач в этом фильтре.</p>`;
   }
@@ -1202,7 +1251,10 @@ function updateStatus(cm) {
 function toggleEditorFull() {
   document.body.classList.toggle("editor-full");
   if (els.full) {
-    els.full.textContent = document.body.classList.contains("editor-full") ? "Свернуть" : "На весь экран";
+    const full = document.body.classList.contains("editor-full");
+    els.full.title = full ? "Свернуть" : "На весь экран";
+    els.full.setAttribute("aria-label", els.full.title);
+    els.full.querySelector("use").setAttribute("href", "/static/icons.svg#" + (full ? "shrink" : "expand"));
   }
   setTimeout(() => editor && editor.refresh(), 40);
 }
@@ -1243,6 +1295,7 @@ function setupEditor() {
   editor = window.CodeMirror.fromTextArea(els.code, {
     mode: { name: "python", version: 3 },
     theme: "material",
+    screenReaderLabel: "Редактор Python",
     inputStyle: "contenteditable",
     spellcheck: false,
     autocorrect: false,
@@ -1371,7 +1424,7 @@ async function openProblem(id, updateHash) {
     const problem = await response.json();
     if (gen !== openGen) return;
     currentProblem = problem;
-    els.level.textContent = `${problem.topic} · ${problem.level}`;
+    els.level.innerHTML = `<span class="difficulty" data-level="${escapeAttr(problem.level)}">${escapeHtml(problem.level)}</span><span>${escapeHtml(problem.topic)}</span>`;
     renderCoach(problem.topic);
     els.title.textContent = problem.title;
     revealStatement();
@@ -1387,8 +1440,9 @@ async function openProblem(id, updateHash) {
         els.readHelp.innerHTML = "";
       } else {
         els.readHelp.classList.remove("hidden");
+        els.readHelp.open = false;
         els.readHelp.innerHTML = `
-          <h3>${escapeHtml(guide.title)}</h3>
+          <summary>${escapeHtml(guide.title)}</summary>
           <p>${escapeHtml(guide.text)}</p>
           <pre>${escapeHtml(guide.code)}</pre>
         `;
@@ -1426,12 +1480,12 @@ async function openProblem(id, updateHash) {
     els.examples.innerHTML = (problem.examples || []).map((example, index) => `
       <div class="example">
         <div>
-          <div class="example-tools"><strong>вход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdin">копировать</button></div>
-          ${escapeHtml(example.stdin)}
+          <div class="example-tools"><strong>Вход</strong><button type="button" class="icon-btn" aria-label="Скопировать вход" title="Скопировать вход" data-copy-sample="${index}" data-part="stdin"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button></div>
+          <code>${escapeHtml(example.stdin)}</code>
         </div>
         <div>
-          <div class="example-tools"><strong>выход</strong><button type="button" class="ghost-link" data-copy-sample="${index}" data-part="stdout">копировать</button></div>
-          ${escapeHtml(example.stdout)}
+          <div class="example-tools"><strong>Выход</strong><button type="button" class="icon-btn" aria-label="Скопировать выход" title="Скопировать выход" data-copy-sample="${index}" data-part="stdout"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button></div>
+          <code>${escapeHtml(example.stdout)}</code>
         </div>
       </div>
     `).join("") || `<p class="muted">Для этой задачи отдельный пример ввода не показан — смотри условие.</p>`;
@@ -1504,8 +1558,6 @@ async function check() {
     if (!await ensureSession()) {
       markNameState();
       if (window.studentAccount) window.studentAccount.focus();
-      setResultOpen(true);
-      els.result.innerHTML = `<div class="banner warn">Сначала войди в аккаунт, чтобы учитель увидел работу.</div>`;
       return;
     }
   } catch (error) {
@@ -1658,8 +1710,13 @@ function restorePageScroll(position) {
   });
 }
 
+function scrollBehavior() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+}
+
 function scrollResultIntoView() {
-  els.result.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (document.body.classList.contains("editor-full")) toggleEditorFull();
+  els.result.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 function revealStatement() {
@@ -2164,27 +2221,44 @@ window.addEventListener("hashchange", () => {
   }
 });
 
+document.getElementById("jump-code").addEventListener("click", () => {
+  const toolbar = document.querySelector(".editor-wrap");
+  document.getElementById("jump-task").focus({ preventScroll: true });
+  scrollNodeIntoPage(toolbar);
+});
+document.getElementById("jump-task").addEventListener("click", () => {
+  revealStatement();
+  els.title.focus({ preventScroll: true });
+  scrollNodeIntoPage(document.querySelector(".brief"));
+});
+
 els.run.addEventListener("click", check);
 
-function flashAction(button, text) {
-  if (!button) return;
-  const previous = button.textContent;
-  button.textContent = text;
-  setTimeout(() => {
-    button.textContent = previous;
-  }, 1200);
+async function copyText(button, value) {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    copied = true;
+  } catch {
+    // Plain HTTP on a classroom network can lack the Clipboard API.
+    const temp = document.createElement("textarea");
+    temp.className = "sr-only";
+    temp.value = value;
+    document.body.appendChild(temp);
+    temp.select();
+    try { copied = document.execCommand("copy"); } catch { /* use manual selection */ }
+    temp.remove();
+    button.focus({ preventScroll: true });
+  }
+  const status = document.getElementById("copy-status");
+  status.textContent = copied ? "Скопировано" : "Не удалось скопировать. Выдели текст вручную.";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { status.textContent = ""; }, 2000);
 }
 
-async function copyCode() {
-  const text = getCode();
-  try {
-    await navigator.clipboard.writeText(text);
-    flashAction(els.copy, "Скопировано");
-  } catch {
-    els.code.focus();
-    els.code.select?.();
-    flashAction(els.copy, "Выдели код");
-  }
+let copyTimer;
+function copyCode() {
+  copyText(els.copy, getCode());
 }
 
 function resetCode() {
@@ -2220,12 +2294,7 @@ if (els.examples) {
     const example = (currentProblem.examples || [])[Number(button.dataset.copySample)];
     if (!example) return;
     const text = button.dataset.part === "stdout" ? example.stdout : example.stdin;
-    try {
-      await navigator.clipboard.writeText(String(text || ""));
-      button.textContent = "скопировано";
-    } catch {
-      button.textContent = "не вышло";
-    }
+    await copyText(button, String(text ?? ""));
   });
 }
 if (els.exportProgress) els.exportProgress.addEventListener("click", exportMyProgress);
@@ -2297,6 +2366,8 @@ if (els.progressRecommendations) {
       els.repeatErrors.classList.remove("active");
       els.repeatErrors.setAttribute("aria-pressed", "false");
       renderChips();
+      els.progressCard.open = false;
+      catalogToggle.setAttribute("aria-expanded", "false");
       openProblem(item.id, true);
     }
   });
@@ -2442,7 +2513,7 @@ function setTutorLoading(on) {
 function scrollNodeIntoPage(node) {
   if (!node) return;
   const top = node.getBoundingClientRect().top + (window.pageYOffset || window.scrollY || 0) - 16;
-  window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  window.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
 }
 
 function waitMs(ms) {
@@ -2491,6 +2562,7 @@ async function refreshTutorChrome() {
 
 function openTutorPanel() {
   if (!assistAllowed() || !els.tutor) return;
+  if (document.body.classList.contains("editor-full")) toggleEditorFull();
   els.tutor.classList.remove("hidden");
   if (els.tutorBody) els.tutorBody.classList.remove("hidden");
   if (els.tutorToggle) {
@@ -2530,7 +2602,7 @@ async function askTutor(action) {
       return;
     }
     if (!loggedIn) {
-      pushTutorMessage("Сначала войди в аккаунт — тогда помощник увидит твои проверки.");
+      window.studentAccount.focus();
       return;
     }
     const history = loadTutorHistory(currentId);

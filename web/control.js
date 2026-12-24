@@ -234,12 +234,6 @@ function armTimer(data) {
   if (!finished) clockHandle = setInterval(renderClock, 250);
 }
 
-function editorTheme() {
-  const explicit = document.documentElement.getAttribute("data-theme");
-  const dark = explicit === "dark" || (!explicit && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  return dark ? "material" : "default";
-}
-
 function pythonHint(cm) {
   const cursor = cm.getCursor();
   const tokenAt = cm.getTokenAt(cursor);
@@ -251,13 +245,13 @@ function pythonHint(cm) {
 
 function ensureEditor() {
   if (editor) {
-    editor.setOption("theme", editorTheme());
     editor.refresh();
     return;
   }
   editor = CodeMirror.fromTextArea(document.getElementById("code"), {
     mode: { name: "python", version: 3 },
-    theme: editorTheme(),
+    screenReaderLabel: "Редактор Python",
+    theme: "material",
     lineNumbers: true,
     indentUnit: 4,
     tabSize: 4,
@@ -419,6 +413,8 @@ async function ensureSession() {
 }
 
 function showScore(data) {
+  document.body.classList.add("paper-done");
+  els.start.textContent = "Собрать новый вариант";
   const verdict = data.passed ? "Сдал" : "Не сдал";
   els.result.className = `panel result ${data.passed ? "is-pass" : "is-fail"}`;
   els.result.innerHTML = `
@@ -446,6 +442,7 @@ function showVariant(data) {
   }
   localStorage.setItem(tokenKey, token);
   els.paper.classList.remove("hidden");
+  document.body.classList.add("paper-open");
   ensureEditor();
   if (data.finished && Array.isArray(data.results)) {
     finished = true;
@@ -458,14 +455,15 @@ function showVariant(data) {
     showScore(data);
     stopClock();
     renderClock();
-    els.start.textContent = "Собрать новый вариант";
     setStatus("Контрольная уже сдана. Можно собрать новый вариант.");
     return;
   }
+  document.body.classList.remove("paper-done");
+  els.result.classList.add("hidden");
   els.start.textContent = "Собрать вариант";
   renderTask();
   armTimer(data);
-  setStatus("4 часа с запуска. Код можно запускать сколько угодно. Проверь синтаксис перед сдачей.");
+  setStatus("");
   if (data.expired || remainingMs() <= 0) finishByTimer();
 }
 
@@ -731,9 +729,6 @@ async function runCode() {
 
 els.run.addEventListener("click", runCode);
 els.start.addEventListener("click", () => loadVariant(true, finished));
-document.getElementById("theme-toggle").addEventListener("click", () => {
-  if (editor) setTimeout(() => editor.setOption("theme", editorTheme()), 0);
-});
 
 const leaveDialog = document.getElementById("leave");
 const leaveStay = document.getElementById("leave-stay");
@@ -754,7 +749,7 @@ function hideLeave() {
 
 leaveStay.addEventListener("click", hideLeave);
 leaveDialog.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") event.preventDefault();
+  if (event.key === "Escape") hideLeave();
 });
 async function downloadTaskFile(name) {
   const response = await fetch(`/api/control/file/${encodeURIComponent(name)}`);

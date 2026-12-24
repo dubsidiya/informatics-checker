@@ -21,6 +21,22 @@
     return;
   }
 
+  const dialog = document.getElementById("account-dialog");
+  const openButton = document.getElementById("account-open");
+  const title = document.getElementById("account-title");
+
+  function showLogin() {
+    if (session.ok) return;
+    if (!dialog.open) dialog.showModal();
+    nameInput.focus();
+  }
+  openButton.addEventListener("click", showLogin);
+  document.getElementById("account-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    passwordInput.value = "";
+    repeatInput.value = "";
+    setMode("login");
+  });
   let mode = "login";
   let session = { ok: false, student: "", csrf: "" };
   // Reset the whole page, including editor undo stacks, on every account change.
@@ -52,6 +68,7 @@
 
   function setMode(next) {
     mode = next;
+    title.textContent = mode === "register" ? "Новый аккаунт" : "Вход ученика";
     const registering = mode === "register" || mode === "claim";
     if (repeatWrap) repeatWrap.classList.toggle("hidden", !registering);
     if (submit) {
@@ -71,7 +88,8 @@
 
   function paint() {
     const on = Boolean(session.ok && session.student);
-    form.classList.toggle("hidden", on);
+    openButton.hidden = on;
+    if (on && dialog.open) dialog.close();
     if (signed) signed.classList.toggle("hidden", !on);
     if (signedName) signedName.textContent = session.student || "";
     nameInput.value = session.student || nameInput.value;
@@ -191,9 +209,6 @@
     loggedIn: () => Boolean(session.ok && session.student),
     csrf: () => session.csrf || readCookie("student_csrf"),
     session: () => session,
-    focus: () => {
-      form.classList.remove("hidden");
-      nameInput.focus();
-    },
+    focus: showLogin,
   };
 })();

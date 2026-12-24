@@ -11,7 +11,8 @@ function pythonHint(cm) {
 
 const code = CodeMirror.fromTextArea(document.getElementById("code"), {
   mode: { name: "python", version: 3 },
-  theme: document.documentElement.getAttribute("data-theme") === "dark" ? "material" : "default",
+  screenReaderLabel: "Редактор Python",
+  theme: "material",
   lineNumbers: true,
   indentUnit: 4,
   tabSize: 4,
@@ -85,7 +86,7 @@ fetch("/api/student/me").then((response) => response.json()).then((me) => {
 
 upload.addEventListener("change", () => {
   const file = upload.files && upload.files[0];
-  fileName.textContent = file ? `Будет доступен как open('${file.name}')` : "Файл не выбран.";
+  fileName.textContent = file ? `Будет доступен как open('${file.name}')` : "";
 });
 
 async function readUpload() {
