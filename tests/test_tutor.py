@@ -403,9 +403,12 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn("20261224tutor3", index)
+        self.assertIn("20261224tutor4", index)
+        self.assertIn("/api/tutor/status/", app_js)
+        self.assertIn("pollTutorReply", app_js)
+        self.assertIn("Наставник готовит ответ", index)
         self.assertIn('id="tutor-loading"', index)
-        self.assertIn("Помощник готовит ответ", index)
+        self.assertIn("Наставник готовит ответ", index)
         self.assertIn("tutor-loading-bar", index)
         self.assertIn(".tutor-loading", style)
         self.assertIn(".tutor-loading.hidden", style)
@@ -633,6 +636,269 @@ class ConcreteGuidanceTests(unittest.TestCase):
         file_text = self._reply(file_problem, "why_fail", level=2, code="print(1)\n")
         self.assertIn("файл", file_text.lower())
         self.assertNotIn((solution_source("ege24-long-c") or "").strip(), file_text)
+
+
+class TutorLiveAnsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls.tmp.close()
+        os.environ["CHECKER_DB"] = cls.tmp.name
+        reset_ready()
+        from app import Handler
+
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        reset_ready()
+        os.environ.pop("CHECKER_DB", None)
+        Path(cls.tmp.name).unlink(missing_ok=True)
+        for extra in (cls.tmp.name + "-wal", cls.tmp.name + "-shm"):
+            Path(extra).unlink(missing_ok=True)
+
+    def setUp(self):
+        self.hooks = []
+        self._old_env = {
+            key: os.environ.get(key)
+            for key in (
+                "ANS_WEBHOOK_URL",
+                "ANS_WEBHOOK_SECRET",
+                "ANS_REVIEW_TOKEN",
+                "PUBLIC_ORIGIN",
+                "ANS_TUTOR_TIMEOUT_SECONDS",
+            )
+        }
+        os.environ["ANS_WEBHOOK_URL"] = "http://ans.test/webhook"
+        os.environ["ANS_WEBHOOK_SECRET"] = "tutor-secret"
+        os.environ["ANS_REVIEW_TOKEN"] = "tutor-token"
+        os.environ["PUBLIC_ORIGIN"] = "https://checker.test"
+        os.environ["ANS_TUTOR_TIMEOUT_SECONDS"] = "55"
+        reset_ready()
+
+        def fake_urlopen(req, timeout=20):
+            self.hooks.append({
+                "url": req.full_url,
+                "auth": req.get_header("Authorization"),
+                "body": json.loads(req.data.decode("utf-8")),
+            })
+
+            class _Resp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            return _Resp()
+
+        self._patch = mock.patch("checker.tutor_live.urllib.request.urlopen", side_effect=fake_urlopen)
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+        for key, value in self._old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        reset_ready()
+
+    def _request(self, method, path, body=None, headers=None, cookie="", csrf=""):
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
+        extra = dict(headers or {})
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode("utf-8")
+            extra.setdefault("Content-Type", "application/json")
+            extra["Content-Length"] = str(len(payload))
+        if cookie:
+            extra["Cookie"] = cookie
+        if csrf:
+            extra["X-CSRF-Token"] = csrf
+        conn.request(method, path, body=payload, headers=extra)
+        response = conn.getresponse()
+        raw = response.read()
+        conn.close()
+        text = raw.decode("utf-8")
+        try:
+            data = json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            data = text
+        return response.status, response.getheaders(), data
+
+    def _cookie(self, headers, name):
+        for key, value in headers:
+            if key.lower() == "set-cookie" and value.startswith(name + "="):
+                return value.split(";", 1)[0]
+        return ""
+
+    def _student(self, name, password="tutor-pass"):
+        status, headers, data = self._request(
+            "POST", "/api/student/register", {"student": name, "password": password}
+        )
+        if status != 200:
+            status, headers, data = self._request(
+                "POST", "/api/student/login", {"student": name, "password": password}
+            )
+        self.assertEqual(status, 200)
+        return self._cookie(headers, "student"), data["csrf"]
+
+    def _wait_hooks(self, count):
+        for _ in range(40):
+            if len(self.hooks) >= count:
+                return
+            threading.Event().wait(0.05)
+        self.assertGreaterEqual(len(self.hooks), count)
+
+    def test_each_click_creates_a_fresh_signed_webhook(self):
+        cookie, csrf = self._student("Tutor Live One")
+        ids = []
+        for _ in range(2):
+            status, _, data = self._request(
+                "POST",
+                "/api/tutor/ask",
+                {"problem_id": "sum-two", "action": "start", "code": "print(1)\n", "question": "напиши решение"},
+                cookie=cookie,
+                csrf=csrf,
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(data.get("state"), "pending")
+            self.assertEqual(data.get("source"), "ans")
+            self.assertTrue(data.get("request_id"))
+            self.assertNotIn("reply", data)
+            ids.append(data["request_id"])
+        self.assertNotEqual(ids[0], ids[1])
+        self._wait_hooks(2)
+        self.assertEqual(len(self.hooks), 2)
+        for hook in self.hooks:
+            self.assertEqual(hook["url"], "http://ans.test/webhook")
+            self.assertEqual(hook["auth"], "Bearer tutor-secret")
+            body = hook["body"]
+            self.assertEqual(body["kind"], "tutor_ask")
+            self.assertEqual(body["action"], "start")
+            self.assertEqual(body["callback_url"], "https://checker.test/api/ans/tutor-reply")
+            self.assertNotIn("question", body)
+            self.assertNotIn((solution_source("sum-two") or "").strip(), json.dumps(body, ensure_ascii=False))
+        self.assertEqual({hook["body"]["request_id"] for hook in self.hooks}, set(ids))
+
+    def test_callback_requires_token_and_status_returns_ans_reply(self):
+        cookie, csrf = self._student("Tutor Live Two")
+        status, _, asked = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "action": "idea", "code": ""},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 200)
+        request_id = asked["request_id"]
+        status, _, pending = self._request("GET", f"/api/tutor/status/{request_id}", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(pending.get("state"), "pending")
+
+        status, _, denied = self._request(
+            "POST", "/api/ans/tutor-reply", {"request_id": request_id, "reply": "Сложи два числа."}
+        )
+        self.assertEqual(status, 403)
+        status, _, denied = self._request(
+            "POST",
+            "/api/ans/tutor-reply",
+            {"request_id": request_id, "reply": "Сложи два числа."},
+            headers={"Authorization": "Bearer wrong"},
+        )
+        self.assertEqual(status, 403)
+
+        status, _, saved = self._request(
+            "POST",
+            "/api/ans/tutor-reply",
+            {"request_id": request_id, "reply": "Сложи два прочитанных числа и напечатай сумму."},
+            headers={"Authorization": "Bearer tutor-token"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(saved.get("ok"))
+
+        status, _, done = self._request("GET", f"/api/tutor/status/{request_id}", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(done.get("state"), "done")
+        self.assertEqual(done.get("source"), "ans")
+        self.assertIn("сумму", done.get("reply") or "")
+
+        other, _ = self._student("Tutor Live Other")
+        status, _, missing = self._request("GET", f"/api/tutor/status/{request_id}", cookie=other)
+        self.assertEqual(status, 404)
+
+    def test_timeout_and_leaked_solution_fall_back_to_local(self):
+        cookie, csrf = self._student("Tutor Live Fallback")
+        status, _, asked = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "action": "start", "code": "print(1)\n"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        request_id = asked["request_id"]
+        source = solution_source("sum-two") or ""
+        status, _, saved = self._request(
+            "POST",
+            "/api/ans/tutor-reply",
+            {"request_id": request_id, "reply": source},
+            headers={"Authorization": "Bearer tutor-token"},
+        )
+        self.assertEqual(status, 200)
+        status, _, done = self._request("GET", f"/api/tutor/status/{request_id}", cookie=cookie)
+        self.assertEqual(done.get("state"), "done")
+        self.assertEqual(done.get("source"), "local")
+        self.assertTrue(done.get("reply"))
+        self.assertNotIn(source.strip(), done.get("reply") or "")
+
+        os.environ["ANS_TUTOR_TIMEOUT_SECONDS"] = "0"
+        status, _, asked = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "action": "read", "code": ""},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        request_id = asked["request_id"]
+        status, _, timed = self._request("GET", f"/api/tutor/status/{request_id}", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(timed.get("state"), "done")
+        self.assertEqual(timed.get("source"), "local")
+        self.assertTrue(timed.get("reply"))
+
+    def test_live_ask_stays_preset_only_and_blocked_in_control(self):
+        cookie, csrf = self._student("Tutor Live Guard")
+        status, _, denied = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "action": "chat", "question": "привет"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 400)
+
+        status, _, exam = self._request(
+            "POST", "/api/exam", {"action": "start", "topic": "ввод-вывод"}, cookie=cookie, csrf=csrf
+        )
+        self.assertEqual(status, 200)
+        status, _, denied = self._request(
+            "POST",
+            "/api/tutor/ask",
+            {"problem_id": "sum-two", "action": "start"},
+            cookie=cookie,
+            csrf=csrf,
+        )
+        self.assertEqual(status, 403)
+        status, _, denied = self._request("GET", "/api/tutor/status/1", cookie=cookie)
+        self.assertEqual(status, 403)
 
 
 if __name__ == "__main__":

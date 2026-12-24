@@ -2401,7 +2401,7 @@ function renderTutorHistory(options = {}) {
   if (!els.tutorHistory) return;
   const items = loadTutorHistory(currentId);
   const pending = options.pending
-    ? `<article class="tutor-msg assistant pending"><p>Помощник готовит ответ…</p></article>`
+    ? `<article class="tutor-msg assistant pending"><p>Наставник готовит ответ…</p></article>`
     : "";
   els.tutorHistory.innerHTML = items.map((item, index) => {
     const fresh = options.fresh && index === items.length - 1 && item.role !== "student";
@@ -2576,12 +2576,18 @@ async function askTutor(action) {
         attempt_id: lastCheck && lastCheck.attempt_id ? lastCheck.attempt_id : 0,
       }),
     });
-    const data = await response.json().catch(() => ({}));
+    let data = await response.json().catch(() => ({}));
+    const askedFor = currentId;
+    if (response.ok && data.state === "pending" && data.request_id) {
+      data = await pollTutorReply(data.request_id, askedFor);
+      if (!data) return;
+    }
     const reply = response.ok
       ? (data.reply || "Помощник не смог ответить.")
       : (data.detail || "Помощник сейчас недоступен.");
     const elapsed = Date.now() - started;
     if (elapsed < 450) await waitMs(450 - elapsed);
+    if (currentId !== askedFor) return;
     history.push({ role: "assistant", text: reply });
     saveTutorHistory(currentId, history);
     if (response.ok) {
@@ -2603,6 +2609,22 @@ async function askTutor(action) {
     setTutorLoading(false);
     renderTutorChips();
   }
+}
+
+async function pollTutorReply(requestId, problemId) {
+  const deadline = Date.now() + 70000;
+  while (Date.now() < deadline) {
+    if (currentId !== problemId) return null;
+    await waitMs(1500);
+    if (currentId !== problemId) return null;
+    const response = await fetch(`/api/tutor/status/${encodeURIComponent(requestId)}`, { cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { reply: data.detail || "Помощник сейчас недоступен." };
+    }
+    if (data.state === "done") return data;
+  }
+  return { reply: "Наставник не успел ответить. Попробуй ещё раз." };
 }
 
 function chipLabel(action) {

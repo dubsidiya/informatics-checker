@@ -1873,3 +1873,137 @@ def finish_control_sitting(student_id: str, token: str, result: dict[str, Any]) 
     if row and row["result_json"]:
         return json.loads(row["result_json"])
     return None
+
+
+def ensure_tutor_requests() -> None:
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tutor_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student TEXT NOT NULL,
+                student_id TEXT NOT NULL,
+                problem_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                state TEXT NOT NULL,
+                reply TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'ans',
+                hint_level INTEGER NOT NULL DEFAULT 1,
+                failed_attempts INTEGER NOT NULL DEFAULT 0,
+                sees_json TEXT NOT NULL DEFAULT '[]',
+                fallback_reply TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def create_tutor_request(
+    *,
+    student: str,
+    student_id: str,
+    problem_id: str,
+    action: str,
+    hint_level: int,
+    failed_attempts: int,
+    sees: list,
+    fallback_reply: str,
+) -> int:
+    """Insert a fresh pending tutor request. Never reuses an earlier row."""
+    ensure_tutor_requests()
+    now = _tutor_now()
+    with _LOCK:
+        conn = _connect()
+        cursor = conn.execute(
+            """
+            INSERT INTO tutor_requests (
+                student, student_id, problem_id, action, state, reply, source,
+                hint_level, failed_attempts, sees_json, fallback_reply, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, 'pending', '', 'ans', ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                student,
+                student_id,
+                problem_id,
+                action,
+                int(hint_level or 1),
+                int(failed_attempts or 0),
+                json.dumps(list(sees or []), ensure_ascii=False),
+                fallback_reply or "",
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+        return int(cursor.lastrowid)
+
+
+def get_tutor_request(request_id: int, student_id: str) -> dict[str, Any] | None:
+    ensure_tutor_requests()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT * FROM tutor_requests WHERE id = ? AND student_id = ?",
+            (int(request_id), str(student_id or "")),
+        ).fetchone()
+    return _tutor_row(row)
+
+
+def get_tutor_request_by_id(request_id: int) -> dict[str, Any] | None:
+    ensure_tutor_requests()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute(
+            "SELECT * FROM tutor_requests WHERE id = ?",
+            (int(request_id),),
+        ).fetchone()
+    return _tutor_row(row)
+
+
+def complete_tutor_request(request_id: int, reply: str, source: str) -> bool:
+    ensure_tutor_requests()
+    now = _tutor_now()
+    with _LOCK:
+        conn = _connect()
+        cursor = conn.execute(
+            """
+            UPDATE tutor_requests
+            SET state = 'done', reply = ?, source = ?, updated_at = ?
+            WHERE id = ? AND state = 'pending'
+            """,
+            (reply or "", source or "ans", now, int(request_id)),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def fallback_tutor_request(request_id: int) -> dict[str, Any] | None:
+    """Finish a pending request with the stored local reply."""
+    row = get_tutor_request_by_id(request_id)
+    if not row:
+        return None
+    if row["state"] == "pending":
+        complete_tutor_request(request_id, row.get("fallback_reply") or "", "local")
+        row = get_tutor_request_by_id(request_id)
+    return row
+
+
+def _tutor_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _tutor_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    data = dict(row)
+    try:
+        data["sees"] = json.loads(data.get("sees_json") or "[]")
+    except json.JSONDecodeError:
+        data["sees"] = []
+    if not isinstance(data["sees"], list):
+        data["sees"] = []
+    return data

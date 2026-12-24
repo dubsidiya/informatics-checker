@@ -135,6 +135,24 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     review = _done_review(latest, session["student_id"])
     context = _gather_context(problem, code, selection, latest, review, question, action)
     fallback = local_reply(problem, context, level)
+    fallback = sanitize_reply(fallback, problem, context) or fallback
+    from checker.tutor_live import start_live_ask, webhook_configured
+
+    if webhook_configured():
+        return start_live_ask(
+            session,
+            problem,
+            action=action,
+            action_prompt=question,
+            code=code,
+            selection=selection,
+            latest=latest,
+            review=review,
+            hint_level=level,
+            failed_attempts=failed,
+            sees=context["sees"],
+            fallback_reply=fallback,
+        )
     reply = fallback
     source = "local"
     llm_text = _ask_llm(problem, context, level)
@@ -145,6 +163,7 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     reply = sanitize_reply(reply, problem, context) or fallback
     return {
         "ok": True,
+        "state": "done",
         "reply": reply,
         "source": source,
         "hint_level": level,

@@ -38,6 +38,7 @@ from checker.grade import grade_solution
 from checker.mailer import ingest_report, report_text, schedule_control_mail
 from checker import ans_review
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
+from checker.tutor_live import read_tutor_request, save_tutor_reply
 from checker.sandbox import run_playground
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
@@ -819,6 +820,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path in {"/api/tutor/status", "/api/tutor/idea"}:
             self._tutor_get(path, query, method)
             return
+        if path.startswith("/api/tutor/status/"):
+            self._tutor_request_status(path, method)
+            return
         if path == "/api/ans/review":
             session = self._student()
             teacher = self._teacher()
@@ -1049,6 +1053,23 @@ class Handler(SimpleHTTPRequestHandler):
         status, body = ans_review.save_review(payload)
         self._send_json(body, status)
 
+    def _ans_tutor_reply_post(self) -> None:
+        if not ans_review.review_token_ok(self.headers.get("Authorization") or ""):
+            self._send_json({"detail": "Некорректный запрос"}, 403)
+            return
+        length = parse_content_length(self.headers.get("Content-Length"))
+        if length is None or length > 40_000:
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        status, body = save_tutor_reply(payload)
+        self._send_json(body, status)
+
     def _route_post(self) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path).rstrip("/") or "/"
@@ -1059,6 +1080,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path == "/api/ans/review":
             self._ans_review_post()
+            return
+        if path == "/api/ans/tutor-reply":
+            self._ans_tutor_reply_post()
             return
         if not self._origin_ok("POST"):
             self._send_json({"detail": "Некорректный запрос"}, 403)
@@ -1594,6 +1618,27 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
         self._send_json(tutor_status(session, problem), head=method == "HEAD")
+
+    def _tutor_request_status(self, path: str, method: str) -> None:
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
+            return
+        blocked = self._tutor_blocked(session)
+        if blocked:
+            self._send_json({"detail": blocked}, 403, head=method == "HEAD")
+            return
+        raw_id = path.rsplit("/", 1)[-1]
+        try:
+            request_id = int(raw_id)
+        except ValueError:
+            self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
+            return
+        payload = read_tutor_request(request_id, session["student_id"])
+        if payload is None:
+            self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
+            return
+        self._send_json(payload, head=method == "HEAD")
 
     def _tutor_ask(self, raw: bytes) -> None:
         session = self._student()
