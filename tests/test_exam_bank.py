@@ -51,10 +51,27 @@ class ExamBankTests(unittest.TestCase):
         for pid in ("ege1-162", "ege15-583", "ege18-95", "ege22-134", "ege25-329", "ege26-173", "ege27-98"):
             self.assertTrue(get_problem(pid).archived, pid)
         for pid, fragment in (("ege16-139", "2¹⁸⁹⁰"), ("ege16-180", "9⁹"), ("ege16-202", "8⁹ ≤ n ≤ 8¹⁰"),
-                              ("ege16-241", "nⁿ"), ("ege24-296", "CD"), ("ege26-160", "наименьшей суммарной")):
+                              ("ege16-240", "G(n) = 5ⁿ"), ("ege16-241", "nⁿ"), ("ege24-296", "CD"),
+                              ("ege17-340", "первое вхождение"), ("ege23-318", "«M»"),
+                              ("ege26-160", "наименьшей суммарной"), ("ege26-163", "второго и пятого")):
             self.assertIn(fragment, get_problem(pid).statement, pid)
         self.assertIn("f(14,26)", solution_source("ege23-339").replace(" ", ""))
         self.assertEqual(get_problem("ege20-105").tests[0].stdout.strip(), "112 120")
+
+    def test_examples_and_hints_agree_with_the_question(self):
+        self.assertNotIn("каждый третий", get_problem("ege26-90").statement)
+        self.assertNotIn("четверичной", get_problem("ege5-403").statement)
+        for n in (435, 436, 437, 509, 512):
+            self.assertNotRegex(get_problem(f"ege14-{n}").statement, r"\dх\d")
+        for n in (266, 297, 357):
+            self.assertIn("минимальную", get_problem(f"ege24-{n}").fast_path)
+        for pid, number in exam_bank().items():
+            p = get_problem(pid)
+            self.assertNotIn("Только ответ в том виде", p.output_format, pid)
+            if number == 25:
+                for case in p.tests:
+                    for line in case.stdout.strip().splitlines():
+                        self.assertRegex(line, r"^\d+ +\d+$", pid)
 
     def test_clusters_keep_separate_history(self):
         current = get_problem("ege27-98-2027")

@@ -377,7 +377,7 @@
   },
   {
     "id": "ege14-471",
-    "source": "def val(x, b):\n    n = 0\n    for xi in x:\n        n = n * b + xi\n    return n\n\ndef deval(x, p):\n    d = []\n    while x:\n        d = [x % p] + d\n        x //= p\n    return d\nfrom itertools import product\nresults = []\nfor p in range(9, 20):\n    pass\n    for x, y, z, w in product(range(p), repeat=4):\n        if x * z == 0:\n            continue\n        n1 = val([z, x, y, x, 8], p)\n        n2 = val([x, y, 7, 2, 9], p)\n        n = n1 + n2\n        d = deval(n, p)\n        if d == [w, z, x, 4, 2]:\n            results.append((x, y, z, w, p))\n            print(val([x, y, z, w], p))\npass\npass\n"
+    "source": "def val(x, b):\n    n = 0\n    for xi in x:\n        n = n * b + xi\n    return n\n\ndef deval(x, p):\n    d = []\n    while x:\n        d = [x % p] + d\n        x //= p\n    return d\nfrom itertools import product\nresults = []\n# Последняя цифра суммы равна 2, поэтому p > 9 и p делит 8 + 9 - 2.\nfor p in range(10, 16):\n    for x, y, z, w in product(range(p), repeat=4):\n        if x * z == 0:\n            continue\n        n1 = val([z, x, y, x, 8], p)\n        n2 = val([x, y, 7, 2, 9], p)\n        n = n1 + n2\n        d = deval(n, p)\n        if d == [w, z, x, 4, 2]:\n            results.append((x, y, z, w, p))\n            print(val([x, y, z, w], p))\npass\npass\n"
   },
   {
     "id": "ege14-477",
@@ -949,11 +949,11 @@
   },
   {
     "id": "ege25-208",
-    "source": "# Автор: А. Кабанов\n\na = []\nfor i in '0123456789':\n    s = int(f'12{i}45')\n    if s%51==0:\n        a+=[(s,s//51)]\n\nfor i in '0123456789':\n    s = int(f'1245{i}')\n    if s%51==0:\n        a+=[(s,s//51)]\n\nfor i in '0123456789':\n    for j in '0123456789':\n        s = int(f'12{i}{j}45')\n        if s%51==0:\n            a+=[(s,s//51)]\n\nfor i in '0123456789':\n    for j in '0123456789':\n        s = int(f'12{i}45{j}')\n        if s%51==0:\n            a+=[(s,s//51)]\n\nfor i in '0123456789':\n    for j in '0123456789':\n        s = int(f'1245{i}{j}')\n        if s%51==0:\n            a+=[(s,s//51)]\na.sort()\nfor x,y in a:\n    print(x,y)\n"
+    "source": "from fnmatch import fnmatch\n\nfor n in range(51, 10**6 + 1, 51):\n    if fnmatch(str(n), \"12*45*\"):\n        print(n, n // 51)\n"
   },
   {
     "id": "ege25-217",
-    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\ndef valid( n ):\n  s = toBase(n, 7)\n  return s == s[::-1]\n\nfrom itertools import product\ndigits = '0123456789'\npairs = [\"\".join(x) for x in product(digits, repeat=2)]\ntriples = [\"\".join(x) for x in product(digits, repeat=3)]\nquads = [\"\".join(x) for x in product(digits, repeat=4)]\nfor a in [] + list(digits) + pairs + triples + quads:\n  for b in digits:\n    s = f'1{a}586{b}6'\n    n = int(s)\n    s5 = toBase(n, 7)\n    if valid(n):\n      print( n, sum(map(int, s5)) )\n"
+    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\ndef valid( n ):\n  s = toBase(n, 7)\n  return s == s[::-1]\n\nfrom itertools import product\ndigits = '0123456789'\npairs = [\"\".join(x) for x in product(digits, repeat=2)]\ntriples = [\"\".join(x) for x in product(digits, repeat=3)]\nquads = [\"\".join(x) for x in product(digits, repeat=4)]\nfor a in [''] + list(digits) + pairs + triples + quads:\n  for b in digits:\n    s = f'1{a}586{b}6'\n    n = int(s)\n    s5 = toBase(n, 7)\n    if valid(n):\n      print( n, sum(map(int, s5)) )\n"
   },
   {
     "id": "ege25-237",
@@ -969,7 +969,7 @@
   },
   {
     "id": "ege25-304",
-    "source": "def isPrime( n ):\n  return n > 0 and (n == 2 or \\\n         all( n % d != 0 for d in range(2,round(n**0.5)+1) ) )\n\nprimes = [ n for n in range(6*9+1) if isPrime(n) ]\n\nprimeSum = set()\nfor n in range(10**6):\n  s = str(n)\n  p = sum( map(int, s) )\n  if isPrime(p):\n    for k in range(0,7-len(s)):\n      primeSum.add( '0'*k + s )\n\nresult = {}\nfor s in primeSum:\n  n = int( f\"1234{s}\" )\n  p = sum( map(int, s) )\n  if n % (p+2)**3 == 0:\n    if p not in result or n < result[p]:\n      result[p] = n\n\nresult = sorted( result.items(), key = lambda x: x[1]  )\nfor r in result:\n  print( r[1], r[0])\n"
+    "source": "def isPrime( n ):\n  return n > 1 and (n == 2 or \\\n         all( n % d != 0 for d in range(2,round(n**0.5)+1) ) )\n\nprimes = [ n for n in range(6*9+1) if isPrime(n) ]\n\nprimeSum = set()\nfor n in range(10**6):\n  s = str(n)\n  p = sum( map(int, s) )\n  if isPrime(p):\n    for k in range(0,7-len(s)):\n      primeSum.add( '0'*k + s )\n\nresult = {}\nfor s in primeSum:\n  n = int( f\"1234{s}\" )\n  p = sum( map(int, s) )\n  if n % (p+2)**3 == 0:\n    if p not in result or n < result[p]:\n      result[p] = n\n\nresult = sorted( result.items(), key = lambda x: x[1]  )\nfor r in result:\n  print( r[1], r[0])\n"
   },
   {
     "id": "ege25-317",
@@ -981,7 +981,7 @@
   },
   {
     "id": "ege25-337",
-    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\nresults = []\nfor i in range(800_000, 900_000):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if len(divs) >= 2  else 0\n  if M % 10 == 4:\n    results.append( (i, M) )\n    if len(results) >= 5:\n      break\n\nfor r in sorted(results):\n  print( r[0], r[1] )\n"
+    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\nresults = []\nfor i in range(800_001, 900_000):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if divs else 0\n  if M % 10 == 4:\n    results.append( (i, M) )\n    if len(results) >= 5:\n      break\n\nfor r in sorted(results):\n  print( r[0], r[1] )\n"
   },
   {
     "id": "ege25-361",
@@ -1101,7 +1101,7 @@
   },
   {
     "id": "ege8-450",
-    "source": "from itertools import product\n\nA = sorted(\"ГЛУБИНА\", reverse=True)\n\ncount = 0\ni = 1\nfor w in sorted(product(A, repeat=6)):\n  s = ''.join(w)\n  for c in \"ГЛУБИН\":\n    s = s.replace(c, '.')\n  if i % 2 == 1 and 'А..А' in s and w.count('Н') > 1:\n    count += 1\n  i += 1\n\nprint( count )\n"
+    "source": "from itertools import product\n\nA = sorted(\"ГЛУБИНА\", reverse=True)\n\ncount = 0\ni = 1\nfor w in product(A, repeat=6):\n  s = ''.join(w)\n  for c in \"ГЛУБИН\":\n    s = s.replace(c, '.')\n  if i % 2 == 1 and 'А..А' in s and w.count('Н') > 1:\n    count += 1\n  i += 1\n\nprint( count )\n"
   },
   {
     "id": "ege8-466",
@@ -4909,19 +4909,19 @@
   },
   {
     "id": "ege5-291",
-    "source": "def alg( n ):\n  s = f\"{n:b}\"\n  if s.count('1') % 2 == 0:\n    s = '10' + s[2:] + '0'\n  else:\n    s = '11' + s[2:] + '1'\n  return int( s, 2 )\n\nfor n in range(1000):\n  if alg( n ) >= 16:\n    break\n\nprint( n )\n\n"
+    "source": "def alg( n ):\n  s = f\"{n:b}\"\n  if s.count('1') % 2 == 0:\n    s = '10' + (s + '0')[2:]\n  else:\n    s = '11' + (s + '1')[2:]\n  return int( s, 2 )\n\nfor n in range(1, 1000):\n  if alg( n ) >= 16:\n    break\n\nprint( n )\n"
   },
   {
     "id": "ege5-315",
-    "source": "# PRO100 ЕГЭ\n\nfor N in range(3, 100):\n    N_2 = bin(N)[2:]\n    if N % 3 == 0:\n        r_2 = N_2 + N_2[-3:]\n    else:\n        ost_2 = bin(N % 3 * 3)[2:]\n        r_2 = N_2 + ost_2\n\n    if int(r_2, 2) >= 120:\n        print(N)\n        break\n"
+    "source": "# PRO100 ЕГЭ\n\nfor N in range(4, 100):\n    N_2 = bin(N)[2:]\n    if N % 3 == 0:\n        r_2 = N_2 + N_2[-3:]\n    else:\n        ost_2 = bin(N % 3 * 3)[2:]\n        r_2 = N_2 + ost_2\n\n    if int(r_2, 2) >= 120:\n        print(N)\n        break\n"
   },
   {
     "id": "ege5-372",
-    "source": "def alg( N ):\n  s = f'{N:b}'\n  if s.count('1') % 2 == 0:\n    s = '10' + s[2:] + '0'\n  else:\n    s = '11' + s[2:] + '1'\n  return int(s, 2)\n\nfor N in range(1000):\n  R = alg( N )\n  if R > 50:\n    print( N )\n    break\n"
+    "source": "def alg( N ):\n  s = f'{N:b}'\n  if s.count('1') % 2 == 0:\n    s = '10' + (s + '0')[2:]\n  else:\n    s = '11' + (s + '1')[2:]\n  return int(s, 2)\n\nfor N in range(1, 1000):\n  R = alg( N )\n  if R > 50:\n    print( N )\n    break\n"
   },
   {
     "id": "ege5-373",
-    "source": "def alg( N ):\n  s = f'{N:b}'\n  if s.count('1') % 2 == 0:\n    s = '10' + s[2:] + '0'\n  else:\n    s = '11' + s[2:] + '1'\n  return int(s, 2)\n\nfor N in range(100,0,-1):\n  R = alg( N )\n  if R < 35:\n    print( N )\n    break\n"
+    "source": "def alg( N ):\n  s = f'{N:b}'\n  if s.count('1') % 2 == 0:\n    s = '10' + (s + '0')[2:]\n  else:\n    s = '11' + (s + '1')[2:]\n  return int(s, 2)\n\nfor N in range(100,0,-1):\n  R = alg( N )\n  if R < 35:\n    print( N )\n    break\n"
   },
   {
     "id": "ege5-374",
@@ -5073,7 +5073,7 @@
   },
   {
     "id": "ege11-159",
-    "source": "from math import ceil, log2\n\nN = 1016\nM = 26*2 + 10 + 50*5\ni = ceil( log2(M) )\nI = ceil( (N*i)/8 )\nprint( I )\n"
+    "source": "from math import ceil, log2\n\nN = 1016\nM = 33*2 + 10 + 50*5\ni = ceil( log2(M) )\nI = ceil( (N*i)/8 )\nprint( I )\n"
   },
   {
     "id": "ege11-154",
@@ -5173,15 +5173,15 @@
   },
   {
     "id": "ege14-479",
-    "source": "def tri( n ):\n  s = ''\n  while n:\n    s = str(n%3) + s\n    n //= 3\n  return s\n\nfor x in range(4100, 10000):\n  n = 3 ** 100 - x\n  s = tri( n )\n  if s.count('0') == 1:\n    print( x )\n    break\n"
+    "source": "def tri( n ):\n  s = ''\n  while n:\n    s = str(n%3) + s\n    n //= 3\n  return s\n\nfor x in range(4101, 10000):\n  n = 3 ** 100 - x\n  s = tri( n )\n  if s.count('0') == 1:\n    print( x )\n    break\n"
   },
   {
     "id": "ege14-480",
-    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(8300, 10000):\n  n = 5 ** 100 - x\n  s = toBase( n, 5 )\n  if s.count('0') == 4:\n    print( x )\n    break\n"
+    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(8301, 10000):\n  n = 5 ** 100 - x\n  s = toBase( n, 5 )\n  if s.count('0') == 4:\n    print( x )\n    break\n"
   },
   {
     "id": "ege14-481",
-    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(5000, 100000):\n  n = 7 ** 100 - x\n  s = toBase( n, 7 )\n  if s.count('0') == 5:\n    print( x )\n    break\n"
+    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(5001, 100000):\n  n = 7 ** 100 - x\n  s = toBase( n, 7 )\n  if s.count('0') == 5:\n    print( x )\n    break\n"
   },
   {
     "id": "ege14-482",
@@ -5189,7 +5189,7 @@
   },
   {
     "id": "ege14-483",
-    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(1,2030):\n  n = 6**260 + 6**160 + 6**60 - x\n  s = toBase( n, 6 )\n  if s.count('0') == 202:\n    print( x )\n    break\n"
+    "source": "def toBase( n, b ):\n  s = ''\n  while n:\n    s = str(n%b) + s\n    n //= b\n  return s\n\nfor x in range(1,2031):\n  n = 6**260 + 6**160 + 6**60 - x\n  s = toBase( n, 6 )\n  if s.count('0') == 202:\n    print( x )\n    break\n"
   },
   {
     "id": "ege14-485",
@@ -5333,7 +5333,7 @@
   },
   {
     "id": "ege16-240",
-    "source": "# Автор: В. Лашин\n\nG = [0] * 10**7\nfor n in range(1, 200000):\n    if n <= 6:\n        G[n] = 5**n\n    if n > 6:\n        G[n] = G[n-3] + 2\nprint(G[100000-50000] + G[100000+50000])\n\n"
+    "source": "g = [0] * 150001\nfor n in range(1, 150001):\n    g[n] = 5**n if n <= 6 else g[n - 3] + 2\nprint(g[50000] + g[150000])\n"
   },
   {
     "id": "ege16-235",
@@ -5573,7 +5573,7 @@
   },
   {
     "id": "ege25-331",
-    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\ncount = 0\nfor i in range(900_001, 1_000_000):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if len(divs) >= 2  else 0\n  if M % 1000 == 112:\n    print( i, M )\n    count += 1\n    if count >= 5:\n      break\n"
+    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\ncount = 0\nfor i in range(900_001, 1_000_000):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if divs else 0\n  if M % 1000 == 112:\n    print( i, M )\n    count += 1\n    if count >= 5:\n      break\n"
   },
   {
     "id": "ege25-332",
@@ -5585,7 +5585,7 @@
   },
   {
     "id": "ege25-334",
-    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\nresults = []\nfor i in range(900_000-1, 800_000, -1):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if len(divs) >= 2  else 0\n  if M % 1000 == 112:\n    results.append( (i, M) )\n    if len(results) >= 5:\n      break\n\nfor r in sorted(results):\n  print( r[0], r[1] )\n"
+    "source": "def allDivs(n):\n  divs = set()\n  for i in range(2, int(n**0.5)+1):\n   if n%i == 0:\n     divs |= { i, n//i }\n  return sorted(divs)\n\nresults = []\nfor i in range(900_000-1, 800_000, -1):\n  divs = allDivs(i)\n  M = divs[0] + divs[-1] if divs else 0\n  if M % 1000 == 112:\n    results.append( (i, M) )\n    if len(results) >= 5:\n      break\n\nfor r in sorted(results):\n  print( r[0], r[1] )\n"
   },
   {
     "id": "ege25-336",
@@ -5601,7 +5601,7 @@
   },
   {
     "id": "ege25-358",
-    "source": "'''\n358) (Досрочный ЕГЭ-2025) Напишите программу, которая перебирает\nцелые числа, большие 1 125 000, в порядке возрастания и ищет\nсреди них такие, у которых есть натуральный делитель,\nоканчивающийся на цифру 7 и не равный ни самому числу,\nни числу 7.\nВ ответе запишите в первой строке таблицы первые пять найденных\nчисел в порядке возрастания, а во втором столбце – наименьший\nделитель для каждого из них, оканчивающийся цифрой 7, не равный\nни самому числу, ни числу 7.\n\n=\n1125003 467\n1125006 97\n1125009 17\n1125011 3187\n1125012 177\n'''\nkol = 0\nA = [] ; B = [] \nfor x in range(1125000, 88**88) :\n    D = []\n    p7 = 0\n    xx = int(x**0.5)\n    for d in range(2 , xx+1):\n        if x%d == 0:\n            if d%10 == 7 and d != 7:\n                A.append(x); B.append(d)\n                p7 = 1\n                break\n            elif (x//d)%10 == 7:\n                D.append(x//d)\n    if p7 == 1 :\n        kol += 1\n        if kol == 5:\n            break\n        else:\n            continue\n    else:\n        if len(D) > 0:\n            A.append(x); B.append(min(D))\n            p7 = 1\n            kol += 1\n        if kol == 5:\n            break\n\nfor i in range(5):\n    print(A[i] , B[i])            \n    \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+    "source": "from math import isqrt\n\ncount = 0\nn = 1_125_000\nwhile count < 5:\n    n += 1\n    candidates = []\n    for d in range(2, isqrt(n) + 1):\n        if n % d == 0:\n            candidates.extend(x for x in (d, n // d) if x != 7 and x % 10 == 7)\n    if candidates:\n        print(n, min(candidates))\n        count += 1\n"
   },
   {
     "id": "ege25-359",
@@ -5693,7 +5693,7 @@
   },
   {
     "id": "ege26-150",
-    "source": "with open('26-150.txt') as F:\n  N, M, K = [int(x) for x in F.readline().split()]\n  minOccupiedInRow = [float('inf')]*(K+1)\n  for i in range(N):\n    row, place = [int(x) for x in F.readline().split()]\n    minOccupiedInRow[place] = min(minOccupiedInRow[place], row)\n\nresults = []\nfor place in range(1,K):\n  freeRow = min(minOccupiedInRow[place:place+2]) - 1\n  results.append( (freeRow, place+1) )\n\nresults.sort( reverse = True )\n\n\n\nwith open('26-150.txt') as F:\n  N, M, K = [int(x) for x in F.readline().split()]\n  minOccupiedInRow = [float('inf')]*(K+1)\n  allOccupied = []\n  for i in range(N):\n    row, place = [int(x) for x in F.readline().split()]\n    allOccupied.append( (row, place) )\n\nminOccupiedInRow = [float('inf')]*(K+1)\nfor place in range(K+1):\n  minOccupiedInRow[place] = min( [x[0] for x in allOccupied if x[1] == place],\n                                 default = float('inf') )\n\nresult = (0, 0)\nfor place in range(1, K):\n  freeRow = min(minOccupiedInRow[place:place+2]) - 1\n  if (freeRow, place+1) > result:\n    result = (freeRow, place+1)\n\n\n\n# Автор: А. Кабанов\n\nf = open('26-150.txt')\nN, M, K = [int(x) for x in f.readline().split()]\nmin_ryad = [M+1]*(K+1)\n\nfor i in range(N):\n  r, m = [int(x) for x in f.readline().split()]\n  min_ryad[m] = min(min_ryad[m], r)\n\nans1 = 0\nfor i in range(1,K):\n  ans1 = max(ans1, min(min_ryad[i]-1, min_ryad[i+1]-1))\n\nans2 = []\nfor i in range(1,K):\n  if min(min_ryad[i]-1, min_ryad[i+1]-1) == ans1:\n    ans2.append( i+1 )\n\nprint( ans1, max(ans2) )\n\n"
+    "source": "# Автор: А. Кабанов\n\nf = open('26-150.txt')\nN, M, K = [int(x) for x in f.readline().split()]\nmin_ryad = [M+1]*(K+1)\n\nfor i in range(N):\n  r, m = [int(x) for x in f.readline().split()]\n  min_ryad[m] = min(min_ryad[m], r)\n\nans1 = 0\nfor i in range(1,K):\n  ans1 = max(ans1, min(min_ryad[i]-1, min_ryad[i+1]-1))\n\nans2 = []\nfor i in range(1,K):\n  if min(min_ryad[i]-1, min_ryad[i+1]-1) == ans1:\n    ans2.append( i+1 )\n\nprint( ans1, max(ans2) )\n"
   },
   {
     "id": "ege26-152",
@@ -5785,7 +5785,7 @@
   },
   {
     "id": "ege5-301",
-    "source": "# Автор: А. Козлов\n\nfor n in range(1,240):\n    kk = s = bin(n)[2:]\n    if s.count(\"1\")%2 == 0:\n        s = '10' + s[2:] + '0'\n    else:\n        s = '11' + s[2:] + '1'\n    if int(s,2)>40:\n        # print(n,kk,s,int(s,2)) данная строка для визуализации работы программы\n        break\nprint(n)\n"
+    "source": "# Автор: А. Козлов\n\nfor n in range(1,240):\n    kk = s = bin(n)[2:]\n    if s.count(\"1\")%2 == 0:\n        s = '10' + (s + '0')[2:]\n    else:\n        s = '11' + (s + '1')[2:]\n    if int(s,2)>40:\n        # print(n,kk,s,int(s,2)) данная строка для визуализации работы программы\n        break\nprint(n)\n"
   },
   {
     "id": "ege5-333",
@@ -5805,7 +5805,7 @@
   },
   {
     "id": "ege5-409",
-    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 4)\n  if s[0] == '3':\n    s = s.replace('1','*')\n    s = s.replace('3','1')\n    s = '21' + s.replace('*','3')\n  else:\n    s += '11'\n    s = '2' + s[1:-1] + '1'\n  return int(s,4)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r < 598:\n    results.append( (r, n) )\n\nprint( max(results)[1])\n"
+    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 4)\n  if s[0] == '3':\n    s = s.replace('1','*')\n    s = s.replace('3','1')\n    s = '21' + s.replace('*','3')\n  else:\n    s += '11'\n    s = '1' + s[1:-1] + '2'\n  return int(s,4)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r < 598:\n    results.append( (r, n) )\n\nprint( max(results)[1])\n"
   },
   {
     "id": "ege5-408",
@@ -5821,11 +5821,11 @@
   },
   {
     "id": "ege5-405",
-    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 3)\n  sumDig = sum( int(c) for c in s )\n  if sumDig % 3 == 0:\n    s = s.replace('1','*')\n    s = s.replace('2','1')\n    s = '10' + s.replace('*','2')\n  else:\n    s += '20'\n    s = s[0] + '02' + s[3:]\n  return int(s,3)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r > 302:\n    results.append( (r, n) )\n\nprint( min(results, key=lambda x: (x[0], -x[1]))[1])\n"
+    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 3)\n  sumDig = sum( int(c) for c in s )\n  if sumDig % 4 == 0:\n    s = s.replace('1','*')\n    s = s.replace('2','1')\n    s = '10' + s.replace('*','2')\n  else:\n    s += '20'\n    s = s[0] + '02' + s[3:]\n  return int(s,3)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r > 302:\n    results.append( (r, n) )\n\nprint( min(results, key=lambda x: (x[0], -x[1]))[1])\n"
   },
   {
     "id": "ege5-404",
-    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 4)\n  sumDig = sum( int(c) for c in s )\n  if sumDig % 4 == 0:\n    s = s.replace('0','*')\n    s = s.replace('2','0')\n    s = '32' + s.replace('*','2')\n  else:\n    s += '33'\n    s = s[0] + '10' + s[3:]\n  return int(s,4)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r > 320:\n    results.append( (r, n) )\n\nprint( min( results, key=lambda x: (x[0], -x[1]) )[1])\n"
+    "source": "def tobase( n, b ):\n  s = '' if n < b else tobase(n//b, b)\n  return s + str(n%b)\n\ndef alg( n ):\n  s = tobase(n, 4)\n  sumDig = sum( int(c) for c in s )\n  if sumDig % 3 == 0:\n    s = s.replace('0','*')\n    s = s.replace('2','0')\n    s = '32' + s.replace('*','2')\n  else:\n    s += '33'\n    s = s[0] + '10' + s[3:]\n  return int(s,4)\n\nresults = []\nfor n in range(10000):\n  r = alg(n)\n  if r > 320:\n    results.append( (r, n) )\n\nprint( min( results, key=lambda x: (x[0], -x[1]) )[1])\n"
   },
   {
     "id": "ege5-403",
@@ -6665,7 +6665,7 @@
   },
   {
     "id": "ege10-285",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-285.txt\")\nfrag = part_chapter(w, \"ЧАСТЬ ПЕРВАЯ\", \"VIII\") + \"\\n\" + part_chapter(w, \"ЧАСТЬ ПЕРВАЯ\", \"IX\")\nprint(count_inside(frag, \"он\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-285.txt\")\nfrag = part_chapter(w, \"ЧАСТЬ ПЕРВАЯ\", \"VIII\") + \"\\n\" + part_chapter(w, \"ЧАСТЬ ПЕРВАЯ\", \"IX\")\nprint(count_inside(frag, \"он\"))\n"
   },
   {
     "id": "ege10-286",
@@ -6677,15 +6677,15 @@
   },
   {
     "id": "ege10-288",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nt = load(\"10-222.txt\")\nprint(count_inside(chapter(t, \"V\") + \"\\n\" + chapter(t, \"X\"), \"ах\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nt = load(\"10-222.txt\")\nprint(count_inside(chapter(t, \"V\") + \"\\n\" + chapter(t, \"X\"), \"ах\"))\n"
   },
   {
     "id": "ege10-289",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-289.txt\")\nfrag = part_chapter(w, \"ЧАСТЬ ТРЕТЬЯ\", \"XII\") + \"\\n\" + part_chapter(w, \"ЧАСТЬ ТРЕТЬЯ\", \"XIV\")\nprint(count_inside(frag, \"по\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-289.txt\")\nfrag = part_chapter(w, \"ЧАСТЬ ТРЕТЬЯ\", \"XII\") + \"\\n\" + part_chapter(w, \"ЧАСТЬ ТРЕТЬЯ\", \"XIV\")\nprint(count_inside(frag, \"по\"))\n"
   },
   {
     "id": "ege10-296",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-289.txt\")\nfrag = \"\\n\".join(part_chapter(w, \"ЧАСТЬ ВТОРАЯ\", r) for r in (\"I\", \"IV\", \"VII\"))\nprint(count_word(frag, \"не\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nw = load(\"10-289.txt\")\nfrag = \"\\n\".join(part_chapter(w, \"ЧАСТЬ ВТОРАЯ\", r) for r in (\"I\", \"IV\", \"VII\"))\nprint(count_word(frag, \"не\"))\n"
   },
   {
     "id": "ege10-297",
@@ -6693,11 +6693,11 @@
   },
   {
     "id": "ege10-298",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nt = load(\"10-222.txt\")\nprint(count_inside(chapter(t, \"X\") + \"\\n\" + chapter(t, \"XIV\"), \"ты\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\n\nt = load(\"10-222.txt\")\nprint(count_inside(chapter(t, \"X\") + \"\\n\" + chapter(t, \"XIV\"), \"ты\"))\n"
   },
   {
     "id": "ege10-299",
-    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    aliases = {roman, roman + \"0\"} if roman == \"X\" else {roman}\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s in aliases and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+0?\", s) and s not in aliases:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\nprint(count_word(chapter(load(\"10-222.txt\"), \"IV\"), \"не\"))\n"
+    "source": "import re\n\ndef load(name):\n    return open(name, encoding=\"utf-8\").read()\n\ndef chapter(text, roman):\n    lines = text.splitlines()\n    start = False\n    buf = []\n    for line in lines:\n        s = line.strip()\n        if s == roman and not start:\n            start = True\n            continue\n        if start:\n            if re.fullmatch(r\"[IVXLC]+\", s) and s != roman:\n                break\n            buf.append(line)\n    return \"\\n\".join(buf)\n\ndef part_chapter(text, part_name, roman):\n    i = text.find(part_name)\n    j = text.find(\"ЧАСТЬ\", i + 5)\n    chunk = text[i:j if j > 0 else None]\n    return chapter(chunk, roman)\n\ndef count_word(text, word):\n    return len(re.findall(rf\"(?<![A-Za-zА-Яа-яЁё]){re.escape(word)}(?![A-Za-zА-Яа-яЁё])\", text))\n\ndef count_inside(text, needle):\n    total = 0\n    for m in re.finditer(r\"[A-Za-zА-Яа-яЁё-]+\", text):\n        w = m.group(0)\n        if w.lower() == needle.lower():\n            continue\n        total += w.lower().count(needle.lower())\n    return total\nprint(count_word(chapter(load(\"10-222.txt\"), \"IV\"), \"не\"))\n"
   },
   {
     "id": "ege1-128",
@@ -6773,7 +6773,7 @@
   },
   {
     "id": "ege6-158",
-    "source": "\nx = 0\nN = 0\nwhile N < 10**6:\n   x += 1\n   N = 2*(x-1)*(3*x-1) + 2*(x-1)*(x+1)\n\nprint( x - 1 )\n"
+    "source": "x = 0\nN = 0\nwhile N <= 10**6:\n   x += 1\n   N = 2*(x-1)*(3*x-1) + 2*(x-1)*(x+1)\n\nprint( x - 1 )\n"
   },
   {
     "id": "ege6-157",
@@ -6877,7 +6877,7 @@
   },
   {
     "id": "ege26-155",
-    "source": "with open(\"26-155.txt\") as F:\n  N = int(F.readline())\n  data = {}\n  for _ in range(N):\n    mark, s, cls = map( int, F.readline().split() )\n    mark = 10000*cls + mark\n    data[mark] = data.get(mark, 0) + s\n\ndata = sorted( data.items(), key = lambda x: (-x[1], -x[0]) )\n\n\n\n#-------------------------------------------\n# Авторы: В. Ланская, Р. Ягафаров\n\nf = open(\"26-155.txt\")\nn = int(f.readline())\ndata = [[[], [], [], []] for i in range (9999 + 1)]\nfor i in range (n):\n    number, value, level = map(int, f.readline().split())\n    data[number][level].append(value)\nans = []\nfor i in range (1000, 9999 + 1):\n    for j in range (1, 4):\n        ans.append([sum(data[i][j]), j, i])\n\nans.sort(reverse = True, key = lambda x : (x[0], x[-1], x[1]))\n\nprint(ans[0][-1], ans[0][0])\n"
+    "source": "# Авторы: В. Ланская, Р. Ягафаров\n\nf = open(\"26-155.txt\")\nn = int(f.readline())\ndata = [[[], [], [], []] for i in range (9999 + 1)]\nfor i in range (n):\n    number, value, level = map(int, f.readline().split())\n    data[number][level].append(value)\nans = []\nfor i in range (1000, 9999 + 1):\n    for j in range (1, 4):\n        ans.append([sum(data[i][j]), j, i])\n\nans.sort(reverse = True, key = lambda x : (x[0], x[-1], x[1]))\n\nprint(ans[0][-1], ans[0][0])\n"
   },
   {
     "id": "ege26-149",
