@@ -41,6 +41,7 @@ let runBusy = false;
 let runAbort = null;
 let runTicket = 0;
 const fileCache = new Map();
+const assessmentChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-assessment") : null;
 
 function readCookie(name) {
   const parts = document.cookie.split(";").map((item) => item.trim());
@@ -398,6 +399,7 @@ function showVariant(data) {
     locked = false;
   }
   localStorage.setItem(tokenKey, token);
+  assessmentChannel?.postMessage(window.studentAccount.session().student_id);
   els.paper.classList.remove("hidden");
   document.body.classList.add("paper-open");
   ensureEditor();
@@ -529,6 +531,7 @@ async function submitGrade() {
       return false;
     }
     finished = true;
+    assessmentChannel?.postMessage(window.studentAccount.session().student_id);
     stopClock();
     renderClock();
     paint(data.results || []);

@@ -107,6 +107,16 @@ let tutorChipPointer = false;
 let tutorActiveAction = "";
 let ideaStepsCache = [];
 let ideaShown = 0;
+const assessmentChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-assessment") : null;
+
+// Keep practice tabs in sync. The signal carries no answers or decision about access.
+// Reload the card from the server so overlapping assessments still lock assistance.
+if (assessmentChannel) assessmentChannel.onmessage = ({ data }) => {
+  if (!studentId || data !== studentId || !currentId || examMode) return;
+  persistCode();
+  document.querySelectorAll(".practice-assist").forEach((node) => node.classList.add("hidden"));
+  openProblem(currentId, false);
+};
 
 function readCookie(name) {
   const parts = document.cookie.split(";").map((item) => item.trim());
@@ -516,6 +526,7 @@ async function startExam() {
     els.result.innerHTML = `<div class="banner warn">Не удалось начать зачёт. Обнови страницу.</div>`;
     return;
   }
+  assessmentChannel?.postMessage(studentId);
   currentId = null;
   catalogToggle.setAttribute("aria-expanded", "false");
   renderCoach(topic);
@@ -537,6 +548,7 @@ async function stopExam() {
     els.examStatus.textContent = "Не удалось выйти из зачёта. Обнови страницу.";
     return;
   }
+  assessmentChannel?.postMessage(studentId);
   persistCode();
   const nextId = aliases.get(currentId) || currentId;
   currentId = null;
@@ -1054,6 +1066,7 @@ async function check() {
       if (examMode && data.exam?.id === examId) {
         examSolved = new Set(data.exam.solved_ids);
         examSkip = new Set(data.exam.skipped_ids);
+        if (data.exam.status === "done") assessmentChannel?.postMessage(studentId);
       }
       localStorage.removeItem(ladderKey());
       renderList();
@@ -1113,7 +1126,7 @@ function renderResult(data, savedPosition = capturePagePosition()) {
 
   const explain = explanationCard(data);
   const examBit = examFooter(data);
-  const solutionBit = data.solution_available
+  const solutionBit = assistAllowed() && data.solution_available
     ? `<button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>`
     : "";
 
@@ -1803,7 +1816,7 @@ els.result.addEventListener("click", (event) => {
 });
 
 async function viewSolution(button) {
-  if (!currentId || examMode) return;
+  if (!currentId || !assistAllowed()) return;
   const generation = openGen;
   button.disabled = true;
   button.textContent = "Открываю решение…";
@@ -1814,7 +1827,7 @@ async function viewSolution(button) {
       body: JSON.stringify({ problem_id: currentId }),
     });
     const data = await response.json().catch(() => ({}));
-    if (generation !== openGen) return;
+    if (generation !== openGen || !assistAllowed()) return;
     if (!response.ok) throw new Error(data.detail || "Не удалось открыть решение");
     renderSolution(data);
     saveResult(currentId, { status: "solution_viewed", solution: data, tries: data.failed_attempts });
