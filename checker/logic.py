@@ -249,7 +249,7 @@ def build_hints(
 
     visible_ok = [item for item in tests if not item.hidden]
     hidden_fail = [item for item in tests if item.hidden and item.verdict != "OK"]
-    if visible_ok and all(item.verdict == "OK" for item in visible_ok) and hidden_fail:
+    if visible_ok and all(item.verdict == "OK" for item in visible_ok) and hidden_fail and first.verdict == "WA":
         hints.append(
             Hint(
                 kind="logic",

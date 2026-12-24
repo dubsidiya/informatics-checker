@@ -36,6 +36,15 @@ def add_coach_turn(problem: Problem, result: GradeResult, source: str) -> GradeR
     error_type = outcome.first.error_type if outcome else ""
     tags = set(problem.tags)
 
+    if problem.guide and error_type in {"EOFError", "FileNotFoundError", "PermissionError", "ValueError"}:
+        exp.thought = exp.why
+        exp.question = (
+            "Какое значение передаётся в операцию перед ошибкой?"
+            if error_type == "ValueError" else "Откуда программа должна получить данные в этой задаче?"
+        )
+        exp.self_check = problem.input_format
+        return result
+
     if result.status == "syntax":
         thought, question, check = _syntax_turn(result, source)
     else:

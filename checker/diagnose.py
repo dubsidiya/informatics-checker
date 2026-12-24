@@ -30,9 +30,13 @@ def diagnose(source: str, problem: Problem, tests: list[TestResult]) -> list[Hin
     if outcome is None:
         return []
 
-    findings = _common(facts, problem, outcome)
     if problem.guide:
-        return _guided_hints(facts, problem, outcome, findings)
+        # A failed run has no result to compare. The runtime diagnosis belongs
+        # to build_hints, without guesses about the intended algorithm or output.
+        if outcome.first.verdict != "WA":
+            return []
+        return _guided_hints(facts, problem, outcome, _common(facts, problem, outcome))
+    findings = _common(facts, problem, outcome)
     if not has_task_context(problem):
         findings.append(
             hint(
@@ -104,27 +108,26 @@ def _guided_hints(
     guide = problem.guide
     assert guide is not None
     tags = set(problem.tags)
-    if outcome.first.verdict == "WA":
-        # Hidden output is masked twice. The first mask keeps the field count,
-        # while outcome.got intentionally reduces every nonempty answer to "x".
-        fields = len((outcome.first.got or "").split())
-        if "two_int_out" in tags and fields == 1:
-            findings.append(hint("В условии два числа", problem.output_format, kind="format", weight=99))
-        if "ege25" in tags and fields % 2:
-            findings.append(hint("Проверь столбцы ответа", problem.output_format, kind="format", weight=99))
-        if problem.data_files and not facts.has_open:
-            findings.append(hint("Проверь чтение файла", guide.start, weight=93))
-        elif not re.fullmatch(r"\s*print\(\s*[-+]?\d+\s*\)\s*", facts.source):
-            # Only use topic detectors with evidence in the student's code.
-            if "ege17" in tags:
-                findings.extend(_ege_file(facts, problem, outcome))
-            if "ege8" in tags:
-                findings.extend(_ege8_findings(problem, facts, outcome, findings))
-            if tags & {"ege2", "ege9", "ege10", "ege14", "ege16", "ege25"} or {"ege26", "sets"} <= tags:
-                findings.extend(
-                    (weight, item) for weight, item in diagnose_ege(facts, problem, outcome)
-                    if weight >= 90 or item.kind == "format"
-                )
+    # Hidden output is masked twice. The first mask keeps the field count,
+    # while outcome.got intentionally reduces every nonempty answer to "x".
+    fields = len((outcome.first.got or "").split())
+    if "two_int_out" in tags and fields == 1:
+        findings.append(hint("В условии два числа", problem.output_format, kind="format", weight=99))
+    if "ege25" in tags and fields % 2:
+        findings.append(hint("Проверь столбцы ответа", problem.output_format, kind="format", weight=99))
+    if problem.data_files and not facts.has_open:
+        findings.append(hint("Проверь чтение файла", guide.start, weight=93))
+    elif not re.fullmatch(r"\s*print\(\s*[-+]?\d+\s*\)\s*", facts.source):
+        # Only use topic detectors with evidence in the student's code.
+        if "ege17" in tags:
+            findings.extend(_ege_file(facts, problem, outcome))
+        if "ege8" in tags:
+            findings.extend(_ege8_findings(problem, facts, outcome, findings))
+        if tags & {"ege2", "ege9", "ege10", "ege14", "ege16", "ege25"} or {"ege26", "sets"} <= tags:
+            findings.extend(
+                (weight, item) for weight, item in diagnose_ege(facts, problem, outcome)
+                if weight >= 90 or item.kind == "format"
+            )
     findings.append(hint(guide.method, problem.pitfall, weight=75))
     return _dedupe(_sorted(findings))[:3]
 

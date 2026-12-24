@@ -115,6 +115,16 @@ class ExamBankTests(unittest.TestCase):
                 hints = _calibrated_first(p, tests, source, hints)
                 self.assertEqual([h.detail for h in hints], [p.pitfall])
 
+    def test_interrupted_runs_do_not_get_output_or_algorithm_diagnoses(self):
+        for pid in exam_bank():
+            p = get_problem(pid)
+            for verdict, error in (("RE", "ZeroDivisionError"), ("TLE", "TimeoutError")):
+                tests = [TestResult(0, True, verdict, "", "", "", error_type=error)]
+                hints = build_hints("print(1 / 0)", p, tests)
+                hints = _calibrated_first(p, tests, "print(1 / 0)", hints)
+                self.assertTrue(hints, pid)
+                self.assertEqual({h.kind for h in hints}, {"runtime"}, pid)
+
     def test_combinatorics_interpretations(self):
         words = map("".join, product("ABCD", repeat=3))
         valid = [s for s in words if "BC" not in s and "CB" not in s

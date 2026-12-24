@@ -98,6 +98,16 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
     if first.error and not first.hidden:
         what += f" Python сказал: {first.error}."
 
+    if problem and problem.guide and kind in {"EOFError", "FileNotFoundError", "PermissionError"}:
+        files = [path.rsplit("/", 1)[-1] for path in problem.data_files]
+        if files:
+            why = "Данные уже подключены. Открой файл для чтения по имени из условия."
+            how = "Сверь имя файла с приложением — " + ", ".join(files) + ". " + problem.guide.start
+        else:
+            why = "Все данные даны в условии. С клавиатуры ничего не поступает."
+            how = problem.guide.start
+        return Explanation(headline="Проверь источник данных", what=what, why=why, how=how, line=line, kind="runtime")
+
     if kind in {"IndexError", "EOFError"}:
         concrete = _concrete_hint(hint_list, kind)
         if concrete is not None:
@@ -184,6 +194,13 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
                 line=line,
                 kind="runtime",
             )
+        if problem and problem.guide:
+            why = "Проверь значение, которое получает операция на этой строке, и допустимые для неё значения."
+            how = "Выпиши аргументы операции перед вызовом и проверь их по одному."
+            if problem.data_files and "invalid literal" in err:
+                why = "Строку не удалось преобразовать в число. Проверь разделитель, заголовок и тип поля."
+                how = problem.guide.start
+            return Explanation(headline="Недопустимое значение", what=what, why=why, how=how, line=line, kind="runtime")
         why = "Значение нельзя преобразовать. int() падает, если в строке не одно число — например «2 3» или пустая строка."
         how = _value_how(source, problem)
         split_src = source.replace(" ", "")
@@ -660,8 +677,9 @@ def deepen_explanation(problem: Problem, result: GradeResult, tries: int) -> Gra
 
     result.tries = max(1, int(tries or 1))
     if result.explanation is not None:
-        if problem.guide and result.explanation.kind in {"logic", "format"}:
-            retry = problem.guide.plan if result.tries >= 3 else ""
+        if problem.guide:
+            show_plan = result.tries >= 3 and result.explanation.kind in {"logic", "format"}
+            retry = problem.guide.plan if show_plan else ""
         else:
             retry = retry_how(problem, result.tries, result.status)
         if retry:

@@ -199,7 +199,9 @@ def _calibrated_first(problem: Problem, tests: list[TestResult], source: str, hi
     task model already knows which property of the statement the program
     ignores, that finding must be the one the learner reads first.
     """
-    if not hints or "ege8" not in problem.tags:
+    # Published guides already rank applicable word filters during WA diagnosis.
+    # A second pass could put a word filter ahead of a runtime error.
+    if problem.guide or not hints or "ege8" not in problem.tags:
         return hints
     from checker.diagnose import _ege8_findings
     from checker.facts import extract_facts, extract_outcome
