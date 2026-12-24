@@ -24,7 +24,7 @@ REQUIRED = {
 LEVELS = {"\u0441\u0442\u0430\u0440\u0442", "\u0441\u0440\u0435\u0434\u043d\u0435", "\u0441\u043b\u043e\u0436\u043d\u043e"}
 sys.path.insert(0, str(ROOT))
 from checker.catalog import validate_exam_bank
-from checker.problems import distinct_problems
+from checker.problems import distinct_problems, exam_bank
 
 
 def main() -> int:
@@ -46,6 +46,9 @@ def main() -> int:
         return 1
 
     errors: list[str] = []
+    for pid in exam_bank():
+        if "_show(_answer)" in manifest.get(pid, ""):
+            errors.append(f"{pid}: reference must print the computed value")
     ids: set[str] = set()
     topics: dict[str, list[dict]] = defaultdict(list)
 

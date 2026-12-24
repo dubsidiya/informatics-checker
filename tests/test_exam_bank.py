@@ -8,6 +8,8 @@ from math import comb
 from checker.catalog import validate_exam_bank
 from checker.problems import archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
 from checker.store import pick_exam_ids
+from checker.solutions import solution_source
+from checker.mentor_topics import topic_guide
 from checker.topics import list_topic_cards
 from checker.tutor_guide import problem_guide
 
@@ -45,6 +47,38 @@ def possible_orders(statement):
 
 
 class ExamBankTests(unittest.TestCase):
+    def test_exam_2027_fixes(self):
+        for pid in ("ege1-162", "ege15-583", "ege18-95", "ege22-134", "ege25-329", "ege26-173", "ege27-98"):
+            self.assertTrue(get_problem(pid).archived, pid)
+        for pid, fragment in (("ege16-139", "2¹⁸⁹⁰"), ("ege16-180", "9⁹"), ("ege16-202", "8⁹ ≤ n ≤ 8¹⁰"),
+                              ("ege16-241", "nⁿ"), ("ege24-296", "CD"), ("ege26-160", "наименьшей суммарной")):
+            self.assertIn(fragment, get_problem(pid).statement, pid)
+        self.assertIn("f(14,26)", solution_source("ege23-339").replace(" ", ""))
+        self.assertEqual(get_problem("ege20-105").tests[0].stdout.strip(), "112 120")
+
+    def test_clusters_keep_separate_history(self):
+        current = get_problem("ege27-98-2027")
+        previous = get_problem("ege27-98")
+        self.assertFalse(current.archived)
+        self.assertEqual(current.files, previous.files[1:])
+        self.assertEqual(len(previous.tests[0].stdout.split()), 4)
+        self.assertEqual(current.tests[0].stdout.split(), previous.tests[0].stdout.split()[2:])
+        self.assertIn("одной строке", current.output_format)
+        self.assertIn("две характеристики", problem_guide(current)["work"])
+
+    def test_task_specific_guidance(self):
+        for pid, number in exam_bank().items():
+            if number in (19, 20, 21):
+                p = get_problem(pid)
+                self.assertEqual(problem_guide(p)["work"], p.fast_path, pid)
+                self.assertIn(p.output_format, topic_guide(p), pid)
+            if number == 18:
+                p = get_problem(pid)
+                self.assertIn("RIGHT", topic_guide(p), pid)
+                self.assertNotIn("удваива", topic_guide(p), pid)
+                self.assertNotIn("диагонал", str(problem_guide(p)).lower(), pid)
+            self.assertNotIn("_show(_answer)", solution_source(pid), pid)
+
     def test_published_set_matches_navigation(self):
         self.assertEqual(validate_exam_bank(), [])
         listed = {p["id"]: p["exam_number"] for p in list_summaries() if p["topic"].startswith("ЕГЭ ")}

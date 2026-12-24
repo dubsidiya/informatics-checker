@@ -67,6 +67,14 @@ def validate_exam_bank() -> list[str]:
             errors.append(f"{pid}: нет таблицы с сохранёнными ячейками")
         if number == 12 and "turing" not in problem.tags:
             errors.append(f"{pid}: требуется задание с машиной Тьюринга")
+        if number in {19, 20, 21} and re.search(r"Задание\s+(19|20|21)\b", problem.statement):
+            errors.append(f"{pid}: оставьте в карточке один игровой вопрос")
+        if number == 27 and len(problem.files) != 1:
+            errors.append(f"{pid}: для этой версии задачи требуется один файл координат")
+        if number in {19, 20, 21, 27}:
+            pattern = r"-?\d+ -?\d+" if number in {20, 27} else r"\d+"
+            if any(not re.fullmatch(pattern, case.stdout.strip()) for case in problem.tests):
+                errors.append(f"{pid}: проверьте число ответов, пробелы и переносы строк")
         counts[number] += 1
     for number in range(1, 28):
         if counts[number] < 8:

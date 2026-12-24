@@ -434,10 +434,10 @@ def _manifest_solutions():
     return {item["id"]: item["source"] for item in json.loads(path.read_text(encoding="utf-8"))}
 
 
-SOLUTIONS.update(_manifest_solutions())
 SOLUTIONS.update(_harvest_solutions())
 SOLUTIONS.update(_author_solutions())
 SOLUTIONS.update(_archive_solutions())
+SOLUTIONS.update(_manifest_solutions())
 
 
 class GradeTests(unittest.TestCase):

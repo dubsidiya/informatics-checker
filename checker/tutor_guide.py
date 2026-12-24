@@ -20,10 +20,13 @@ def problem_guide(problem: Problem) -> dict[str, Any]:
     state = _state_step(problem, facts)
     work = _work_step(problem, facts)
     if not problem.archived and set(problem.tags) & {
-        "ege1", "ege3", "ege4", "ege5", "ege11", "turing", "ege13", "ege15", "ege17", "ege18", "ege26"
+        "ege1", "ege3", "ege4", "ege5", "ege11", "turing", "ege13", "ege15", "ege6", "ege9", "ege14", "ege17", "ege18",
+        "ege19", "ege20", "ege21", "ege22", "ege24", "ege25", "ege26", "ege27",
     }:
         steps = topic_brief(problem.topic)["steps"]
         state, work = steps[0], " ".join(steps[1:])
+    if not problem.archived and problem.topic == "ЕГЭ 19–21":
+        work = problem.fast_path
     printed = _print_step(problem, facts)
     example = _example_walk(problem, facts)
     traps = _traps(problem)

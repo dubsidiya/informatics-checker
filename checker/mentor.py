@@ -841,21 +841,21 @@ def _code_notes(problem: Problem, source: str) -> str:
         )
     if "ege17" in tags and "не дел" in problem.statement.lower():
         notes.append("«Не делится» — остаток != 0. Несколько таких проверок соединяют and. instead с == 0 для этих делителей неверен.")
-    if tags & {"ege19", "ege20", "ege21"} and "return 1" in source and ">=" in source:
+    if problem.archived and tags & {"ege19", "ege20", "ege21"} and "return 1" in source and ">=" in source:
         notes.append("Под концом игры return 1. look — return 1, instead — return 0. Строку if не переписывай.")
-    if tags & {"ege19", "ege20", "ege21"} and "+ 1" in source and "прибавить 2" in problem.statement:
+    if problem.archived and tags & {"ege19", "ege20", "ege21"} and "+ 1" in source and "прибавить 2" in problem.statement:
         notes.append("В условии прибавляют 2, в коде есть + 1. look — + 1, instead — + 2. Формулу с max не трогай.")
-    if tags & {"ege19", "ege20", "ege21"} and ("any(" in source or "all(" in source):
+    if problem.archived and tags & {"ege19", "ege20", "ege21"} and ("any(" in source or "all(" in source):
         notes.append("Квантор — одно слово. look — any или all, instead — другое слово. Строку с for не копируй.")
-    if "ege19" in tags and "max(" in source and "минимальн" in problem.statement.lower():
+    if problem.archived and "ege19" in tags and "max(" in source and "минимальн" in problem.statement.lower():
         notes.append("В №19 нужен минимум. look — max, instead — min.")
-    if "ege24" in tags and ".count(" in source:
+    if "longest_run" in tags and ".count(" in source:
         notes.append("count — не длина подряд. look — count, instead — длину подряд. Цикл в instead запрещён.")
     if "ege25" in tags and "10 ** 9" in source:
         notes.append("Миллиардный range меняют на range(10) по каждой цифре ?. Не подставляй одно число.")
     if "ege25" in tags and "== '5'" in source:
         notes.append("Цифру ? нельзя прибивать к 5. look — == '5', instead — True.")
-    if "ege18" in tags:
+    if "ege18" in tags and problem.archived:
         notes.append("Клетку чинят в присваивании, не в print. Старт — значение * 2. Вправо и вверх без * 2, диагональ с * 2.")
     if "ege2" in tags and ">=" in source:
         notes.append(

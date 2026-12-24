@@ -26,6 +26,8 @@ def _pack_namespace(tag: str) -> dict:
 def pack_guide(problem: Problem) -> str:
     parts: list[str] = []
     for tag in problem.tags:
+        if not problem.archived and tag in {"ege18", "ege19", "ege20", "ege21"}:
+            continue
         guide = _pack_namespace(tag).get("GUIDE") or ""
         if isinstance(guide, str) and guide.strip():
             parts.append(guide.strip())
@@ -35,6 +37,8 @@ def pack_guide(problem: Problem) -> str:
 def pack_notes(problem: Problem, source: str) -> str:
     parts: list[str] = []
     for tag in problem.tags:
+        if not problem.archived and tag in {"ege18", "ege19", "ege20", "ege21"}:
+            continue
         fn = _pack_namespace(tag).get("notes")
         if not callable(fn):
             continue
@@ -130,14 +134,18 @@ def topic_guide(problem: Problem) -> str:
             "Последняя цифра — abs(x) % 10. "
             "В ответе два числа: сначала количество, потом минимум или максимум."
         )
-    if "ege18" in tags:
+    if not problem.archived and "ege18" in tags:
+        blocks.append("ЕГЭ 18. Старт в левом верхнем углу. Робот идёт вправо или вниз. Проверь стены RIGHT и DOWN в исходной клетке и достижимость финиша.")
+    elif "ege18" in tags:
         blocks.append(
             "ЕГЭ 18. Таблица из файла. Это fixable, не dead_end. print не трогай. "
             "Старт удваивают в присваивании стартовой клетки: допиши * 2. "
             "Вправо и вверх — значение клетки без * 2. Диагональ — с * 2. "
             "Если * 2 стоит на ходе вправо или вверх, убери эту двойку."
         )
-    if tags & {"ege19", "ege20", "ege21"}:
+    if not problem.archived and problem.topic == "ЕГЭ 19–21":
+        blocks.append("Учитывай размер одной кучи или сумму двух по условию. " + problem.fast_path + " " + problem.output_format)
+    elif tags & {"ege19", "ege20", "ege21"}:
         blocks.append(
             "ЕГЭ 19–21. Две кучи. Ход — прибавить или умножить одну кучу, как в условии. Конец: a + b >= порог, не ==. "
             "Если под концом игры стоит return 1, look — return 1, instead — return 0. Строку if не переписывай. "

@@ -19,6 +19,12 @@ def diagnose_ege(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[t
         return [hint("Сверь связи таблиц", "Проверь коды товаров и магазинов, затем границы периода и направление операций.", weight=86)]
     if not problem.archived and "ege4" in tags:
         return [hint("Перепроверь кодовые слова", "Проверь условие Фано для всех букв, включая те, которые отсутствуют в сообщении.", weight=86)]
+    if not problem.archived and problem.topic == "ЕГЭ 19–21":
+        return [hint("Проверь, чей сейчас ход", problem.fast_path, weight=86)]
+    if not problem.archived and "ege15" in tags and "отрез" not in problem.statement.lower():
+        return [hint("Проверь границу параметра", "Для выбранного значения проверь, нет ли контрпримера. Затем проверь соседнее значение в сторону искомого экстремума.", weight=86)]
+    if not problem.archived and "ege26" in tags and "sets" not in tags:
+        return [hint("Проверь критерий выбора", "Сверь порядок обработки записей и правило при равенстве результатов. Проверь, какие две величины попадают в ответ.", weight=86)]
     if "ege1" in tags:
         return _ege1(facts, problem, outcome)
     if "ege3" in tags:
@@ -570,6 +576,12 @@ def _ege15(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[i
 
 def _ege18(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     found: list[tuple[int, Hint]] = []
+    if not problem.archived:
+        finish = ("Проверь все достижимые клетки без выхода." if "угловых" in problem.statement
+                  else "Бери обе суммы из правой нижней клетки.")
+        return [hint("Проверь переходы через стены",
+                     "При переходе слева проверь RIGHT в левой клетке, при переходе сверху — DOWN в верхней. " + finish,
+                     weight=90)]
     if re.search(r"\]\s*-\s*[A-Za-z_]", facts.source) or re.search(r"\[[rc]\s*-\s*1\]", facts.source):
         found.append(hint(
             "Шаг по таблице со знаком минус",
@@ -604,7 +616,7 @@ def _ege27(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[i
         found.append(hint("Не видно построения кластеров", "Для связных компонент нужны обход кластера и поиск соседей по расстоянию — это вложенная проверка точек.", weight=90))
     if "sqrt" not in facts.source and "hypot" not in facts.source and "dist" not in facts.source and "** 0.5" not in facts.source:
         found.append(hint("Не вычисляется евклидово расстояние", "Используй `((x1-x2)**2 + (y1-y2)**2) ** 0.5` или `math.hypot`.", weight=86))
-    return _ensure(found, "Центры кластеров найдены неверно", "Отбрось малые компоненты, затем для каждой большой выбери точку с минимальной суммой расстояний. В конце применяй int, а не round.")
+    return _ensure(found, "Проверь границы кластеров", "Обойди все точки, связанные цепочкой. Исключи только указанные в условии аномалии. Проверь порядок величин и множитель перед отбрасыванием дробной части.")
 
 def _ege5(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[int, Hint]]:
     """Hints shared by the small Boolean-expression exercises in EGE task 5."""
