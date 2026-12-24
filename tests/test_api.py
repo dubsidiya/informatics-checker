@@ -151,6 +151,9 @@ class ApiTests(unittest.TestCase):
         self.assertIn("быстр", data["explanation"]["next_step"].lower())
 
     def test_playground_runs_code_and_reads_upload(self):
+        status, _, error = self._request("POST", "/api/playground", [])
+        self.assertEqual(status, 400)
+        self.assertFalse(error["ok"])
         status, _, data = self._request(
             "POST",
             "/api/playground",

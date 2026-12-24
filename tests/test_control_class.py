@@ -4,10 +4,13 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
@@ -18,6 +21,29 @@ from checker.store import reset_ready
 
 CLASS_SIZE = 30
 SCHOOL_IP = "95.165.20.20"
+
+
+class ConcurrencyTests(unittest.TestCase):
+    def test_simultaneous_first_checks_share_one_gate(self):
+        import app
+
+        barrier = threading.Barrier(12, timeout=5)
+
+        def delayed_config():
+            time.sleep(0.02)
+            return SimpleNamespace(grade_concurrency=3)
+
+        def first_request(_):
+            barrier.wait()
+            return app._gate()
+
+        with patch.object(app, "_GRADE_GATE", None), patch.object(app, "get_config", delayed_config):
+            with ThreadPoolExecutor(max_workers=12) as pool:
+                gates = list(pool.map(first_request, range(12)))
+            self.assertTrue(all(gate is gates[0] for gate in gates))
+            self.assertEqual([gate.acquire(blocking=False) for gate in gates[:4]], [True] * 3 + [False])
+            for gate in gates[:3]:
+                gate.release()
 
 
 class ControlClassTests(unittest.TestCase):

@@ -101,13 +101,16 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 _RATE = RateLimiter()
 _GRADE_GATE: threading.BoundedSemaphore | None = None
-_PLAY_GATE: threading.BoundedSemaphore | None = None
+_GRADE_GATE_LOCK = threading.Lock()
 _PLAY_SLOTS = 3
+_PLAY_GATE = threading.BoundedSemaphore(_PLAY_SLOTS)
 _PLAY_TIMEOUT = 8.0
 
 
 def _playground_response(raw: bytes, cancel=None) -> dict:
     payload = json.loads(raw.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise TypeError("expected an object")
     source = str(payload.get("code") or "").replace("\r\n", "\n")
     stdin = str(payload.get("stdin") or "").replace("\r\n", "\n")
     filename = str(payload.get("filename") or "")
@@ -139,18 +142,12 @@ def _playground_response(raw: bytes, cancel=None) -> dict:
     }
 
 
-def _play_gate() -> threading.BoundedSemaphore:
-    global _PLAY_GATE
-    if _PLAY_GATE is None:
-        _PLAY_GATE = threading.BoundedSemaphore(_PLAY_SLOTS)
-    return _PLAY_GATE
-
-
 def _gate() -> threading.BoundedSemaphore:
     global _GRADE_GATE
-    if _GRADE_GATE is None:
-        _GRADE_GATE = threading.BoundedSemaphore(get_config().grade_concurrency)
-    return _GRADE_GATE
+    with _GRADE_GATE_LOCK:
+        if _GRADE_GATE is None:
+            _GRADE_GATE = threading.BoundedSemaphore(get_config().grade_concurrency)
+        return _GRADE_GATE
 
 
 def _teacher_pin() -> str:
@@ -550,7 +547,7 @@ class Handler(SimpleHTTPRequestHandler):
             bump("http_429")
             self._send_json({"ok": False, "detail": "Слишком много запусков. Подожди минуту."}, 429)
             return
-        acquired = _play_gate().acquire(timeout=0.4)
+        acquired = _PLAY_GATE.acquire(timeout=0.4)
         if not acquired:
             bump("http_503")
             self._send_json({"ok": False, "detail": "Сейчас много запусков. Попробуй через пару секунд."}, 503)
@@ -566,7 +563,7 @@ class Handler(SimpleHTTPRequestHandler):
                 log_event("playground_fail", error=traceback.format_exc(limit=6))
                 self._send_json({"ok": False, "detail": "Песочницу сейчас нельзя запустить."}, 500)
         finally:
-            _play_gate().release()
+            _PLAY_GATE.release()
 
     def __init__(self, *args, _release=None, **kwargs):
         # _release is retained for backwards compatibility with older test
@@ -1506,7 +1503,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Зачёт изменился. Обнови страницу."}, 409)
                 return
             tries = problem_attempt_count(session["student"], problem_id, student_id=session["student_id"]) + 1
-            acquired = _gate().acquire(timeout=self._cfg().grade_queue_timeout)
+            gate = _gate()
+            acquired = gate.acquire(timeout=self._cfg().grade_queue_timeout)
             if not acquired:
                 bump("http_503")
                 self._send_json({"detail": "Проверяльщик сейчас занят. Подожди несколько секунд."}, 503)
@@ -1515,7 +1513,7 @@ class Handler(SimpleHTTPRequestHandler):
                 wall = self._cfg().grade_wall_seconds
                 result = grade_solution(problem, code, deadline=time.monotonic() + wall)
             finally:
-                _gate().release()
+                gate.release()
             deepen_explanation(problem, result, tries)
             # A different tab can start an assessment while the runner is busy.
             restricted = restricted or bool(active_assessment(session["student_id"]))
