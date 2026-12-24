@@ -120,6 +120,23 @@ class ControlBankTests(unittest.TestCase):
         graded = grade_variant("student-3", variant["token"], {task_id: answer})
         self.assertEqual(sum(1 for item in graded["results"] if item["ok"]), 1)
 
+    def test_numeric_zero_and_decimal_fields(self):
+        self.assertEqual(normalize_answer(0), "0")
+        self.assertEqual(normalize_answer(None), "")
+        self.assertEqual(normalize_answer(" -000 ; +008\u00a0-014 "), "0 8 -14")
+        self.assertNotEqual(normalize_answer("1_2"), "12")
+        variant = new_variant("decimal-input")
+        task_id = next(item["id"] for item in variant["tasks"] if item.get("parts"))
+        row = BY_ID[task_id]
+        keys = [part["key"] for part in row["parts"]]
+        parts = row["answer"].copy()
+        parts[0] = "0_" + parts[0]
+        for answer in (parts, dict(zip(keys, parts))):
+            graded = grade_variant("decimal-input", variant["token"], {task_id: answer})
+            mark = next(item for item in graded["results"] if item["id"] == task_id)
+            self.assertFalse(mark["ok"])
+            self.assertEqual(mark["parts"], [False, True, True])
+
     def test_foreign_token_is_rejected(self):
         variant = new_variant("student-4")
         with self.assertRaises(Exception):

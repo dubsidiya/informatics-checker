@@ -51,16 +51,17 @@ class ControlError(ValueError):
 
 
 def normalize_answer(value: object) -> str:
-    text = str(value or "").replace("\u00a0", " ").replace(",", " ").replace(";", " ")
+    text = ("" if value is None else str(value)).replace(",", " ").replace(";", " ")
     parts = text.split()
     if not parts:
         return ""
     numbers: list[str] = []
     for part in parts:
-        try:
-            numbers.append(str(int(part)))
-        except ValueError:
+        # The answer field accepts decimal numbers, not Python literals like 1_2.
+        if not re.fullmatch(r"[+-]?[0-9]+", part):
             return " ".join(parts)
+        digits = part.lstrip("+-").lstrip("0") or "0"
+        numbers.append("-" + digits if part.startswith("-") and digits != "0" else digits)
     return " ".join(numbers)
 
 
@@ -1136,13 +1137,11 @@ def public_task(task_id: str) -> dict:
     return payload
 
 
-def _given_parts(given: object, keys: list[str]) -> list[str]:
+def _given_parts(given: object, keys: list[str]) -> list[object]:
     if isinstance(given, dict):
-        return [str(given.get(key) or "") for key in keys]
+        return [given.get(key, "") for key in keys]
     if isinstance(given, list):
-        values = [str(item or "") for item in given]
-        values.extend([""] * (len(keys) - len(values)))
-        return values[: len(keys)]
+        return [given[i] if i < len(given) else "" for i in range(len(keys))]
     return [""] * len(keys)
 
 
@@ -1243,14 +1242,12 @@ def grade_variant(student_id: str, token: str, answers: object) -> dict:
             keys = [part["key"] for part in BY_ID[task_id]["parts"]]
             got = _given_parts(given, keys)
             part_marks = [
-                bool(normalize_answer(value)) and normalize_answer(value) == right
+                bool(right) and normalize_answer(value) == right
                 for value, right in zip(got, expected)
             ]
             ok = all(part_marks)
         else:
-            if not isinstance(given, str):
-                given = "" if given is None else str(given)
-            ok = bool(normalize_answer(given)) and normalize_answer(given) == expected
+            ok = bool(expected) and normalize_answer(given) == expected
         if ok:
             correct += 1
         row = {"id": task_id, "ok": ok}
