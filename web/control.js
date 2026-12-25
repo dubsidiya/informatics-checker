@@ -809,7 +809,13 @@ fetch("/api/site")
   .catch(() => {});
 
 csrf = readCookie("student_csrf");
-window.addEventListener("beforestudentlogout", flushProgress);
+window.addEventListener("beforestudentlogout", event => {
+  if (token && pendingProgress && !locked && !finished) {
+    // Await a normal request while this session is still valid. Keepalive
+    // would silently drop a full paper over the browser's 64 KiB budget.
+    event.detail.waitUntil(postProgress(pendingProgress));
+  }
+});
 window.addEventListener("accountreset", () => {
   allowLeave = true;
   locked = true;

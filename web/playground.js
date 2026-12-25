@@ -8,14 +8,9 @@ const fileName = document.getElementById("file-name");
 const output = document.getElementById("output");
 const run = document.getElementById("run");
 // The public playground stays usable without sharing the last visitor's code.
-const accountChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
-if (accountChannel) accountChannel.onmessage = () => location.reload();
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted) location.reload();
-});
 const initialCode = code.getValue();
-fetch("/api/student/me").then((response) => response.json()).then((me) => {
-  if (!me.ok || !me.student_id) return;
+window.studentAccount.ready.then((me) => {
+  if (!me.ok || !me.student_id || window.studentAccount.closing()) return;
   const key = `student:${me.student_id}:playground`;
   const drafts = studentDrafts(document.getElementById("draft-warning"), value => code.setValue(value ?? initialCode));
   const saved = drafts.open(key, code.getValue() === initialCode ? undefined : code.getValue());

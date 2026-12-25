@@ -235,6 +235,39 @@ async function protectDrafts(first, second, site) {
   console.log("ok  shared playground, switched without overwriting");
 }
 
+async function checkStudentExit(first, second, site) {
+  await first.call("Page.bringToFront");
+  await first.visit(site + "/#sum-two");
+  await first.until('studentId && currentProblem?.id === "sum-two"');
+  await first.js('editor.setValue("print(510)")');
+  await second.call("Page.bringToFront");
+  await second.until('studentAccount.loggedIn()');
+  await second.js('code.setValue("print(511)")');
+  await first.js('window.network = fetch; window.fetch = (url, opts) => url === "/api/student/logout" ? Promise.reject(Error("offline")) : network(url,opts); document.getElementById("account-logout").click()');
+  const pending = 'document.getElementById("retry-student-logout")?.disabled === false';
+  await first.until(pending);
+  await second.until(pending);
+  for (const tab of [first, second]) {
+    assert(await tab.js('!studentAccount.loggedIn() && !document.querySelector(".CodeMirror").getClientRects().length'));
+  }
+  assert(await first.js('network("/api/student/me").then(r=>r.json()).then(data => data.ok)'));
+  await second.js('window.oldDocument = true');
+  await second.call("Page.reload", { ignoreCache: true });
+  await second.until('!window.oldDocument && ' + pending);
+  assert(await second.js('!document.querySelector(".CodeMirror").getClientRects().length'));
+  await first.js('window.fetch = (url, opts) => url === "/api/student/logout" ? Promise.resolve(new Response("<html>error</html>")) : network(url,opts); document.getElementById("retry-student-logout").click()');
+  await first.until(pending);
+  await first.js('window.oldDocument = true');
+  await second.js('window.oldDocument = true; document.getElementById("retry-student-logout").click()');
+  for (const tab of [first, second]) {
+    await tab.until('!window.oldDocument && document.readyState === "complete" && !studentAccount.closing() && !studentAccount.loggedIn()');
+    assert(await tab.js('fetch("/api/student/me").then(r=>r.json()).then(data => !data.ok)'));
+  }
+  assert(await second.js('!code.getValue().includes("511")'));
+  assert(await first.js('!editor.getValue().includes("510")'));
+  console.log("ok  interrupted student logout, hidden drafts on reload, invalid response, confirmed retry");
+}
+
 async function login(page) {
   await page.until('!loginPanel.classList.contains("hidden") && !loginForm.hidden');
   await page.js('pin.value = "test-teacher-pin"; loginForm.requestSubmit()');
@@ -309,6 +342,8 @@ async function run() {
   await handIn(first, source);
   const second = await openTab(send);
   await protectDrafts(first, second, source);
+  await checkStudentExit(first, second, source);
+  await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);
 }

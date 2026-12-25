@@ -117,6 +117,7 @@ function draftPage() {
       if (url === "/api/site") return { json: async () => ({}) };
       return new Promise((resolve, reject) => {
         requests.push({
+          keepalive: opts.keepalive,
           body: JSON.parse(opts.body),
           fail: reject, reply: (data, status = 200) => resolve({ ok: status === 200, status, json: async () => data }),
         });
@@ -137,6 +138,20 @@ function draftPage() {
   `, ctx);
   return { ...state, entries, requests, timers, events, ctx, status: nodes["draft-status"], retry: nodes["retry-save"] };
 }
+
+test("student logout waits for the full control draft before revoking its session", async () => {
+  const page = draftPage();
+  page.edit("12");
+  let save;
+  page.events.beforestudentlogout({ detail: { waitUntil(task) { save = task; } } });
+  assert.ok(save);
+  assert.equal(page.requests.length, 1);
+  assert.equal(page.requests[0].keepalive, false);
+  assert.equal(page.requests[0].body.answers.q, "12");
+  assert.equal(page.requests[0].body.token, "example");
+  page.requests[0].reply({ ok: true });
+  assert.equal((await save).ok, true);
+});
 
 test("control field limits count Unicode characters and do not accept partial or invalid edits", () => {
   const page = draftPage();

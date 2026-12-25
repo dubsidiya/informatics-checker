@@ -11,28 +11,18 @@
   const signedName = document.getElementById("account-name");
   const logoutBtn = document.getElementById("account-logout");
   const hint = document.getElementById("account-hint");
-  if (!form || !nameInput || !passwordInput) {
-    window.studentAccount = {
-      ready: Promise.resolve({ ok: false }),
-      loggedIn: () => false,
-      csrf: () => "",
-      focus: () => {},
-    };
-    return;
-  }
-
   const dialog = document.getElementById("account-dialog");
   const openButton = document.getElementById("account-open");
   const title = document.getElementById("account-title");
 
   function showLogin() {
-    if (session.ok) return;
+    if (!dialog || session.ok || closing) return;
     if (!dialog.open) dialog.showModal();
     nameInput.focus();
   }
-  openButton.addEventListener("click", showLogin);
-  document.getElementById("account-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => {
+  openButton?.addEventListener("click", showLogin);
+  document.getElementById("account-close")?.addEventListener("click", () => dialog.close());
+  dialog?.addEventListener("close", () => {
     passwordInput.value = "";
     repeatInput.value = "";
     setMode("login");
@@ -41,12 +31,27 @@
   let session = { ok: false, student: "", csrf: "" };
   // Reset the whole page, including editor undo stacks, on every account change.
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
+  const pendingKey = "checker-student-exit";
+  const exitWarning = "Выход не подтверждён. Проверь связь и повтори выход, прежде чем передать компьютер другому ученику.";
+  let closing = false;
+  let sending = false;
+  let message, retry;
   function resetPage() {
     window.dispatchEvent(new Event("accountreset"));
     document.body.hidden = true;
     location.reload();
   }
-  if (channel) channel.onmessage = resetPage;
+  if (channel) {
+    channel.onmessage = ({ data }) => {
+      if (data === "pending") lockPage();
+      else resetPage();
+    };
+  } else {
+    window.addEventListener("storage", event => {
+      if (event.key === pendingKey && event.newValue) lockPage();
+      else if (event.key === pendingKey || event.key === "checker-student-login") resetPage();
+    });
+  }
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) resetPage();
   });
@@ -87,6 +92,7 @@
   }
 
   function paint() {
+    if (!form || closing) return;
     const on = Boolean(session.ok && session.student);
     openButton.hidden = on;
     if (on && dialog.open) dialog.close();
@@ -106,9 +112,11 @@
   }
 
   async function restore() {
+    if (closing) return session;
     try {
       const response = await fetch("/api/student/me");
       const data = await response.json().catch(() => ({}));
+      if (closing) return session;
       if (response.ok && data.ok && data.student) {
         session = {
           ok: true,
@@ -120,7 +128,7 @@
         };
       } else {
         session = { ok: false, student: "", csrf: "" };
-        nameInput.value = "";
+        if (nameInput) nameInput.value = "";
       }
     } catch {
       session = { ok: false, student: "", csrf: "" };
@@ -158,13 +166,15 @@
         body: JSON.stringify({ student: name, password }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      if (closing) return;
+      if (!response.ok || !data.ok || !data.student_id) {
         if (data.code === "taken" && mode === "register") setMode("login");
         if (data.code === "missing") setMode("register");
         setError(data.detail || "Не удалось войти.");
         return;
       }
-      channel?.postMessage("login");
+      if (channel) channel.postMessage("login");
+      else localCache.setItem("checker-student-login", Date.now());
       window.dispatchEvent(new CustomEvent("studentlogin", { detail: data.student_id }));
       resetPage();
     } catch {
@@ -174,26 +184,76 @@
     }
   }
 
+  function lockPage() {
+    if (closing) return;
+    closing = true;
+    session = { ok: false, student: "", csrf: "" };
+    if (dialog?.open) dialog.close();
+    window.dispatchEvent(new Event("accountreset"));
+    document.body.classList.remove("editor-full");
+    // Hide the entire workspace, including open solutions, files and undo
+    // history, before waiting for a network round trip on a shared computer.
+    for (const element of document.body.children) {
+      if (element.tagName !== "SCRIPT") {
+        element.hidden = true;
+        element.inert = true;
+      }
+    }
+    const pane = document.createElement("main");
+    pane.className = "page";
+    pane.innerHTML = `<section class="panel account-panel">
+      <h2>Выход из аккаунта</h2>
+      <p role="status"></p>
+      <button type="button" class="primary" id="retry-student-logout">Повторить выход</button>
+    </section>`;
+    document.body.append(pane);
+    message = pane.querySelector("p");
+    message.textContent = exitWarning;
+    retry = pane.querySelector("button");
+    retry.addEventListener("click", logout);
+    retry.focus();
+  }
+
   async function logout() {
-    logoutBtn.disabled = true;
+    if (sending) return;
+    sending = true;
+    const saves = [];
+    if (!closing) {
+      window.dispatchEvent(new CustomEvent("beforestudentlogout", {
+        detail: { waitUntil: operation => saves.push(operation) },
+      }));
+    }
+    if (!localCache.setItem(pendingKey, "1")) {
+      document.cookie = `${pendingKey}=1; Path=/; SameSite=Lax`;
+    }
+    lockPage();
+    retry.disabled = true;
+    message.textContent = "Завершаю сеанс…";
+    channel?.postMessage("pending");
     try {
-      window.dispatchEvent(new Event("beforestudentlogout"));
-      const response = await fetch("/api/student/logout", { method: "POST" });
-      if (!response.ok) throw new Error();
+      await Promise.allSettled(saves);
+      const response = await fetch("/api/student/logout", {
+        method: "POST", signal: window.AbortSignal?.timeout?.(10000),
+      });
+      if (!response.ok || (await response.json()).ok !== true) throw new Error("Unconfirmed logout");
     } catch {
-      logoutBtn.disabled = false;
-      logoutBtn.textContent = "Не удалось выйти. Повторить";
+      sending = false;
+      message.textContent = exitWarning;
+      retry.disabled = false;
+      retry.focus();
       return;
     }
+    document.cookie = `${pendingKey}=; Path=/; Max-Age=0; SameSite=Lax`;
+    localCache.removeItem(pendingKey);
     localCache.removeItem("student");
     history.replaceState(null, "", location.pathname + location.search);
     channel?.postMessage("logout");
     resetPage();
   }
 
-  form.addEventListener("submit", submitForm);
-  nameInput.addEventListener("change", lookup);
-  nameInput.addEventListener("blur", lookup);
+  form?.addEventListener("submit", submitForm);
+  nameInput?.addEventListener("change", lookup);
+  nameInput?.addEventListener("blur", lookup);
   if (switchBtn) {
     switchBtn.addEventListener("click", () => {
       setMode(mode === "login" ? "register" : "login");
@@ -201,13 +261,15 @@
   }
   if (logoutBtn) logoutBtn.addEventListener("click", logout);
 
-  setMode("login");
+  if (form) setMode("login");
+  if (localCache.getItem(pendingKey) || readCookie(pendingKey)) lockPage();
   paint();
 
   window.studentAccount = {
     ready: restore(),
+    closing: () => closing,
     loggedIn: () => Boolean(session.ok && session.student),
-    csrf: () => session.csrf || readCookie("student_csrf"),
+    csrf: () => closing ? "" : session.csrf || readCookie("student_csrf"),
     session: () => session,
     focus: showLogin,
   };
