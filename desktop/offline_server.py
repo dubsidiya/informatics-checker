@@ -99,6 +99,7 @@ os.environ["CHECKER_RUNNER"] = "local"
 os.environ["TEACHER_PIN"] = _secret()
 
 from checker.control import (  # noqa: E402
+    PAPER_BODY_LIMIT,
     ControlError,
     submission_for_grade,
     clean_progress,
@@ -550,8 +551,8 @@ class Handler(BaseHTTPRequestHandler):
         limit = {
             "/api/playground": 2_000_000,
             "/api/debug": 2_000_000,
-            "/api/control/grade": 400_000,
-            "/api/control/progress": 300_000,
+            "/api/control/grade": PAPER_BODY_LIMIT,
+            "/api/control/progress": PAPER_BODY_LIMIT,
         }.get(path, 8_192)
         payload = self._read_json(limit)
         if path == "/api/debug":

@@ -198,10 +198,14 @@ class ControlBankTests(unittest.TestCase):
                 self.assertTrue(all(not any(row.get("parts", [])) for row in checked["results"]))
 
     def test_late_body_loses_to_the_saved_draft(self):
-        from checker.control import answers_on_time, clean_progress
+        from checker.control import submission_for_grade
 
-        self.assertEqual(answers_on_time(100, {"a": "1"}, {"a": "0"}, now=110), {"a": "1"})
-        self.assertEqual(answers_on_time(100, {"a": "1"}, {"a": "0"}, now=130), {"a": "0"})
+        old = {"answers": {"14-in-1": "0"}}
+        new = {"answers": {"14-in-1": "1"}}
+        self.assertEqual(submission_for_grade(old, new, 100, 110)[0], new["answers"])
+        self.assertEqual(submission_for_grade(old, new, 100, 130)[0], old["answers"])
+        new["drafts"] = {"14-in-1": {"code": "a" * 30001}}
+        self.assertEqual(submission_for_grade(old, new, 100, 130)[0], old["answers"])
         ahead = int(__import__("time").time() * 1000) + 10**12
         self.assertLessEqual(clean_progress({"savedAt": ahead})["savedAt"], int(__import__("time").time() * 1000))
 
@@ -437,6 +441,70 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(submit("grade", payload)[0], 400)
         self.assertIsNone(get_control_sitting(sid)["finished_at"])
         self.assertEqual(len(list_attempts(student_id=sid)), 1)
+
+    def test_over_limit_input_cannot_be_truncated_or_end_a_paper(self):
+        _, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Размер работы", "password": "test-pass"}
+        )
+        cookie = self._cookie(headers, "student")
+
+        def send(action, payload, expected=200):
+            status, _, data = self._request("POST", "/api/control/" + action, payload, cookie, session["csrf"])
+            self.assertEqual(status, expected)
+            return data
+
+        paper = send("start", {})
+        self.assertEqual(paper["limits"], {"code": 30000, "field": 200, "stdin": 8000})
+        pid = next(t["id"] for t in paper["tasks"] if not t.get("parts"))
+        game = next(t["id"] for t in paper["tasks"] if t.get("parts"))
+        base = {"token": paper["token"]}
+        valid = dict(base, answers={pid: BY_ID[pid]["answer"]}, drafts={pid: {"code": "print(42)"}})
+        self.assertTrue(send("progress", valid)["ok"])
+        for bad, label in [
+            (dict(valid, drafts={pid: {"code": "print(1)\n".ljust(30000) + "if ("}}), "Код"),
+            (dict(valid, drafts={pid: {"stdin": "Я" * 8001}}), "Ввод"),
+            (dict(valid, answers={pid: "1" * 201}), "Ответ"),
+            (dict(valid, answers={game: {"20": "1" * 201}}), "Ответ"),
+            (dict(valid, answers={pid: "\ud800"}), "символ"),
+        ]:
+            for action in ("progress", "grade"):
+                with self.subTest(field=label, action=action):
+                    self.assertIn(label, send(action, bad, expected=400)["detail"])
+        self.assertEqual(send("resume", base)["progress"]["drafts"][pid]["code"], "print(42)")
+        self.assertEqual(send("grade", valid)["score"], 1)
+
+    def test_review_and_resume_retain_all_ten_full_size_programs(self):
+        from checker.store import list_attempts
+
+        _, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Длинные решения", "password": "test-pass"}
+        )
+        cookie = self._cookie(headers, "student")
+
+        def send(action, body):
+            status, _, data = self._request("POST", "/api/control/" + action, body, cookie, session["csrf"])
+            self.assertEqual(status, 200)
+            return data
+
+        paper = send("start", {})
+        base = {"token": paper["token"]}
+        code = ("#" + '"' * 29980 + "\nprint(0)").ljust(30000)
+        drafts = {item["id"]: {"code": code, "stdin": "я" * 8000} for item in paper["tasks"]}
+        answers = {item["id"]: BY_ID[item["id"]]["answer"] for item in paper["tasks"]}
+        submitted = dict(base, drafts=drafts, answers=answers)
+        self.assertTrue(send("progress", submitted)["ok"])
+        self.assertEqual(send("grade", submitted)["score"], 10)
+        self.assertTrue(send("resume", base)["progress"]["drafts"] == drafts)
+        attempt_id = list_attempts(student_id=session["student_id"])[0]["id"]
+        _, headers, login = self._request("POST", "/api/teacher/login", {"pin": "test-teacher-pin"})
+        status, _, attempt = self._request(
+            "GET", f"/api/teacher/attempts/{attempt_id}", cookie=self._cookie(headers, "teacher"), csrf=login["csrf"]
+        )
+        self.assertEqual(status, 200)
+        review = json.loads(attempt["code"])
+        self.assertEqual(len(review), 14)
+        self.assertEqual([len(row["code"]) for row in review if "code" in row], [30000] * 10)
+        self.assertTrue(all(row["code"] == code for row in review if "code" in row))
 
     def test_late_autosave_does_not_replace_a_newer_draft(self):
         status, headers, session = self._request(

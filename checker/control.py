@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = ROOT / "data" / "control"
 PASS_PERCENT = 80
 VARIANT_SIZE = 10
+FIELD_LIMITS = {"field": 200, "code": 30_000, "stdin": 8_000}
+# Ten complete drafts, including multibyte text, answer fields and the token.
+PAPER_BODY_LIMIT = 1_600_000
 CONTROL_LIMIT_SECONDS = 4 * 60 * 60
 CONTROL_GRACE_SECONDS = 20
 
@@ -30,13 +33,6 @@ CONTROL_GRACE_SECONDS = 20
 def past_grace(deadline: float, now: float | None = None) -> bool:
     moment = time.time() if now is None else now
     return moment > float(deadline) + CONTROL_GRACE_SECONDS
-
-
-def answers_on_time(deadline: float, submitted: object, saved: object, now: float | None = None) -> dict:
-    """After a short grace period, late answers are ignored and the saved draft is graded."""
-    if not past_grace(deadline, now):
-        return submitted if isinstance(submitted, dict) else {}
-    return saved if isinstance(saved, dict) else {}
 
 
 def limit_seconds() -> int:
@@ -906,9 +902,15 @@ def _clock(started: float) -> dict:
 
 
 def clean_progress(payload: dict) -> dict:
-    """Keep only answer text, the open task, and short code drafts."""
-    def field(value: object) -> str:
-        return str(value)[:200] if type(value) in (str, int) else ""
+    """Keep the original fields or reject the write. Never grade a truncated program."""
+    def field(value: object, kind: str = "field") -> str:
+        text = str(value) if type(value) in (str, int) else ""
+        if len(text) > FIELD_LIMITS[kind]:
+            label = {"field": "Ответ", "code": "Код", "stdin": "Ввод для программы"}[kind]
+            raise ControlError(f"{label} слишком длинный. Допустимо до {FIELD_LIMITS[kind]} символов.")
+        if "\x00" in text or re.search(r"[\ud800-\udfff]", text):
+            raise ControlError("В работе есть недопустимый символ. Удали его и повтори отправку.")
+        return text
 
     answers_in = payload.get("answers") if isinstance(payload.get("answers"), dict) else {}
     drafts_in = payload.get("drafts") if isinstance(payload.get("drafts"), dict) else {}
@@ -931,7 +933,7 @@ def clean_progress(payload: dict) -> dict:
             continue
         code = value.get("code") if isinstance(value.get("code"), str) else ""
         stdin = value.get("stdin") if isinstance(value.get("stdin"), str) else ""
-        drafts[str(key)] = {"code": code[:30_000], "stdin": stdin[:8_000]}
+        drafts[str(key)] = {"code": field(code, "code"), "stdin": field(stdin, "stdin")}
     try:
         current = int(payload.get("current") or 0)
     except (TypeError, ValueError, OverflowError):
@@ -961,16 +963,16 @@ def progress_is_stale(previous: object, incoming: dict) -> bool:
 def submission_for_grade(saved: dict, body: dict, deadline: float, now: float) -> tuple[dict, dict]:
     """Keep the same revision of the answers and code, including at automatic hand-in."""
     previous = clean_progress(saved)
+    if past_grace(deadline, now):
+        return previous["answers"], previous["drafts"]
     incoming = clean_progress(body)
     if "savedAt" in body and progress_is_stale(previous, incoming):
         if now < deadline:
             raise ControlError("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
         return previous["answers"], previous["drafts"]
-    answers = answers_on_time(deadline, body.get("answers"), previous["answers"], now)
     drafts = previous["drafts"]
-    if not past_grace(deadline, now):
-        drafts.update(incoming["drafts"])
-    return answers, drafts
+    drafts.update(incoming["drafts"])
+    return incoming["answers"], drafts
 
 
 _SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
@@ -1186,6 +1188,7 @@ def new_variant(student_id: str) -> dict:
     started = time.time()
     return {
         "token": _sign(student_id, ids, started),
+        "limits": FIELD_LIMITS.copy(),
         "tasks": [public_task(task_id) for task_id in ids],
         "started": started,
         **_clock(started),
@@ -1196,6 +1199,7 @@ def resume_variant(student_id: str, token: str) -> dict:
     ids, started = _open_token(token, student_id)
     return {
         "token": token,
+        "limits": FIELD_LIMITS.copy(),
         "tasks": [public_task(task_id) for task_id in ids],
         "started": started,
         **_clock(started),

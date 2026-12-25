@@ -19,6 +19,7 @@ from checker.backup import restore_sqlite, sqlite_backup
 from checker.config import get_config, reset_config
 from checker.control import (
     BY_ID,
+    PAPER_BODY_LIMIT,
     ControlError,
     submission_for_grade,
     clean_progress,
@@ -358,7 +359,6 @@ class Handler(SimpleHTTPRequestHandler):
             task = BY_ID.get(item["id"], {})
             draft = drafts.get(item["id"]) if isinstance(drafts, dict) else None
             code = draft.get("code") if isinstance(draft, dict) and isinstance(draft.get("code"), str) else ""
-            code = code[:30_000]
             parts = task.get("parts") or []
             part_marks = item.get("parts")
             raw = given.get(item["id"], "")
@@ -375,7 +375,7 @@ class Handler(SimpleHTTPRequestHandler):
                         "part": part["key"],
                         "topic": task.get("topic", ""),
                         "title": f"{task.get('title', item['id'])} · {part['label']}",
-                        "answer": str(values.get(part["key"], ""))[:200],
+                        "answer": str(values.get(part["key"], "")),
                         "ok": bool(part_marks[index]) if index < len(part_marks) else False,
                     }
                     if index == 0:
@@ -389,22 +389,12 @@ class Handler(SimpleHTTPRequestHandler):
                 "id": item["id"],
                 "topic": task.get("topic", ""),
                 "title": task.get("title", item["id"]),
-                "answer": str(raw if type(raw) in (str, int) else "")[:200],
+                "answer": str(raw if type(raw) in (str, int) else ""),
                 "ok": bool(item["ok"]),
                 "code": code,
                 **({"needs_code": True, "code_issue": item.get("code_issue")} if item.get("needs_code") else {}),
             })
         return review
-
-    def _review_json(self, review: list[dict]) -> str:
-        text = json.dumps(review, ensure_ascii=False)
-        if len(text) <= 400_000:
-            return text
-        for item in review:
-            code = item.get("code")
-            if isinstance(code, str) and len(code) > 8_000:
-                item["code"] = code[:8_000] + "\n# код обрезан для журнала"
-        return json.dumps(review, ensure_ascii=False)[:400_000]
 
     def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict) -> dict:
         student_id = sitting["student_id"]
@@ -423,7 +413,7 @@ class Handler(SimpleHTTPRequestHandler):
         })
         previous = finish_control_sitting(
             student_id, sitting["token"], result, name=name, session_id=session_id,
-            review=self._review_json(self._control_review(result, given, drafts)), progress=progress,
+            review=json.dumps(self._control_review(result, given, drafts), ensure_ascii=False), progress=progress,
         )
         if previous is not None:
             previous["finished"] = True
@@ -1088,8 +1078,8 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/exam": 8_192,
             "/api/control/start": 8_192,
             "/api/control/resume": 8_192,
-            "/api/control/grade": 400_000,
-            "/api/control/progress": 300_000,
+            "/api/control/grade": PAPER_BODY_LIMIT,
+            "/api/control/progress": PAPER_BODY_LIMIT,
             "/api/solution/view": 8_192,
             "/api/tutor/ask": 96_000,
             "/api/teacher/practice": 8_192,

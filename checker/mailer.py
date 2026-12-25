@@ -19,12 +19,12 @@ import urllib.request
 from email.message import EmailMessage
 from pathlib import Path
 
-from checker.control import BY_ID
+from checker.control import BY_ID, PAPER_BODY_LIMIT
 
 _FLUSH = threading.Lock()
 REPORT_LIMIT = 400_000
-# A 400 KB paper gains headings, line breaks and the teacher's copy of each mark.
-REPORT_BODY_LIMIT = 416_384
+# The text is character-limited, but the report reaches the server as UTF-8.
+REPORT_BODY_LIMIT = PAPER_BODY_LIMIT
 
 
 def _one_line(value: str) -> str:

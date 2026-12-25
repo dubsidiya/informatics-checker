@@ -57,6 +57,13 @@ class OfflineControlTests(unittest.TestCase):
         base = {"token": paper["token"]}
         edit = dict(base, answers={key: "10"}, current=3, savedAt=200)
         self.assertTrue(self.post("control/progress", edit)["ok"])
+        for action in ("progress", "grade"):
+            too_long = dict(edit, drafts={key: {"code": "print(0)\n".ljust(30000) + "if ("}})
+            with self.assertRaises(urllib.error.HTTPError) as rejected:
+                self.post("control/" + action, too_long)
+            with rejected.exception as response:
+                self.assertEqual(response.code, 400)
+                self.assertIn("30000", json.load(response)["detail"])
         late = self.post("control/progress", dict(base, savedAt=100))
         self.assertEqual(late["state"], "stale")
         self.assertEqual(self.post("control/resume", base)["progress"]["answers"][key], "10")
