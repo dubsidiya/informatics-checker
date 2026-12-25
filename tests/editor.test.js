@@ -235,6 +235,7 @@ function teacherPage() {
     getElementById(id) {
       return nodes[id] ??= {
         addEventListener() {}, focus() {}, reset() {}, removeAttribute() {},
+        querySelector(selector) { return dom.getElementById(id + " " + selector); },
         classList: { add() {}, remove() {} },
       };
     },
@@ -262,6 +263,30 @@ test("teacher logout immediately clears private work and waits for a confirmed r
   await ctx.signOut();
   assert.equal(nodes["retry-logout"].hidden, true);
   assert.equal(nodes["login-form"].hidden, false);
+});
+
+test("a late account save cannot populate the next teacher session", async () => {
+  const { ctx, nodes } = teacherPage();
+  const form = nodes["account-create"];
+  const button = form.querySelector('button[type="submit"]');
+  let release;
+  let calls = 0;
+  ctx.fetch = () => {
+    calls++;
+    return new Promise(resolve => { release = resolve; });
+  };
+  const details = { action: "create", student: "Пример", password: "temp-test" };
+  const result = ctx.saveAccount(form, details);
+  await ctx.saveAccount(form, details);
+  assert.equal(calls, 1);
+  assert.equal(button.disabled, true);
+  ctx.clearTeacherState();
+  assert.equal(button.disabled, false);
+  nodes["account-note"].textContent = "Новый вход";
+  release({ ok: true, json: async () => ({ ok: true, created: true, student: "Пример", accounts: [] }) });
+  await result;
+  assert.equal(nodes["account-list"].innerHTML, "");
+  assert.equal(nodes["account-note"].textContent, "Новый вход");
 });
 
 test("the teacher sees the shared game code for a mistake in question 20", () => {

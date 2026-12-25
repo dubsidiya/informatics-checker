@@ -1,4 +1,4 @@
-// Optional, dependency-free Chrome test. Both servers are local and disposable.
+// Optional, dependency-free Chrome test. All servers are local and disposable.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -22,6 +22,14 @@ async function startServer(name) {
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
 init_store()
+if ${JSON.stringify(name)} == "accounts":
+    from checker.store import create_student_session, record_attempt, record_solution_view
+    for i, count in enumerate([3, 4]):
+        sid = create_student_session("Тёзка")["student_id"]
+        for _ in range(count):
+            record_attempt("Тёзка", "sum-two", "fail", 0, 2, "no", f"print({501 + i})", student_id=sid)
+        for _ in range(201 if i else 1):
+            record_solution_view("Тёзка", "sum-two", student_id=sid)
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 print(server.server_port, flush=True)
 server.serve_forever()
@@ -524,6 +532,66 @@ async function checkCookieFallback(first, second, site) {
   console.log("ok  cookie fallback, student editor hidden and retry from a different tab");
 }
 
+async function checkAccounts(page, site) {
+  await page.visit(site + "/teacher");
+  await login(page);
+  await page.js(`
+    document.getElementById("tab-journal").click();
+    window.firstId = summary.students.find(p => p.attempts === 3).id;
+    window.secondId = summary.students.find(p => p.attempts === 4).id;
+    window.cellFor = id => [...grid.querySelectorAll("td.cell[data-student-id]")].find(td => td.dataset.studentId === id);
+  `);
+  assert.equal(await page.js('cellFor(firstId).querySelector(".solution-view-mark").textContent'), "решение ×1");
+  assert.equal(await page.js('cellFor(secondId).querySelector(".solution-view-mark").textContent'), "решение ×201");
+  await page.js(`
+    document.getElementById("tab-now").click();
+    [...document.querySelectorAll("#now [data-open-cell]")].find(b => b.dataset.studentId === firstId).click();
+  `);
+  await page.until('attemptBox.textContent.includes("print(501)")');
+  assert.equal(await page.js('attemptBox.querySelectorAll(".history-item").length'), 3);
+  assert(await page.js('!attemptBox.textContent.includes("print(502)")'));
+  await page.js('attemptBox.querySelector("[data-close-drawer]").click(); document.getElementById("tab-accounts").click()');
+  await page.until("accountsCache.length === 2");
+  await page.js(`
+    window.createAccount = name => {
+      document.getElementById("account-create-name").value = name;
+      document.getElementById("account-create-password").value = "test-new";
+      accountCreate.requestSubmit();
+    };
+    createAccount("Тёзка");
+  `);
+  await page.until('accountNote.textContent.includes("занято") && !savingAccount');
+  assert(await page.js('accountsCache.length === 2 && accountsCache.every(a => a.duplicate && !a.has_password)'));
+  await page.js(`
+    window.formFor = id => [...accountList.querySelectorAll("[data-account-reset]")].find(f => f.dataset.studentId === id);
+    const form = formFor(secondId);
+    form.elements.namedItem("new_name").value = "Ученик Б";
+    form.elements.namedItem("password").value = "test-changed";
+    window.confirm = text => { window.promptText = text; return false; };
+    form.requestSubmit();
+  `);
+  assert(await page.js('promptText.includes("Ученик Б") && promptText.includes(accountsCache.find(a => a.student_id === secondId).label) && !savingAccount'));
+  await page.js('window.confirm = () => true; formFor(secondId).requestSubmit()');
+  await page.until('!savingAccount && summary.students.some(p => p.id === secondId && p.name === "Ученик Б")');
+  assert(await page.js('accountsCache.some(a => a.student_id === firstId && a.name === "Тёзка" && !a.has_password && !a.duplicate && a.attempts === 3)'));
+  assert(await page.js('accountsCache.some(a => a.student_id === secondId && a.has_password && a.attempts === 4)'));
+  assert(await page.js('!formFor(firstId).elements.namedItem("new_name") && !formFor(secondId).elements.namedItem("password").value'));
+  await page.js('createAccount("Новый ученик")');
+  await page.until('accountsCache.length === 3 && !savingAccount');
+  const expectedId = await page.js("secondId");
+  await page.visit(site + "/#sum-two");
+  await page.js(`
+    document.getElementById("student").value = "Ученик Б";
+    document.getElementById("student-password").value = "test-changed";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await page.until('studentAccount.loggedIn() && currentProblem?.id === "sum-two"');
+  const pupil = await page.js('fetch("/api/student/me").then(r => r.json())');
+  assert.equal(pupil.student_id, expectedId);
+  assert.equal(pupil.progress.attempts, 4);
+  console.log("ok  separate namesakes, all solution views, attempt history, account creation and targeted password change");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -539,6 +607,7 @@ async function run() {
   await checkLogout(first, second, target);
   await checkTeacherStart(first, source);
   await checkCookieFallback(first, second, source);
+  await checkAccounts(await openTab(send), await startServer("accounts"));
 }
 
 let timer;

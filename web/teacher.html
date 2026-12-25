@@ -125,15 +125,15 @@
       <section id="view-accounts" class="teacher-view hidden" role="tabpanel" aria-labelledby="tab-accounts">
         <div class="panel">
           <h2>Аккаунты учеников</h2>
-          <p class="muted">Ученик входит своим именем и паролем. Если забыл пароль, задай новый здесь — старые входы закроются.</p>
+          <p class="muted">Ученик входит своим именем и паролем. Чтобы сменить пароль, выберите ученика в списке. После смены пароля ему нужно будет войти заново.</p>
           <form id="account-create" class="account-fields">
             <label class="name-field">Имя
-              <input id="account-create-name" type="text" maxlength="80" placeholder="Как в журнале" autocomplete="off">
+              <input id="account-create-name" type="text" required maxlength="80" placeholder="Имя нового ученика" autocomplete="off">
             </label>
             <label class="name-field">Пароль
-              <input id="account-create-password" type="text" maxlength="72" placeholder="Не короче 4 символов" autocomplete="off">
+              <input id="account-create-password" type="password" required minlength="4" maxlength="72" placeholder="Не короче 4 символов" autocomplete="new-password">
             </label>
-            <button type="submit">Сохранить аккаунт</button>
+            <button type="submit">Создать аккаунт</button>
           </form>
           <p id="account-note" class="muted" aria-live="polite"></p>
           <div id="account-list" class="table-wrap"></div>

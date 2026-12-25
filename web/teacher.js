@@ -65,6 +65,8 @@ let summaryGeneration = 0;
 let loadedSince = 0;
 let loadingSummary = false;
 let accountsCache = [];
+let accountsGeneration = 0;
+let savingAccount = false;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -218,7 +220,10 @@ function clearTeacherState() {
   loginError.textContent = "";
   loginError.classList.add("hidden");
   accountsCache = [];
-  document.getElementById("account-create")?.reset();
+  accountsGeneration += 1;
+  savingAccount = false;
+  accountCreate.reset();
+  accountCreate.querySelector('button[type="submit"]').disabled = false;
   restoreNote.hidden = true;
   summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
@@ -636,53 +641,96 @@ function setView(next, persist) {
   if (persist !== false) savePrefs();
 }
 
+const accountList = document.getElementById("account-list");
+const accountNote = document.getElementById("account-note");
+const accountCreate = document.getElementById("account-create");
+
 async function loadAccounts() {
-  const box = document.getElementById("account-list");
-  if (!box) return;
-  const session = teacherCsrf;
+  if (!accountList || savingAccount) return;
+  const generation = ++accountsGeneration;
   try {
     const data = await api("/api/teacher/accounts");
-    if (teacherCsrf !== session || board.classList.contains("hidden")) return;
-    accountsCache = data.accounts || [];
+    if (generation !== accountsGeneration) return;
+    if (!Array.isArray(data.accounts) || data.accounts.some(item => !item.student_id)) {
+      throw new Error("Список аккаунтов устарел. Обновите страницу.");
+    }
+    accountsCache = data.accounts;
     renderAccounts(accountsCache);
   } catch (error) {
-    box.innerHTML = `<p class="banner bad">${escapeHtml(error.message || "Не удалось загрузить аккаунты.")}</p>`;
+    if (generation !== accountsGeneration) return;
+    accountsCache = [];
+    accountList.innerHTML = `<p class="banner bad">${escapeHtml(error.message || "Не удалось загрузить аккаунты.")}</p>`;
   }
 }
 
 function renderAccounts(accounts) {
-  const box = document.getElementById("account-list");
-  if (!box) return;
   const needle = (query || "").trim().toLocaleLowerCase("ru");
-  const rows = accounts.filter((item) => !needle || String(item.name || "").toLocaleLowerCase("ru").includes(needle));
+  const rows = accounts.filter(item => !needle || (item.label || item.name).toLocaleLowerCase("ru").includes(needle));
   if (!rows.length) {
-    box.innerHTML = `<p class="muted">Пока нет аккаунтов. Ученик может зарегистрироваться сам, или создай вход здесь.</p>`;
+    accountList.innerHTML = accounts.length
+      ? '<p class="muted">По этому запросу учеников нет. Измените поиск.</p>'
+      : '<p class="muted">Здесь появятся созданные аккаунты. Ученики также могут зарегистрироваться сами.</p>';
     return;
   }
-  box.innerHTML = `<table class="board-table"><thead><tr><th>Ученик</th><th>Пароль</th><th>Сдачи</th><th>Новый пароль</th></tr></thead><tbody>${
-    rows.map((item) => `<tr>
-      <td>${escapeHtml(item.name)}</td>
-      <td>${item.has_password ? "задан" : "ещё нет"}</td>
-      <td>${item.attempts || 0}</td>
-      <td>
-        <form class="account-reset" data-account-reset="${escapeHtml(item.name)}">
-          <input type="text" maxlength="72" placeholder="новый пароль" autocomplete="off" aria-label="Новый пароль для ${escapeHtml(item.name)}">
-          <button type="submit" class="ghost-link">${item.has_password ? "Сбросить" : "Задать"}</button>
-        </form>
-      </td>
-    </tr>`).join("")
+  const help = rows.some(item => item.duplicate)
+    ? '<p class="muted">Есть ученики с одинаковым именем. Сверьте номер в журнале и последнюю сдачу. Для смены пароля укажите отдельное имя для входа. Все работы сохранятся.</p>'
+    : "";
+  accountList.innerHTML = `${help}<table class="board-table"><thead><tr><th>Ученик</th><th>Пароль</th><th>Сдачи</th><th>Данные для входа</th></tr></thead><tbody>${
+    rows.map(item => {
+      const label = escapeHtml(item.label || item.name);
+      return `<tr>
+        <td>${label}</td>
+        <td>${item.has_password ? "задан" : "ещё нет"}</td>
+        <td>${item.attempts || 0}${item.last_ts ? `<br><small>${when(item.last_ts)}</small>` : ""}</td>
+        <td>
+          <form class="account-reset" data-account-reset="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id)}">
+            ${item.duplicate ? `<input name="new_name" type="text" required maxlength="80" placeholder="Новое имя для входа" autocomplete="off" aria-label="Новое имя для ${label}">` : ""}
+            <input name="password" type="password" required minlength="4" maxlength="72" placeholder="Новый пароль" autocomplete="new-password" aria-label="Новый пароль для ${label}">
+            <button type="submit" class="ghost-link">${item.has_password ? "Сменить пароль" : "Задать пароль"}</button>
+          </form>
+        </td>
+      </tr>`;
+    }).join("")
   }</tbody></table>`;
 }
 
-async function saveAccount(name, password) {
-  const note = document.getElementById("account-note");
-  const data = await api("/api/teacher/accounts", {
-    method: "POST",
-    body: JSON.stringify({ student: name, password }),
-  });
-  if (note) note.textContent = data.created ? `Аккаунт «${data.student}» создан.` : `Пароль для «${data.student}» обновлён.`;
-  accountsCache = data.accounts || [];
-  renderAccounts(accountsCache);
+async function saveAccount(form, details) {
+  if (savingAccount) return;
+  const session = sessionGeneration;
+  ++accountsGeneration;
+  savingAccount = true;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  accountNote.textContent = "Сохраняю…";
+  try {
+    const data = await api("/api/teacher/accounts", {
+      method: "POST",
+      body: JSON.stringify(details),
+    });
+    if (session !== sessionGeneration) return;
+    if (!data.ok || !Array.isArray(data.accounts)) throw new Error("Проверьте результат, обновив список.");
+    form.reset();
+    accountsCache = data.accounts;
+    renderAccounts(accountsCache);
+    accountNote.textContent = data.created
+      ? `Аккаунт «${data.student}» создан.`
+      : `Пароль для «${data.student}» обновлён. Предыдущие сеансы закрыты.`;
+    if (details.new_name) {
+      closeDrawer();
+      try {
+        await loadSummary();
+      } catch {
+        if (session === sessionGeneration) accountNote.textContent += " Обновите журнал, чтобы увидеть новое имя.";
+      }
+    }
+  } catch (error) {
+    if (session === sessionGeneration) accountNote.textContent = error.message || "Не удалось сохранить аккаунт.";
+  } finally {
+    if (session === sessionGeneration) {
+      savingAccount = false;
+      button.disabled = false;
+    }
+  }
 }
 
 function renderAll() {
@@ -740,7 +788,7 @@ function renderNow() {
   const quietHtml = listOrEmpty(
     quiet,
     period === "all" ? "Все недавно были в журнале." : "В этом срезе никто не затих.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.name)}</button> · ${ago(item.last_ts)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.id || "")}">${escapeHtml(item.name)}</button> · ${ago(item.last_ts)}</li>`,
   );
 
   box.innerHTML = `
@@ -912,7 +960,7 @@ function renderAnalytics() {
     </article>
     <article class="classroom-card">
       <h3>Нет активности 45+ минут</h3>
-      ${quiet.length ? `<ul>${quiet.map((item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
+      ${quiet.length ? `<ul>${quiet.map((item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.id || "")}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
     </article>
   `;
 }
@@ -1226,33 +1274,37 @@ document.querySelector(".teacher-tabs")?.addEventListener("click", (event) => {
   setView(tab.dataset.view);
 });
 
-document.getElementById("account-create")?.addEventListener("submit", async (event) => {
+accountCreate.addEventListener("submit", event => {
   event.preventDefault();
-  const name = (document.getElementById("account-create-name")?.value || "").trim();
-  const password = document.getElementById("account-create-password")?.value || "";
-  try {
-    await saveAccount(name, password);
-    const nameInput = document.getElementById("account-create-name");
-    const passwordInput = document.getElementById("account-create-password");
-    if (nameInput) nameInput.value = "";
-    if (passwordInput) passwordInput.value = "";
-  } catch (error) {
-    const note = document.getElementById("account-note");
-    if (note) note.textContent = error.message || "Не удалось сохранить аккаунт.";
-  }
+  saveAccount(accountCreate, {
+    action: "create",
+    student: document.getElementById("account-create-name").value.trim(),
+    password: document.getElementById("account-create-password").value,
+  });
 });
 
-document.getElementById("account-list")?.addEventListener("submit", async (event) => {
+accountList.addEventListener("submit", event => {
   const form = event.target.closest("[data-account-reset]");
   if (!form) return;
   event.preventDefault();
-  const password = form.querySelector("input")?.value || "";
-  try {
-    await saveAccount(form.dataset.accountReset, password);
-  } catch (error) {
-    const note = document.getElementById("account-note");
-    if (note) note.textContent = error.message || "Не удалось сбросить пароль.";
+  const item = accountsCache.find(row => row.student_id === form.dataset.studentId);
+  if (!item || item.name !== form.dataset.accountReset) {
+    accountNote.textContent = "Обновите список и выберите ученика снова.";
+    return;
   }
+  const newName = form.elements.namedItem("new_name")?.value.trim() || "";
+  if (item.duplicate && !newName) {
+    accountNote.textContent = "Укажите отдельное имя для входа.";
+    return;
+  }
+  if (newName && !window.confirm(`Ученик «${item.label}» будет входить как «${newName}». Работы сохранятся, текущие сеансы закроются. Продолжить?`)) return;
+  saveAccount(form, {
+    action: "reset",
+    student_id: item.student_id,
+    student: item.name,
+    new_name: newName,
+    password: form.elements.namedItem("password").value,
+  });
 });
 
 if (grid) {
@@ -1404,6 +1456,7 @@ boardRefresh.addEventListener("click", async () => {
   boardRefresh.disabled = true;
   try {
     await loadSummary();
+    if (view === "accounts") await loadAccounts();
     if (openCell) {
       await openAttempt(openCell.student, openCell.problemId, openCell.attemptId, openCell.studentId);
     } else if (openStudent) {
