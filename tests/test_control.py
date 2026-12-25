@@ -47,6 +47,7 @@ class ControlBankTests(unittest.TestCase):
             public = public_task(item["id"])["statement"]
             self.assertNotRegex(shown, r"[0-9A-Za-z]_\d{1,2}\b")
             self.assertNotIn("^", shown)
+            self.assertNotIn("соседней задаче", public)
             if re.search(r"[0-9A-Za-z]_\d{1,2}\b", item["statement"]):
                 self.assertIn("основание системы счисления", shown)
                 self.assertTrue(any(ch in shown for ch in "₀₁₂₃₄₅₆₇₈₉"))
@@ -55,6 +56,9 @@ class ControlBankTests(unittest.TestCase):
             if item["file"]:
                 self.assertIn(item["file"], public)
                 self.assertIn("open(", public)
+        self.assertIn("−3 // 2 = −2", public_task("16-2-2")["statement"])
+        self.assertIn("дважды", public_task("17-1-3")["statement"])
+        self.assertIn("за каждую", public_task("17-1-4")["statement"])
         titles = [item["title"] for item in tasks()]
         self.assertEqual(len(titles), len(set(titles)))
         task = BY_ID["14-in-1"]
