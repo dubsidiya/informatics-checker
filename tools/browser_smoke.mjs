@@ -53,6 +53,7 @@ server.serve_forever()
     env: {
       PATH: process.env.PATH, CHECKER_ENV: "test", CHECKER_RUNNER: "local",
       CHECKER_DB: join(temp, name + ".sqlite3"), TEACHER_PIN: "test-teacher-pin",
+      CHECKER_CONTROL_SECONDS: name === "deadline" ? "5" : "",
       CONTROL_MAIL_ENABLE_IN_TEST: "0", PYTHONUTF8: "1",
     },
     stdio: ["ignore", "pipe", "ignore"],
@@ -225,6 +226,7 @@ async function handIn(page, site) {
   await page.js("window.oldDocument = true");
   await page.call("Page.reload", { ignoreCache: true });
   await page.until("!window.oldDocument && finished && locked && tasks.length === 10");
+  assert(await page.js('els.localDraftLink.hidden && !document.getElementById("local-draft")'));
   assert(await page.js('tasks.every((t,i) => drafts[t.id].code.includes("print("+i+")") && drafts[t.id].stdin.length === 8000)'));
   console.log("ok  hand-in after disconnection, full-size drafts and reload");
   await page.js(`
@@ -238,6 +240,97 @@ async function handIn(page, site) {
   assert(await page.js('token === previousToken && storedToken() === token && tasks.length === 10 && finished && locked && editor.getValue().length === 30000'));
   await page.js("window.fetch = retryNetwork");
   console.log("ok  partial grade and HTML instead of a new paper preserve the previous work");
+}
+
+async function checkExpiredDraft(send) {
+  const site = await startServer("deadline");
+  const pupil = await openTab(send);
+  const downloads = mkdtempSync(join(temp, "local-draft-"));
+  await pupil.call("Page.setDownloadBehavior", {behavior: "allow", downloadPath: downloads});
+  await pupil.visit(site + "/control");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Учебная работа";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until("tokenKey && !els.start.disabled");
+  await pupil.js("els.start.click()");
+  await pupil.until("examLive() && tasks.length === 10");
+  await pupil.js(`
+    window.edit = value => {
+      const field = els.taskView.querySelector("input[name]");
+      field.value = String(value);
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+      els.stdin.value = "input-" + value;
+      els.stdin.dispatchEvent(new Event("input"));
+      editor.setValue("print(" + value + ")");
+    };
+    edit(13);
+    sendProgress();
+  `);
+  await pupil.until('!pendingProgress && els.draftStatus.textContent.includes("сохранён")');
+  await pupil.js(`
+    window.network = fetch;
+    window.fetch = (url, opts) => url.startsWith("/api/control/") ? Promise.reject(Error("offline")) : network(url,opts);
+    edit(37);
+    editor.setValue("print(37)\\n# <b>текст</b>" + "x".repeat(29000));
+  `);
+  await pupil.until("locked && gradeUnconfirmed && !finishing", 10000);
+  assert(await pupil.js('!finished && !els.handIn.disabled && els.handIn.textContent === "Повторить отправку"'));
+  // Keep the real 20-second grace period. A late reconnect must not change the grade.
+  await pause(21000);
+  await pupil.js('window.fetch = network; window.dispatchEvent(new Event("online"))');
+  await pupil.until("finished && !finishing && !els.localDraftLink.hidden");
+  const graded = '[editor.getValue(), els.stdin.value, els.taskView.querySelector("input[name]").value]';
+  assert.deepEqual(await pupil.js(graded), ["print(13)", "input-13", "13"]);
+  await pupil.call("Emulation.setDeviceMetricsOverride", {width: 320, height: 660, deviceScaleFactor: 1, mobile: true});
+  await pupil.js('els.localDraftLink.click(); document.querySelector("#local-draft summary").click()');
+  await pupil.until('document.querySelector("#local-draft pre").textContent.includes("print(37)")');
+  assert(await pupil.js('!document.querySelector("#local-draft pre b") && document.documentElement.scrollWidth <= 320'));
+  await pupil.js('document.querySelector("#local-draft button").click()');
+  const path = join(downloads, "Черновик контрольной.txt");
+  for (let i = 0; i < 80 && !existsSync(path); i++) await pause(100);
+  const copy = readFileSync(path, "utf8");
+  assert(copy.includes("print(37)") && copy.includes("input-37") && copy.endsWith("x".repeat(29000)));
+  assert(!copy.includes("print(13)") && !copy.includes(await pupil.js("token")));
+  await pupil.js("window.beforeReload = true");
+  await pupil.call("Page.reload");
+  await pupil.until('!window.beforeReload && finished && locked && !els.localDraftLink.hidden');
+  assert.deepEqual(await pupil.js(graded), ["print(13)", "input-13", "13"]);
+  assert(await pupil.js('document.querySelector("#local-draft pre").textContent.includes("print(37)")'));
+  const teacher = await openTab(send);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  assert.equal(await teacher.js("summary.total_attempts"), 1);
+  await teacher.js('document.getElementById("tab-controls").click(); document.querySelector("[data-control]").click()');
+  await teacher.until('attemptBox.querySelector(".control-code")');
+  assert.equal(await teacher.js('attemptBox.querySelector(".control-code").textContent'), "print(13)");
+  assert(await teacher.js('attemptBox.querySelector(".control-answer").textContent.includes("Ответ ученика — 13") && !attemptBox.textContent.includes("print(37)")'));
+  await pupil.call("Page.bringToFront");
+  await pupil.js('els.start.click()');
+  await pupil.until("examLive() && !locked");
+  assert(await pupil.js('els.localDraftLink.hidden && !els.result.textContent && !document.getElementById("local-draft")'));
+  console.log("ok  offline deadline, unchanged teacher copy, local draft download and isolation on the next paper");
+  await pupil.js(`
+    window.network = fetch;
+    window.fetch = (url, opts) => url.startsWith("/api/control/") ? Promise.reject(Error("offline")) : network(url,opts);
+    editor.setValue("print(58)");
+    const answerField = els.taskView.querySelector("input[name]");
+    answerField.value = "58";
+    answerField.dispatchEvent(new Event("input", {bubbles:true}));
+  `);
+  await pupil.until("locked && gradeUnconfirmed && !finishing", 10000);
+  await pupil.js('window.fetch = network; window.dispatchEvent(new Event("online"))');
+  await pupil.until("finished && !finishing");
+  assert.deepEqual(await pupil.js(graded), ["print(58)", "", "58"]);
+  assert(await pupil.js('els.localDraftLink.hidden && !document.getElementById("local-draft")'));
+  await teacher.call("Page.bringToFront");
+  await teacher.js('closeDrawer(); boardRefresh.click()');
+  await teacher.until('!boardRefresh.disabled && summary.total_attempts === 2');
+  await teacher.js('document.querySelector("[data-control]").click()');
+  await teacher.until('attemptBox.querySelector(".control-code")?.textContent === "print(58)"');
+  console.log("ok  reconnecting within the grace period submits the final local program once");
 }
 
 async function checkMentor(page) {
@@ -1087,6 +1180,8 @@ async function checkConcurrentHandIn(send, site) {
   const shown = '[editor.getValue(), els.stdin.value, els.taskView.querySelector("input[name]").value]';
   assert.deepEqual(await second.js(shown), ["print(37)", "input 37", "37"]);
   assert.deepEqual(await first.js(shown), await second.js(shown));
+  assert(await first.js('document.querySelector("#local-draft pre")?.textContent.includes("print(13)")'));
+  assert(await second.js('els.localDraftLink.hidden && !document.getElementById("local-draft")'));
   console.log("ok  a late hand-in displays the accepted code, input and answer on both tabs");
 }
 
@@ -1114,6 +1209,7 @@ async function run() {
   await checkPractice(send, merged);
   await checkConcurrentHandIn(send, source);
   await checkLargeCopy(await openTab(send));
+  await checkExpiredDraft(send);
 }
 
 let timer;

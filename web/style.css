@@ -1644,6 +1644,16 @@ summary { cursor: pointer; }
 .control-save .warn { color: var(--warn); }
 .control-save button { padding: 7px 10px; font-size: inherit; }
 .paper-done .control-save { display: none; }
+#local-draft-link { color: var(--info); text-underline-offset: 3px; }
+#local-draft { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+#local-draft h3 { font-size: 17px; }
+#local-draft p { margin: 6px 0 12px; color: var(--muted); line-height: 1.5; max-width: 70ch; }
+#local-draft button { margin-bottom: 8px; min-height: 42px; }
+#local-draft summary { padding: 10px 0; cursor: pointer; color: var(--info); overflow-wrap: anywhere; }
+#local-draft pre {
+  background: var(--surface-soft); color: var(--ink); margin: 0 0 12px; padding: 12px;
+  max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .control-clock { font-size: 22px; color: var(--info); }
 .control-lab .editor-bar, .playground .editor-bar { margin-bottom: 12px; flex-wrap: wrap; }
 .control-statement { font-size: 16px; overflow-wrap: anywhere; }

@@ -232,6 +232,33 @@ test("incomplete or mismatched variants cannot replace a paper or its grade", ()
   assert.equal(ctx.validVariant(graded, "different"), false);
 });
 
+test("draft recovery keeps only differing pupil fields for the graded variant", () => {
+  const { ctx } = draftPage();
+  const tasks = [
+    {id: "x", title: "Первая"},
+    {id: "y", title: "Игра", parts: [{key:"19"}, {key:"20"}, {key:"21"}]},
+    {id: "z", title: "Файл", file: "1_3.txt"},
+  ];
+  const local = {
+    token: "PRIVATE",
+    answers: {x: 0, y: {19: "1", 20: "2 4", 21: "9", key: "PRIVATE"}, other: "PRIVATE"},
+    drafts: {x: {code: "print(0)"}, y: {code: "print(9)", stdin: "1\n2", secret: "PRIVATE"},
+      z: {code: ctx.starter(tasks[2])}, other: {code: "PRIVATE"}},
+  };
+  const used = { answers: {x: "0", y: {19: "1", 20: "1 4", 21: "9"}},
+    drafts: {x: {code: "print(0)"}, y: {code: "print(11)"}} };
+  const rows = ctx.draftDifferences(tasks, local, used);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, "Задача 2 · Игра");
+  assert.match(rows[0].content, /Ответ № 20\n2 4/);
+  assert.match(rows[0].content, /Ввод\n1\n2/);
+  assert.match(rows[0].content, /print\(9\)/);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|print\(11\)/);
+  assert.equal(ctx.draftDifferences(tasks, local, local).length, 0);
+  assert.equal(ctx.draftDifferences(tasks, {}, used).length, 0);
+  assert.equal(ctx.draftDifferences(tasks, local, null).length, 0);
+});
+
 test("the runner and debugger cache files by paper revision", async () => {
   const { ctx } = draftPage();
   const hits = [];

@@ -2,6 +2,7 @@ const els = {
   student: document.getElementById("student"),
   start: document.getElementById("start"),
   status: document.getElementById("status"),
+  localDraftLink: document.getElementById("local-draft-link"),
   clock: document.getElementById("clock"),
   filled: document.getElementById("filled"),
   checkFields: document.getElementById("check-fields"),
@@ -589,6 +590,61 @@ async function ensureSession() {
   return false;
 }
 
+function draftDifferences(questions, local, accepted) {
+  if (!local || !accepted) return [];
+  // Only include the pupil's fields. Never serialize the whole draft or the paper token.
+  function fields(task, progress) {
+    const text = value => typeof value === "string" || Number.isInteger(value) ? String(value) : "";
+    const answer = progress.answers?.[task.id];
+    const draft = progress.drafts?.[task.id];
+    const code = text(draft?.code);
+    return [
+      ...(task.parts?.length
+        ? task.parts.map(part => [`Ответ № ${part.key}`, text(answer?.[part.key])])
+        : [["Ответ", text(answer)]]),
+      ["Ввод", text(draft?.stdin)],
+      ["Код", code === starter(task) ? "" : code],
+    ];
+  }
+  const rows = [];
+  questions.forEach((task, index) => {
+    const mine = fields(task, local);
+    const used = fields(task, accepted);
+    if (!mine.some(([, value], i) => value && value !== used[i][1])) return;
+    const content = mine.filter(([, value]) => value).map(([label, value]) => label + "\n" + value).join("\n\n");
+    rows.push({ title: `Задача ${index + 1} · ${task.title}`, content });
+  });
+  return rows;
+}
+
+function showLocalDraft(rows) {
+  const paperToken = token;
+  const box = document.createElement("section");
+  box.id = "local-draft";
+  box.tabIndex = -1;
+  box.innerHTML = `
+    <h3>Другой черновик на этом устройстве</h3>
+    <p>В редакторе показана проверенная работа. Здесь можно посмотреть свои правки, которые в неё не вошли. Оценка не изменится.</p>
+    <button type="button" class="ghost-btn">Скачать черновик (.txt)</button>`;
+  for (const row of rows) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    const pre = document.createElement("pre");
+    summary.textContent = row.title;
+    pre.textContent = row.content;
+    details.append(summary, pre);
+    box.append(details);
+  }
+  box.querySelector("button").addEventListener("click", () => {
+    if (!finished || token !== paperToken || !window.studentAccount.loggedIn()) return;
+    const text = ["Черновик контрольной. Эти правки не вошли в проверенную работу.",
+      ...rows.map(row => row.title + "\n\n" + row.content)].join("\n\n");
+    downloadBlob(new Blob([text], {type: "text/plain;charset=utf-8"}), "Черновик контрольной.txt");
+  });
+  els.result.append(box);
+  els.localDraftLink.hidden = false;
+}
+
 function showScore(data) {
   document.body.classList.add("paper-done");
   els.start.textContent = "Собрать новый вариант";
@@ -620,6 +676,12 @@ function showVariant(data) {
   token = data.token;
   tasks = data.tasks || [];
   if (data.limits) limits = data.limits;
+  // A late submission or another tab can leave a different program in this browser.
+  // Capture it before resetting the editor. Only the server copy gets the marks.
+  const differences = data.finished
+    ? draftDifferences(tasks, (same && pendingProgress) || loadProgressBlob(), data.progress)
+    : [];
+  els.localDraftLink.hidden = true;
   if (!same || data.finished) {
     resetProgress();
     const progress = data.finished ? (data.progress || {}) : pickProgress(data.progress);
@@ -644,6 +706,7 @@ function showVariant(data) {
     });
     renderTask();
     showScore(data);
+    if (differences.length) showLocalDraft(differences);
     stopClock();
     renderClock();
     setStatus("Контрольная уже сдана. Можно собрать новый вариант.");
@@ -651,6 +714,7 @@ function showVariant(data) {
   }
   document.body.classList.remove("paper-done");
   els.result.classList.add("hidden");
+  els.result.replaceChildren();
   els.start.textContent = "Собрать вариант";
   renderTask();
   setStatus("");
@@ -935,7 +999,10 @@ async function downloadTaskFile(url, name) {
     setStatus("Не удалось скачать файл.");
     return;
   }
-  const blob = await response.blob();
+  downloadBlob(await response.blob(), name);
+}
+
+function downloadBlob(blob, name) {
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
@@ -984,6 +1051,8 @@ window.addEventListener("accountreset", () => {
   allowLeave = true;
   locked = true;
   token = "";
+  els.localDraftLink.hidden = true;
+  els.result.replaceChildren();
   resetProgress();
   stopClock();
   runner?.reset();
