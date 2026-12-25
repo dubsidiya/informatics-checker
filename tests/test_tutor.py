@@ -486,7 +486,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
         self.assertIn('/static/app.js?v=20261225access"', index)
-        self.assertIn('/static/style.css?v=20261225access"', index)
+        self.assertIn('/static/style.css?v=20261225compare"', index)
         self.assertIn('/static/editor.js?v=20261225paper"', index)
         self.assertIn('/static/debugger.js?v=20261225stack"', index)
         self.assertIn("/api/tutor/status/", app_js)

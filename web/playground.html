@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Песочница Python</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261225recovery"></script>
+  <script src="/static/storage.js?v=20261225compare"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225access">
+  <link rel="stylesheet" href="/static/style.css?v=20261225compare">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
-  <link rel="stylesheet" href="/static/editor.css?v=20261224ide">
+  <link rel="stylesheet" href="/static/editor.css?v=20261225fit">
   <link rel="stylesheet" href="/static/debugger.css?v=20261224dbg">
 </head>
 <body class="playground-page">
@@ -48,8 +48,8 @@
         <div class="editor-wrap">
           <textarea id="code" aria-label="Редактор Python" spellcheck="false">print("Привет")
 </textarea>
+          <div class="banner warn" role="status" id="draft-warning" hidden>Код доступен только в этой вкладке. Скопируй его перед выходом или обновлением страницы.</div>
         </div>
-        <div class="banner warn" role="status" id="draft-warning" hidden>Код доступен только в этой вкладке. Скопируй его перед выходом или обновлением страницы.</div>
         <p class="muted">Файл для open() — до 1,5 млн символов. Весь запрос — до 2 МБ. На запуск даётся 8 секунд, на шаг отладчика — 5 секунд.</p>
       </section>
       <section class="panel">

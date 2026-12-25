@@ -1585,8 +1585,17 @@ summary { cursor: pointer; }
 .tutor-msg, .tutor-history { min-width: 0; }
 #result > :last-child { margin-bottom: 0; }
 .banner { font-size: 15px; }
-.draft-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.draft-choice p { margin: 0; flex: 1 1 230px; }
+.draft-choice, #draft-warning {
+  display: flex; flex: none; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin: 0; padding: 12px 14px; border-radius: 0;
+}
+.draft-choice p, #draft-warning p { margin: 0; flex: 1 1 100%; }
+.draft-choice details { flex-basis: 100%; min-width: 0; }
+.draft-choice summary { font-size: 14px; }
+.draft-choice pre {
+  max-height: 22vh; overflow: auto; margin: 8px 0 0; padding: 10px;
+  background: var(--card); color: var(--ink); font-size: 13px; white-space: pre;
+}
 #result:not(.hidden) { border-color: color-mix(in srgb,var(--info) 32%,var(--line)); }
 #result:has(.explain-card.ok) { border-color: var(--ok); }
 

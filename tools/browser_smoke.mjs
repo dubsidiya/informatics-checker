@@ -536,10 +536,30 @@ async function checkDraftOwnership(send, site) {
   const other = await openTab(send, profile);
   await other.visit(site + "/#sum-two");
   await other.until('editor.getValue()==="print(1)"');
-  await other.js('editor.setValue("print(2)")');
+  await other.js('editor.setValue("print(2) # <b>текст</b>")');
   await pupil.call("Page.bringToFront");
   await pupil.js('editor.setValue("print(31791)")');
   await pupil.until('!document.querySelector(".draft-choice").hidden');
+  const downloads = mkdtempSync(join(temp, "practice-code-"));
+  await pupil.call("Page.setDownloadBehavior", {behavior: "allow", downloadPath: downloads});
+  await pupil.js('document.querySelector(".draft-choice summary").click()');
+  await pupil.until('document.querySelector(".draft-choice pre").textContent === "print(2) # <b>текст</b>"');
+  assert(await pupil.js('!document.querySelector(".draft-choice pre b") && getCode()==="print(31791)"'));
+  await pupil.js('document.querySelector(".draft-choice [data-download-draft]").click()');
+  const file = join(downloads, "draft.py");
+  for (let i=0; i<80 && !existsSync(file); i++) await pause(50);
+  assert.equal(readFileSync(file, "utf8"), "print(31791)");
+  await pupil.js('localStorage.setItem(codeKey(currentId), "print(99)"); document.querySelector("[data-use-draft]").click()');
+  assert(await pupil.js('getCode()==="print(31791)" && document.querySelector(".draft-choice pre").textContent==="print(99)"'));
+  await pupil.js(`
+    window.confirm = () => {
+      localStorage.setItem(codeKey(currentId), "print(3)");
+      return true;
+    };
+    document.querySelector("[data-keep-draft]").click();
+  `);
+  assert(await pupil.js('getCode()==="print(31791)" && localStorage.getItem(codeKey(currentId))==="print(3)" && document.querySelector(".draft-choice pre").textContent==="print(3)"'));
+  console.log("ok  saved code preview, draft.py download and concurrent edit during replacement");
   await logout();
   await signIn("Второй редактор", true);
   assert(await pupil.js('!getCode().includes("31791") && !loadSavedCode("sum-two") && document.querySelector(".draft-choice").hidden'));
@@ -551,6 +571,20 @@ async function checkDraftOwnership(send, site) {
   await pupil.reload();
   await pupil.until(account("Первый редактор"));
   assert(await pupil.js('getCode()==="print(31791)" && document.querySelector(".draft-choice").hidden'));
+  await pupil.js(`
+    window.originalWrite = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === localStorage && key === codeKey(currentId)) throw Error("full");
+      window.originalWrite.call(this, key, value);
+    };
+    editor.setValue("print(31792)");
+  `);
+  assert(await pupil.js('!els.draftWarning.hidden && localStorage.getItem(codeKey(currentId))==="print(31791)"'));
+  await pupil.reload();
+  await pupil.until(account("Первый редактор"));
+  assert(await pupil.js('getCode()==="print(31792)" && !els.draftWarning.hidden'));
+  await pupil.js('document.querySelector("[data-retry-draft]").click()');
+  assert(await pupil.js('els.draftWarning.hidden && localStorage.getItem(codeKey(currentId))==="print(31792)"'));
   await send("Target.disposeBrowserContext", { browserContextId: profile });
   console.log("ok  pending draft separated across account changes and resolved after returning to the owner");
 }

@@ -147,12 +147,18 @@ function studentDrafts(warning, replaceCode) {
   const notice = document.createElement("div");
   notice.className = "banner warn draft-choice";
   notice.hidden = true;
-  notice.setAttribute("role", "status");
-  notice.innerHTML = `<p>В другой вкладке сохранён другой код. Эта версия пока только здесь.</p>
+  const download = '<button type="button" class="ghost-link" data-download-draft>Скачать мой код</button>';
+  notice.innerHTML = `<p role="status"></p>
+    <details><summary>Код из другой вкладки</summary><pre tabindex="0" aria-label="Код из другой вкладки"></pre></details>
     <button type="button" class="ghost-link" data-use-draft>Открыть сохранённое</button>
-    <button type="button" class="ghost-link" data-keep-draft>Сохранить мою версию</button>`;
+    <button type="button" class="ghost-link" data-keep-draft>Сохранить мою версию</button>
+    ${download}`;
+  warning.innerHTML = `<p></p><button type="button" class="ghost-link" data-retry-draft>Повторить сохранение</button>
+    ${download}`;
   warning.after(notice);
-  let active;
+  const preview = notice.querySelector("details");
+  const savedCode = notice.querySelector("pre");
+  let active, shown;
 
   // Only edits that could not be committed to the shared draft belong here.
   // The key already includes the account, workspace and task (or playground).
@@ -186,6 +192,17 @@ function studentDrafts(warning, replaceCode) {
   function stored(key) {
     try { return window.localStorage.getItem(key); } catch { return undefined; }
   }
+  function showMessage(box, message) {
+    const text = box.querySelector("p");
+    if (text.textContent !== message) text.textContent = message;
+    box.querySelector("[data-download-draft]").hidden = !active.value;
+  }
+  function renderPreview() {
+    const text = !preview.open || shown === undefined ? "" : shown === null
+      ? "В другой вкладке вернули заготовку." : shown || "Редактор пуст.";
+    if (savedCode.textContent !== text) savedCode.textContent = text;
+  }
+  preview.ontoggle = renderPreview;
   function refresh() {
     const disk = active && stored(active.key);
     if (active && disk !== undefined && disk === active.value) {
@@ -194,22 +211,25 @@ function studentDrafts(warning, replaceCode) {
     }
     notice.hidden = !active || disk === undefined || disk === active.base;
     warning.hidden = !active || !notice.hidden || !pending.has(active.key);
-    if (!notice.hidden) {
-      notice.querySelector("p").textContent = pending.has(active.key) && !active.backedUp
-        ? "В другой вкладке сохранён другой код. Скопируй свою версию до обновления страницы."
-        : "В другой вкладке сохранён другой код. Выбери версию перед закрытием вкладки.";
+    shown = notice.hidden ? undefined : disk;
+    if (notice.hidden) preview.open = false;
+    else {
+      showMessage(notice, pending.has(active.key) && !active.backedUp
+        ? "Код в другой вкладке отличается. Выбери версию до обновления страницы."
+        : "Код различается. Выбери версию до закрытия вкладки.");
     }
+    renderPreview();
     if (!warning.hidden) {
-      warning.textContent = active.backedUp
-        ? "Код сохранён только в этой вкладке. Скопируй его перед закрытием."
-        : "Не удалось сохранить код. Скопируй его перед обновлением или закрытием страницы.";
+      showMessage(warning, active.backedUp
+        ? "Черновик доступен только в этой вкладке. Повтори сохранение перед закрытием."
+        : "Не удалось сохранить код. Скопируй его перед обновлением или закрытием страницы.");
     }
     return disk;
   }
-  function write(force) {
+  function write(confirmed) {
     const disk = refresh();
     if (disk === active.value) return;
-    if (disk !== undefined && (notice.hidden || force)) {
+    if (disk !== undefined && (confirmed === undefined ? notice.hidden : confirmed === disk)) {
       try {
         if (active.value === null) window.localStorage.removeItem(active.key);
         else window.localStorage.setItem(active.key, active.value);
@@ -221,19 +241,42 @@ function studentDrafts(warning, replaceCode) {
     }
     remember();
     refresh();
+    if (!notice.hidden && confirmed !== undefined) {
+      showMessage(notice, confirmed !== disk
+        ? "Сохранённая версия снова изменилась. Сверь её перед заменой."
+        : "Не удалось заменить сохранённую версию. Попробуй ещё раз.");
+    }
+  }
+  warning.querySelector("[data-retry-draft]").onclick = () => { if (active) write(); };
+  for (const box of [notice, warning]) {
+    box.querySelector("[data-download-draft]").onclick = () => {
+      if (!active?.value || box.hidden) return;
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([active.value], { type: "text/plain;charset=utf-8" }));
+      link.href = url;
+      link.download = "draft.py";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
   }
   notice.querySelector("[data-use-draft]").onclick = () => {
     if (!active) return;
+    const expected = shown;
     const disk = refresh();
     if (disk === undefined) return;
+    if (expected !== disk) {
+      if (!notice.hidden) showMessage(notice, "Код в другой вкладке снова изменился. Проверь его перед открытием.");
+      return;
+    }
     resolved();
     active.value = active.base = disk;
     refresh();
     replaceCode(disk);
   };
   notice.querySelector("[data-keep-draft]").onclick = () => {
-    if (!active || !confirm("Заменить код из другой вкладки текстом из этого редактора?")) return;
-    write(true);
+    const confirmed = shown;
+    if (!active || confirmed === undefined || !confirm("Заменить код из другой вкладки текстом из этого редактора?")) return;
+    write(confirmed);
   };
   window.addEventListener("storage", event => {
     if (active && (!event.key || event.key === active.key)) refresh();
@@ -245,7 +288,7 @@ function studentDrafts(warning, replaceCode) {
       if (editedWhileLoading !== undefined) {
         active.base = null;
         active.value = editedWhileLoading;
-        write(false);
+        write();
       }
       refresh();
       return active.value;
@@ -261,7 +304,7 @@ function studentDrafts(warning, replaceCode) {
     save(key, value) {
       if (active?.key !== key || value === active.value) return;
       active.value = value;
-      write(false);
+      write();
     },
     current(key) {
       if (active?.key !== key) return false;

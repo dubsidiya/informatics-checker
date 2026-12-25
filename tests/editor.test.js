@@ -63,7 +63,7 @@ test("remote session checks skip hidden tabs and ignore failures or responses fr
 
 test("delayed storage events and account lookup cannot overwrite another draft", () => {
   const entries = new Map([["a", "newer"]]);
-  const notice = { setAttribute() {}, querySelector: () => ({}) }, warning = { after() {} };
+  const notice = { querySelector: () => ({}) }, warning = { after() {}, querySelector: () => ({}) };
   const context = {
     window: {
       localStorage: {
@@ -106,13 +106,15 @@ function draftBrowser() {
   });
   const localStorage = area(entries), sessionStorage = area(tab);
   function reload() {
-    const notice = { setAttribute() {}, querySelector: () => ({}) }, warning = { after() {} };
+    const message = {};
+    const notice = { querySelector: () => ({}) };
+    const warning = { after() {}, querySelector: selector => selector === "p" ? message : {} };
     const context = {
       window: { localStorage, sessionStorage, addEventListener() {} },
       document: { createElement: () => notice },
     };
     const connect = require("node:vm").runInNewContext(storage + "\nstudentDrafts", context);
-    return { drafts: connect(warning, () => {}), notice, warning };
+    return { drafts: connect(warning, () => {}), notice, warning, message };
   }
   return { entries, tab, localStorage, sessionStorage, reload };
 }
@@ -176,7 +178,7 @@ test("damaged tab data and quota failures do not resurrect outdated edits", () =
   sessionStorage.setItem = () => { throw Error("full"); };
   first.drafts.save("a", "newer");
   assert.equal(first.drafts.read("a"), "newer");
-  assert.match(first.warning.textContent, /Не удалось сохранить/);
+  assert.match(first.message.textContent, /Не удалось сохранить/);
   assert.equal(tab.size, 0);
   for (const value of ["{", "null", '{"value":5,"base":""}']) {
     tab.set(backup, value);

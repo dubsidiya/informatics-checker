@@ -207,7 +207,7 @@ body.editor-full .editor-wrap {
   position: fixed; inset: 0; z-index: 40; margin: 0; padding: 0;
   background: var(--card); border: 0; border-radius: 0; overflow: auto;
 }
-body.editor-full .ide {
+body.editor-full .editor-wrap > .ide {
   display: flex; flex-direction: column; flex: 1 0 auto; border: 0; margin: 0; border-radius: 0;
 }
 body.editor-full .ide-bar, body.editor-full .ide-bottom { border-radius: 0; }
