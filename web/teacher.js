@@ -1617,15 +1617,36 @@ function chooseImportNames(backup, conflicts) {
   });
 }
 
+const journalUploadLimit = 8_000_000;
+const fullBackupLimit = 32_000_000;
+const transferHelp = "Для переноса такого журнала обратитесь к администратору.";
+
+async function journalBody(text, format, fullCopy) {
+  const file = new Blob([text], { type: format === "csv" ? "text/csv" : "application/json" });
+  if (file.size <= journalUploadLimit) return file;
+  if (!fullCopy) throw new Error("Список попыток больше 8 МБ. " + transferHelp);
+  if (file.size > fullBackupLimit) throw new Error("Копия больше 32 МБ. " + transferHelp);
+  if (typeof CompressionStream !== "function") {
+    throw new Error("Для загрузки копий больше 8 МБ требуется браузер с поддержкой сжатия. Обновите браузер или обратитесь к администратору.");
+  }
+  note("Сжимаю копию перед отправкой…");
+  const stream = file.stream().pipeThrough(new CompressionStream("gzip"));
+  const packed = await new Response(stream).blob();
+  if (packed.size > journalUploadLimit) throw new Error("Сжатая копия больше 8 МБ. " + transferHelp);
+  return packed.slice(0, packed.size, "application/gzip");
+}
+
 async function uploadJournal(text, format, backup, session) {
   while (session === sessionGeneration) {
+    const body = await journalBody(text, format, Boolean(backup));
+    if (session !== sessionGeneration) return;
     note("Загружаю журнал…");
     try {
       return await api(backup ? "/api/teacher/restore.json" : `/api/teacher/import?format=${format}`, {
-        method: "POST", body: text,
-        headers: { "Content-Type": format === "csv" ? "text/csv" : "application/json" },
+        method: "POST", body, headers: { "Content-Type": body.type },
       });
     } catch (error) {
+      if (error.status === 413) throw new Error("Сервер отклонил файл из-за размера. " + transferHelp);
       if (!backup || !error.conflicts?.length || session !== sessionGeneration) throw error;
       note("До выбора новых имён журнал остаётся без изменений.");
       const accepted = await chooseImportNames(backup, error.conflicts);
@@ -1635,7 +1656,6 @@ async function uploadJournal(text, format, backup, session) {
         return;
       }
       text = JSON.stringify(backup);
-      if (new Blob([text]).size > 8000000) throw new Error("После замены имён размер копии превышает 8 МБ.");
     }
   }
 }
@@ -1646,17 +1666,23 @@ if (importInput && importOpen) {
     const file = importInput.files && importInput.files[0];
     importInput.value = "";
     if (!file || importOpen.disabled) return;
-    if (file.size > 8000000) {
-      note("Файл больше 8 МБ. Журнал остался без изменений.");
+    const format = /\.json$/i.test(file.name) ? "json" : "csv";
+    if (file.size > fullBackupLimit || (format === "csv" && file.size > journalUploadLimit)) {
+      note(`Файл больше ${format === "csv" ? 8 : 32} МБ. ${transferHelp}`);
       return;
     }
     const session = sessionGeneration;
     importOpen.disabled = true;
     clearNote();
     try {
-      const text = (await file.text()).replace(/^\uFEFF/, "");
+      const buffer = await file.arrayBuffer();
       if (sessionGeneration !== session || board.classList.contains("hidden")) return;
-      const format = /\.json$/i.test(file.name) ? "json" : "csv";
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+      } catch {
+        throw new Error("Не удалось прочитать файл. Сохраните его в кодировке UTF-8. Журнал не изменён.");
+      }
       const data = format === "json" ? JSON.parse(text) : null;
       const backup = data?.format === "informatics-checker-backup";
       if (backup) {
@@ -1728,9 +1754,13 @@ function bindExport(id, path, filename) {
     try {
       const size = await downloadExport(path, filename);
       if (size === undefined) return;
-      note(size > 8000000
-        ? `Скачан файл ${filename}. Он больше 8 МБ. Для переноса такого журнала обратитесь к администратору.`
-        : `Скачан файл ${filename}.`);
+      let message = `Скачан файл ${filename}.`;
+      if (size > journalUploadLimit) {
+        message += id === "backup-json" && size <= fullBackupLimit
+          ? " При загрузке браузер попробует сжать копию до 8 МБ."
+          : " " + transferHelp;
+      }
+      note(message);
     } catch (error) {
       note(error.message || "Не удалось скачать файл.");
     }

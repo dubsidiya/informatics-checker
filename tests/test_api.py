@@ -401,6 +401,41 @@ class ApiTests(unittest.TestCase):
         self.assertIsNotNone(get_student_session(existing["token"]))
         self.assertEqual(self._request("GET", "/api/teacher/summary", cookie=teacher)[0], 200)
 
+    def test_compressed_restore_checks_session_size_and_integrity_before_recording(self):
+        import gzip
+        from checker.backup import _RESTORE_LOCK
+        from checker.http_security import RateLimiter
+        from checker.store import export_backup_json
+
+        with patch("app._RATE", RateLimiter()):
+            _, headers, auth = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        cookie = self._cookie(headers, "teacher")
+        route = "/api/teacher/restore.json"
+        mime = {"Content-Type": "application/gzip"}
+        raw = json.dumps({"format": "informatics-checker-backup", "students": [
+            {"id": "zip-class", "display_name": "Пример переноса"},
+        ]}, ensure_ascii=False).encode()
+        packed = gzip.compress(raw)
+        before = export_backup_json()
+        with patch("checker.backup._unpack_journal") as unpack:
+            self.assertEqual(self._request("POST", route, packed, mime)[0], 401)
+            self.assertEqual(self._request("POST", route, packed, mime, cookie)[0], 403)
+            unpack.assert_not_called()
+
+        def send(body):
+            return self._request("POST", route, body, mime, cookie, auth["csrf"])[0]
+
+        with _RESTORE_LOCK:
+            self.assertEqual(send(packed), 409)
+        for invalid in [raw, packed[:-1], packed + b"!", packed * 2, gzip.compress(b"not json")]:
+            self.assertEqual(send(invalid), 400)
+        with patch("checker.backup.MAX_JOURNAL_BYTES", len(raw)):
+            self.assertEqual(send(gzip.compress(raw + b" ")), 413)
+            self.assertEqual(export_backup_json(), before)
+            self.assertEqual(send(packed), 200)
+        self.assertIn("zip-class", [s["id"] for s in export_backup_json()["students"]])
+        self.assertEqual(self._request("GET", "/api/teacher/summary", cookie=cookie)[0], 401)
+
     def test_upload_journal_files_without_double_encoding(self):
         _, headers, auth = self._request("POST", "/api/teacher/login", {"pin": self.pin})
         cookie = self._cookie(headers, "teacher")

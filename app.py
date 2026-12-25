@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from checker.access import practice_open, set_practice_open
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
-from checker.backup import restore_sqlite, sqlite_backup
+from checker.backup import JournalTooLarge, RestoreBusy, restore_journal, restore_sqlite, sqlite_backup
 from checker.config import get_config, reset_config
 from checker.control import (
     BY_ID,
@@ -81,7 +81,6 @@ from checker.store import (
     get_teacher_session,
     import_journal,
     init_store,
-    restore_backup_json,
     latest_attempt,
     latest_control_records,
     list_attempts,
@@ -1167,6 +1166,8 @@ class Handler(SimpleHTTPRequestHandler):
         import_formats = parse_qs(parsed.query).get("format") if path == "/api/teacher/import" else None
         if path == "/api/teacher/restore.sqlite3":
             allowed_type = content_type in {"", "application/octet-stream", "application/vnd.sqlite3"}
+        elif path == "/api/teacher/restore.json":
+            allowed_type = content_type in {"", "application/json", "application/gzip"}
         elif import_formats == ["csv"]:
             allowed_type = content_type == "text/csv"
         else:
@@ -1273,10 +1274,10 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 403)
                 return
             try:
-                text = raw.decode("utf-8-sig")
                 if path == "/api/teacher/restore.json":
-                    result = restore_backup_json(json.loads(text))
+                    result = restore_journal(raw, compressed=content_type == "application/gzip")
                 else:
+                    text = raw.decode("utf-8-sig")
                     # Send the file directly so quoting it a second time cannot
                     # push a valid file over the upload limit. Older clients
                     # still send the original {format, text} envelope.
@@ -1295,6 +1296,12 @@ class Handler(SimpleHTTPRequestHandler):
                     result = import_journal(text.lstrip("\ufeff"), kind)
                     if result.get("detail"):
                         raise ValueError("invalid journal")
+            except JournalTooLarge:
+                self._send_json({"detail": "Размер копии превышает 32 МБ. Для переноса обратитесь к администратору."}, 413)
+                return
+            except RestoreBusy:
+                self._send_json({"detail": "Уже загружается другая копия. Дождитесь окончания загрузки."}, 409)
+                return
             except JournalFileError:
                 self._send_json({"detail": "В копии нет файла контрольной или он повреждён. Скачайте копию заново. Журнал не изменён."}, 400)
                 return

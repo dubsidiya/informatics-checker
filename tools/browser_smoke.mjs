@@ -38,6 +38,12 @@ if ${JSON.stringify(name)} == "merge":
     from checker.store import register_student, record_attempt
     sid = register_student("Ученик Б", "test-local")["student_id"]
     record_attempt("Ученик Б", "sum-two", "fail", 0, 2, "no", "print(503)", student_id=sid)
+if ${JSON.stringify(name)} == "large":
+    from checker.store import create_student_session, record_attempt
+    sid = create_student_session("Перенос")["student_id"]
+    for i in range(300):
+        code = f"# пример {i} " + "x" * 29000 + chr(10) + "print(12)"
+        record_attempt("Перенос", "sum-two", "ok", 5, 5, "ok", code, student_id=sid)
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 print(server.server_port, flush=True)
 server.serve_forever()
@@ -401,6 +407,41 @@ async function downloadJournal(page) {
     writeFileSync(join(downloads, "incomplete.json"), JSON.stringify(incomplete));
   }
   return upload;
+}
+
+async function checkLargeCopy(page) {
+  const source = await startServer("large"), target = await startServer("receiver");
+  await page.visit(source + "/teacher");
+  await login(page);
+  const upload = await downloadJournal(page);
+  await page.visit(target + "/teacher");
+  await login(page);
+  await page.js(`
+    window.confirm = () => true;
+    window.wireSizes = [];
+    window.network = fetch;
+    window.fetch = (url, opts) => {
+      if (url === "/api/teacher/restore.json") wireSizes.push([opts.body.type, opts.body.size]);
+      return network(url, opts);
+    };
+    const invalid = new DataTransfer();
+    invalid.items.add(new File([new Uint8Array([0xff])], "invalid.csv"));
+    importInput.files = invalid.files;
+    importInput.dispatchEvent(new Event("change"));
+  `);
+  await page.until('!importOpen.disabled && importNote.textContent.includes("UTF-8")');
+  await upload("backup.json");
+  await page.until('!restoreNote.hidden && board.classList.contains("hidden")');
+  assert(await page.js('wireSizes.length === 1 && wireSizes[0][0] === "application/gzip" && wireSizes[0][1] <= 8000000'));
+  await login(page);
+  assert.equal(await page.js("summary.total_attempts"), 300);
+  assert(await page.js(`fetch("/api/teacher/backup.json", {method:"POST", headers:csrfHeaders()})
+    .then(r => r.blob()).then(async blob => {
+      const rows = JSON.parse(await blob.text()).attempts;
+      return blob.size > 8000000 && rows.length === 300 && rows.every((row,i) =>
+        row.code === "# пример " + i + " " + "x".repeat(29000) + "\\nprint(12)");
+    })`));
+  console.log("ok  large backup sent compressed, all 300 programs identical, invalid UTF-8 rejected");
 }
 
 async function transferJournal(page, source, target) {
@@ -1044,6 +1085,7 @@ async function run() {
   await checkRevocation(send, merged);
   await checkPractice(send, merged);
   await checkConcurrentHandIn(send, source);
+  await checkLargeCopy(await openTab(send));
 }
 
 let timer;

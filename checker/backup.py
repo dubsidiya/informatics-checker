@@ -1,10 +1,51 @@
 from __future__ import annotations
 
+import json
 import sqlite3
+import threading
+import zlib
 from pathlib import Path
 
 from checker.migrations import require_supported_schema
-from checker.store import db_path, init_store, reset_ready, revoke_restored_sessions
+from checker.store import db_path, init_store, reset_ready, restore_backup_json, revoke_restored_sessions
+
+
+_RESTORE_LOCK = threading.Lock()
+MAX_JOURNAL_BYTES = 32_000_000
+
+
+class JournalTooLarge(ValueError):
+    """The expanded journal exceeds the limit for an online restore."""
+
+
+class RestoreBusy(RuntimeError):
+    """Another full journal is already being read."""
+
+
+def _unpack_journal(raw: bytes) -> bytes:
+    # One gzip stream only. Apply the bound while expanding, before parsing JSON.
+    stream = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    try:
+        body = stream.decompress(raw, MAX_JOURNAL_BYTES + 1)
+    except zlib.error as exc:
+        raise ValueError("invalid compressed journal") from exc
+    if len(body) > MAX_JOURNAL_BYTES:
+        raise JournalTooLarge
+    if not stream.eof or stream.unused_data or stream.unconsumed_tail:
+        raise ValueError("truncated journal or trailing data")
+    return body
+
+
+def restore_journal(raw: bytes, *, compressed: bool) -> dict:
+    """Called after the teacher and CSRF checks. Bound memory to one restore at a time."""
+    if not _RESTORE_LOCK.acquire(blocking=False):
+        raise RestoreBusy
+    try:
+        if compressed:
+            raw = _unpack_journal(raw)
+        return restore_backup_json(json.loads(raw.decode("utf-8-sig")))
+    finally:
+        _RESTORE_LOCK.release()
 
 
 def sqlite_backup(dest: Path) -> None:

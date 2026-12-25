@@ -347,6 +347,34 @@ test("teacher countdown uses server time, rounds like the pupil clock and stops 
   assert.equal(ctx.controlClock(null), "—");
 });
 
+test("journal upload limits count UTF-8 bytes and only compress full copies", async () => {
+  const { ctx } = teacherPage();
+  ctx.Blob = Blob;
+  const limit = "я".repeat(4_000_000);
+  const exact = await ctx.journalBody(limit, "csv", false);
+  assert.equal(exact.type, "text/csv");
+  assert.equal(exact.size, 8_000_000);
+  await assert.rejects(ctx.journalBody(limit + "1", "json", false), /Список попыток/);
+  await assert.rejects(ctx.journalBody(limit + "1", "json", true), /Обновите браузер/);
+  await assert.rejects(ctx.journalBody(limit.repeat(4) + "1", "json", true), /32 МБ/);
+  Object.assign(ctx, { CompressionStream, Response });
+  const body = await ctx.journalBody(limit + "1", "json", true);
+  assert.equal(body.type, "application/gzip");
+  assert.equal(require("node:zlib").gunzipSync(new Uint8Array(await body.arrayBuffer())).toString(), limit + "1");
+});
+
+test("a prepared backup never reaches another teacher session", async () => {
+  const { ctx } = teacherPage();
+  let release, sent = false;
+  ctx.journalBody = () => new Promise(resolve => { release = resolve; });
+  ctx.fetch = () => { sent = true; };
+  const attempt = ctx.uploadJournal("{}", "json", {}, 0);
+  ctx.clearTeacherState();
+  release(new Blob(["{}"]));
+  assert.equal(await attempt, undefined);
+  assert.equal(sent, false);
+});
+
 test("teacher logout immediately clears private work and waits for a confirmed retry", async () => {
   const { ctx, nodes } = teacherPage();
   nodes.attempt.innerHTML = "paper";
