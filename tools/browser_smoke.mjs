@@ -12,12 +12,14 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "checker-browser-"));
 const children = [];
+let closing = false;
 const chrome = process.env.CHROME_BIN || [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
 ].find(existsSync);
 
 async function startServer(name) {
+  if (closing) throw Error("Browser test is ending");
   const program = `
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
@@ -77,7 +79,8 @@ server.serve_forever()
     cwd: root,
     env: {
       PATH: process.env.PATH, CHECKER_ENV: "test", CHECKER_RUNNER: "local",
-      CHECKER_DB: join(temp, name + ".sqlite3"), TEACHER_PIN: "test-teacher-pin",
+      // The switch for practice is stored beside the database.
+      CHECKER_DB: join(mkdtempSync(join(temp, name + "-")), "journal.sqlite3"), TEACHER_PIN: "test-teacher-pin",
       CHECKER_CONTROL_SECONDS: name === "deadline" ? "5" : "",
       CONTROL_MAIL_ENABLE_IN_TEST: "0", PYTHONUTF8: "1",
     },
@@ -98,7 +101,7 @@ function launchChrome() {
   if (!chrome) throw Error("Set CHROME_BIN to a Chrome or Chromium executable.");
   const browser = spawn(chrome, [
     "--headless", "--no-first-run", "--disable-background-networking", "--disable-sync",
-    "--no-default-browser-check", "--remote-debugging-pipe", "--user-data-dir=" + join(temp, "profile"),
+    "--no-default-browser-check", "--remote-debugging-pipe", "--user-data-dir=" + mkdtempSync(join(temp, "profile-")),
     "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   children.push(browser);
@@ -1475,7 +1478,8 @@ async function checkRevocation(send, site) {
   await student.until('editor.getValue().includes("87654321")');
   console.log("ok  remote password change, offline return, revoked session and original draft after fresh login");
 
-  const restoring = await openTab(send, await profile());
+  const restoreProfile = await profile();
+  const restoring = await openTab(send, restoreProfile);
   await restoring.visit(site + "/teacher");
   await login(restoring);
   const upload = await downloadJournal(restoring);
@@ -1488,13 +1492,19 @@ async function checkRevocation(send, site) {
   await teacher.call("Page.bringToFront");
   await teacher.until('!document.hidden && !loginForm.hidden && !loginPanel.classList.contains("hidden") && board.classList.contains("hidden")');
   assert(await teacher.js('!accountsCache.length && !accountList.textContent && !grid.textContent'));
+  for (const browserContextId of [studentProfile, teacherProfile, restoreProfile]) {
+    await send("Target.disposeBrowserContext", { browserContextId });
+  }
   console.log("ok  remote restore ends the teacher session even with automatic refresh disabled");
 }
 
-async function checkPractice(send, site) {
+async function checkPractice(send, site, otherSite) {
   // Model visible windows on different computers, even in headless Chrome.
+  const profiles = [];
   const tab = async () => {
-    const page = await openTab(send, (await send("Target.createBrowserContext")).browserContextId);
+    const profile = (await send("Target.createBrowserContext")).browserContextId;
+    profiles.push(profile);
+    const page = await openTab(send, profile);
     await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
     return page;
   };
@@ -1559,6 +1569,8 @@ async function checkPractice(send, site) {
     assert.equal(await page.js('!!document.querySelector("#main").offsetWidth'), open);
   }
   await toggle(false);
+  const independent = await fetch(otherSite + "/api/site");
+  assert.equal((await independent.json()).practice, true, "unrelated classroom must stay open");
   await teacher.js("window.fetch = realFetch; releaseSummary()");
   await teacher.until("!boardRefresh.disabled");
   assert.equal(await teacher.js("practiceToggle.dataset.open"), "0");
@@ -1630,6 +1642,7 @@ async function checkPractice(send, site) {
   assert(await student.js('testPaper.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
   await student.js('window.dispatchEvent(new Event("online"))');
   await student.until('assistAllowed() && els.practiceLock.hidden && editor.getValue() === "print(39)"');
+  for (const browserContextId of profiles) await send("Target.disposeBrowserContext", { browserContextId });
   console.log("ok  out-of-tab assessment locks help without a tutor request and preserves edits");
 }
 
@@ -2043,6 +2056,7 @@ async function checkConcurrentHandIn(send, site) {
   assert.deepEqual(await first.js(shown), await second.js(shown));
   assert(await first.js('document.querySelector("#local-draft pre")?.textContent.includes("print(13)")'));
   assert(await second.js('els.localDraftLink.hidden && !document.getElementById("local-draft")'));
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
   console.log("ok  a late hand-in displays the accepted code, input and answer on both tabs");
 }
 
@@ -2153,7 +2167,7 @@ async function checkExamTabs(send) {
   await send("Target.disposeBrowserContext", { browserContextId: profile });
 }
 
-async function run() {
+async function checkClassroom() {
   const source = await startServer("source");
   const target = await startServer("target");
   const send = launchChrome();
@@ -2181,15 +2195,25 @@ async function run() {
   const merged = await startServer("merge");
   await mergeClassrooms(teacher, accounts, merged, id);
   await checkRevocation(send, merged);
-  await checkPractice(send, merged);
+  await checkPractice(send, merged, source);
   await checkConcurrentHandIn(send, source);
-  await checkPaperTabs(send);
   await checkLostVerdict(send, target);
+}
+
+async function checkAssessments() {
+  const send = launchChrome();
+  await checkExpiredDraft(send);
+  await checkPaperTabs(send);
   await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkTeacherOutput(send);
   await checkLargeCopy(await openTab(send));
-  await checkExpiredDraft(send);
+}
+
+async function run() {
+  // The deadline checks wait through the real grace period. A separate
+  // browser keeps their focus, downloads and sessions independent.
+  await Promise.all([checkClassroom(), checkAssessments()]);
 }
 
 let timer;
@@ -2198,6 +2222,7 @@ try {
     timer = setTimeout(() => reject(Error("Browser test exceeded 120 seconds")), 120000);
   })]);
 } finally {
+  closing = true;
   clearTimeout(timer);
   for (const child of children.reverse()) {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
