@@ -33,6 +33,7 @@ const els = {
   examStatus: document.getElementById("exam-status"),
   examExit: document.getElementById("exam-exit"),
   examSkip: document.getElementById("exam-skip"),
+  examDownload: document.getElementById("exam-download"),
   startExam: document.getElementById("start-exam"),
   repeatErrors: document.getElementById("repeat-errors"),
   onboard: document.getElementById("onboard"),
@@ -92,6 +93,7 @@ let examId = null;
 let examSolved = new Set();
 const aliases = new Map();
 let examMode = false;
+let examClosed = false;
 let examTopic = "";
 let examIds = [];
 let examSkip = new Set();
@@ -116,8 +118,8 @@ const assessmentChannel = typeof BroadcastChannel === "function" ? new Broadcast
 // Keep practice tabs in sync. The signal carries no answers or decision about access.
 // Reload the card from the server so overlapping assessments still lock assistance.
 if (assessmentChannel) assessmentChannel.onmessage = ({ data }) => {
-  if (!studentId || data !== studentId || !currentId || examMode || practicePaused) return;
-  applyAssistPolicy({ practice_assist: false });
+  if (!studentId || data !== studentId || !currentId || practicePaused) return;
+  if (!examMode) applyAssistPolicy({ practice_assist: false });
   checkPractice();
 };
 
@@ -478,15 +480,18 @@ function renderOnboard() {
 }
 
 function applyExam(exam) {
-  if (!exam || exam.status !== "live") return false;
+  if (!Number.isSafeInteger(exam?.id) || exam.status !== "live" || !exam.topic ||
+      !Array.isArray(exam.problem_ids) || !exam.problem_ids.length ||
+      !Array.isArray(exam.solved_ids) || !Array.isArray(exam.skipped_ids)) return false;
   examMode = true;
+  examClosed = false;
   examId = exam.id;
-  examSolved = new Set(exam.solved_ids || []);
+  examSolved = new Set(exam.solved_ids);
   examTopic = exam.topic;
   topicFilter = exam.topic;
   archivedExamItems = new Map((exam.archived_problems || []).map(item => [item.id, item]));
-  examIds = Array.isArray(exam.problem_ids) ? exam.problem_ids : [];
-  examSkip = new Set(Array.isArray(exam.skipped_ids) ? exam.skipped_ids : []);
+  examIds = exam.problem_ids;
+  examSkip = new Set(exam.skipped_ids);
   examCache = null;
   renderLearningProgress();
   return true;
@@ -497,6 +502,7 @@ async function pingExam(action, extra) {
   try {
     const response = await fetch("/api/exam", {
       method: "POST",
+      signal: window.AbortSignal?.timeout?.(10000),
       headers: csrfHeaders(),
       body: JSON.stringify(Object.assign({ action, topic: examTopic, exam_id: examId }, extra || {})),
     });
@@ -511,6 +517,33 @@ function examComplete() {
   return examMode && examIds.length > 0 && examIds.every((id) => examSolved.has(id));
 }
 
+function validExamProgress(exam) {
+  return examMode && exam?.id === examId && ["live", "done", "left"].includes(exam.status)
+    && [exam.solved_ids, exam.skipped_ids].every(ids => Array.isArray(ids) && ids.every(id => examIds.includes(id)));
+}
+
+function syncExamProgress(exam) {
+  if (!validExamProgress(exam) || examClosed) return;
+  // Replies can arrive out of order. In one sitting only a successful
+  // submission removes a skip, and a solved problem stays solved.
+  const before = [examSolved.size, examSkip.size];
+  for (const id of exam.solved_ids) {
+    examSolved.add(id);
+    solvedIds.add(aliases.get(id) || id);
+    examSkip.delete(id);
+  }
+  for (const id of exam.skipped_ids) if (!examSolved.has(id)) examSkip.add(id);
+  examClosed = exam.status !== "live" || examComplete();
+  if (!examClosed && before[0] === examSolved.size && before[1] === examSkip.size) return;
+  if (examClosed) {
+    els.run.disabled = true;
+    els.result.querySelector("[data-retry-check]")?.remove();
+  }
+  renderList();
+  const footer = els.result.querySelector("[data-exam-footer]");
+  if (footer && lastCheck) footer.innerHTML = examFooter(lastCheck);
+}
+
 function renderExamBar() {
   if (!els.examBar) return;
   if (!examMode) {
@@ -522,18 +555,22 @@ function renderExamBar() {
   document.body.classList.add("exam-on");
   const { items, done } = examCounts();
   const idx = items.findIndex((item) => item.id === currentId);
-  if (els.startExam) els.startExam.textContent = examComplete() ? "Зачёт сдан" : "Идёт зачёт";
+  if (els.startExam) els.startExam.textContent = examComplete() ? "Зачёт сдан" : examClosed ? "Зачёт завершён" : "Идёт зачёт";
   if (els.examHeading) els.examHeading.textContent = examTopic;
-  els.examSkip.disabled = examSolved.has(currentId) || done === items.length;
-  els.examExit.textContent = done === items.length ? "К тренировкам" : "Выйти из зачёта";
+  els.examSkip.disabled = examClosed || examSolved.has(currentId);
+  els.examSkip.hidden = examClosed;
+  els.examDownload.hidden = !examClosed;
+  els.examDownload.disabled = currentProblem?.id !== currentId;
+  els.examExit.textContent = examClosed ? "К тренировкам" : "Выйти из зачёта";
   if (els.examStatus) {
-    els.examStatus.textContent = items.length && done === items.length
-      ? `Зачёт закрыт: сдано ${done} из ${items.length}`
+    els.examStatus.textContent = examClosed
+      ? `${examComplete() ? "Зачёт сдан" : "Зачёт завершён в другой вкладке или на другом устройстве"} · ${done} из ${items.length}`
       : `Задача ${idx >= 0 ? idx + 1 : "—"} из ${items.length} · сдано ${done} · пропущено ${examSkip.size}`;
   }
 }
 
 async function startExam() {
+  if (examMode || els.startExam.disabled) return;
   try {
     if (!await ensureSession()) {
       markNameState();
@@ -553,7 +590,9 @@ async function startExam() {
     return;
   }
   persistCode();
+  els.startExam.disabled = true;
   const exam = await pingExam("start", { topic });
+  els.startExam.disabled = false;
   if (!exam || !applyExam(exam)) {
     setResultOpen(true);
     els.result.innerHTML = `<div class="banner warn">Не удалось начать зачёт. Обнови страницу.</div>`;
@@ -562,12 +601,10 @@ async function startExam() {
   assessmentChannel?.postMessage(studentId);
   currentId = null;
   catalogToggle.setAttribute("aria-expanded", "false");
-  renderCoach(topic);
+  renderCoach(exam.topic);
   renderChips();
   renderList();
-  const solved = solvedSet();
-  const items = examProblems();
-  const next = items.find((item) => !solved.has(item.id) && !examSkip.has(item.id)) || items[0];
+  const next = nextUnsolvedItem() || examProblems()[0];
   if (next) openProblem(next.id, true);
   renderExamBar();
   renderOnboard();
@@ -576,16 +613,27 @@ async function startExam() {
 
 async function stopExam() {
   if (!examMode) return;
-  const { items, done } = examCounts();
-  if (done !== items.length && !await pingExam("leave")) {
-    els.examStatus.textContent = "Не удалось выйти из зачёта. Обнови страницу.";
-    return;
+  const leaving = examId;
+  if (!examClosed) {
+    const reply = await pingExam("leave");
+    if (leaving !== examId) return;
+    if (!validExamProgress(reply) || reply.status !== "left") {
+      await checkPractice();
+      if (leaving !== examId) return;
+      if (!examClosed) {
+        els.examStatus.textContent = "Не удалось подтвердить выход. Попробуй ещё раз.";
+        return;
+      }
+    } else {
+      syncExamProgress(reply);
+    }
   }
   assessmentChannel?.postMessage(studentId);
   persistCode();
   const nextId = aliases.get(currentId) || currentId;
   currentId = null;
   examMode = false;
+  examClosed = false;
   examId = null;
   examTopic = "";
   examIds = [];
@@ -593,31 +641,39 @@ async function stopExam() {
   examSkip.clear();
   examCache = null;
   renderChips();
+  renderExamBar();
   renderLearningProgress();
   renderOnboard();
   if (nextId) await openProblem(nextId, true);
   syncAssistVisibility();
+  // The other tab may have submitted attempts that this editor never saw.
+  const generation = checkGeneration;
+  try {
+    const response = await fetch("/api/student/me", { cache: "no-store", signal: window.AbortSignal?.timeout?.(6000) });
+    const me = response.ok && await response.json();
+    if (me?.student_id === studentId && me.progress && generation === checkGeneration && !examMode && !checkController) {
+      applyProgress(me.progress);
+      renderList();
+    }
+  } catch { /* The locally confirmed solves remain visible while offline. */ }
 }
 
 async function skipExamTask() {
-  if (!examMode || !currentId || examSolved.has(currentId)) return;
+  if (!examMode || examClosed || !currentId || examSolved.has(currentId)) return;
+  const sitting = examId;
   const previous = currentId;
   const updated = await pingExam("skip", { problem_id: previous });
-  if (!examMode || previous !== currentId) return;
-  if (!updated || updated.id !== examId) {
-    els.examStatus.textContent = "Не удалось пропустить задачу. Попробуй ещё раз.";
+  if (sitting !== examId || examClosed) return;
+  if (!validExamProgress(updated)) {
+    await checkPractice();
+    if (sitting === examId && !examClosed && previous === currentId && !examSkip.has(previous)) {
+      els.examStatus.textContent = "Не удалось пропустить задачу. Попробуй ещё раз.";
+    }
     return;
   }
-  examSkip = new Set(updated.skipped_ids);
-  const solved = solvedSet();
-  const items = examProblems();
-  const later = items.slice(items.findIndex((item) => item.id === currentId) + 1);
-  const next = later.find((item) => !solved.has(item.id) && !examSkip.has(item.id))
-    || items.find((item) => !solved.has(item.id) && !examSkip.has(item.id) && item.id !== currentId)
-    || later[0];
-  if (next) openProblem(next.id, true);
-  renderList();
-  renderExamBar();
+  syncExamProgress(updated);
+  assessmentChannel?.postMessage(studentId);
+  if (previous === currentId && !examClosed && !examSolved.has(previous)) openNextUnsolved();
 }
 
 
@@ -809,12 +865,11 @@ async function boot() {
     ? fromHash
     : (!examMode && problems.some(item => item.id === savedTask) ? savedTask : filteredProblems()[0]?.id || problems[0]?.id);
   if (examMode) {
-    const solved = solvedSet();
     const items = examProblems();
     const hashOk = fromHash && items.some((item) => item.id === fromHash);
     start = hashOk
       ? fromHash
-      : (items.find((item) => !solved.has(item.id)) || items[0] || {}).id || start;
+      : (nextUnsolvedItem() || items[0] || {}).id || start;
   }
   if (start) {
     await openProblem(start, false);
@@ -936,6 +991,7 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     const problem = loadedProblem || await fetchProblem(id);
     if (gen !== openGen) return;
     currentProblem = problem;
+    if (examMode) renderExamBar();
     els.level.innerHTML = `<span class="difficulty" data-level="${escapeAttr(problem.level)}">${escapeHtml(problem.level)}</span><span>${escapeHtml(problem.topic)}</span>`;
     renderCoach(problem.topic);
     if (problem.archived) {
@@ -1034,8 +1090,8 @@ async function openProblem(id, updateHash, loadedProblem = null) {
       finally { loadingDraft = false; }
     }
     lockPendingEditor(false);
-    els.run.disabled = examComplete();
-    const awaiting = studentId && !examComplete() && pendingCheck(id, getCode());
+    els.run.disabled = examClosed;
+    const awaiting = studentId && !examClosed && pendingCheck(id, getCode());
     const previous = awaiting || (!examMode && !assistAllowed()) ? null : loadResult(id);
     if (awaiting) {
       showCheckRetry("Результат ещё не получен. Повтори проверку. Если ответ уже в журнале, лишняя попытка не добавится.");
@@ -1108,8 +1164,7 @@ function checkConfirmed(data, submission, exam) {
       data.total < 1 || data.passed < 0 || data.passed > data.total) return false;
   if (data.status !== "ok") return data.passed < data.total;
   if (data.passed !== data.total) return false;
-  return !exam || (data.exam?.id === exam && Array.isArray(data.exam.solved_ids) &&
-    Array.isArray(data.exam.skipped_ids) && ["live", "done"].includes(data.exam.status));
+  return !exam || (examId === exam && validExamProgress(data.exam) && data.exam.solved_ids.includes(currentId));
 }
 
 function showCheckRetry(message) {
@@ -1139,7 +1194,7 @@ async function check() {
     els.result.innerHTML = `<div class="banner warn">${escapeHtml(error.message)}</div>`;
     return;
   }
-  if (requestGeneration !== checkGeneration) return;
+  if (requestGeneration !== checkGeneration || examClosed) return;
   const submittedCode = getCode();
   cancelTutorRequest();
   els.run.disabled = true;
@@ -1166,6 +1221,7 @@ async function check() {
     const key = pendingCheckKey(currentId);
     if (!response.ok) {
       if (data?.submission_conflict) sessionCache.removeItem(key);
+      if (data?.exam_changed) await checkPractice();
       throw new Error(data?.detail || "Не удалось получить результат проверки.");
     }
     if (!checkConfirmed(data, submission, examId)) {
@@ -1177,9 +1233,8 @@ async function check() {
     if (data.status === "ok") {
       solvedIds.add(aliases.get(currentId) || currentId);
       if (examMode && data.exam?.id === examId) {
-        examSolved = new Set(data.exam.solved_ids);
-        examSkip = new Set(data.exam.skipped_ids);
-        if (data.exam.status === "done") assessmentChannel?.postMessage(studentId);
+        syncExamProgress(data.exam);
+        assessmentChannel?.postMessage(studentId);
       }
       localCache.removeItem(ladderKey());
       renderList();
@@ -1208,6 +1263,11 @@ async function check() {
     if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
+    if (examClosed) {
+      setResultOpen(false);
+      els.result.replaceChildren();
+      return;
+    }
     const message = error.name === "AbortError"
       ? "Проверка заняла слишком много времени или соединение прервалось."
       : error instanceof TypeError ? "Связь прервалась. Повтори запрос, когда соединение восстановится."
@@ -1218,7 +1278,7 @@ async function check() {
     clearTimeout(timeout);
     if (checkController === controller) {
       checkController = null;
-      els.run.disabled = examComplete();
+      els.run.disabled = examClosed;
       els.run.textContent = "Проверить";
     }
   }
@@ -1230,7 +1290,7 @@ function renderResult(data, savedPosition = capturePagePosition()) {
   else els.code.classList.toggle("syntax-mark", data.status === "syntax");
 
   const explain = explanationCard(data);
-  const examBit = examFooter(data);
+  const examBit = examMode ? `<div data-exam-footer>${examFooter(data)}</div>` : examFooter(data);
   const solutionBit = assistAllowed() && data.solution_available
     ? `<button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>`
     : "";
@@ -1526,7 +1586,12 @@ function nextStepLabel() {
 }
 
 function examFooter(data) {
-  const skipBit = examMode
+  if (examClosed) {
+    const { items, done } = examCounts();
+    const status = examComplete() ? "сдан" : "завершён";
+    return `<p>Зачёт ${status} · ${done} из ${items.length}. <button type="button" class="ghost-link" data-exam-exit="1">К тренировкам</button></p>`;
+  }
+  const skipBit = examMode && !examSolved.has(currentId)
     ? ` <button type="button" class="ghost-link" data-exam-skip="1">Пропустить</button>`
     : "";
   const nextLabel = escapeHtml(nextStepLabel());
@@ -1537,10 +1602,6 @@ function examFooter(data) {
     return `<p><button type="button" class="ghost-link" data-next="1">${nextLabel}</button></p>`;
   }
   const { items, done } = examCounts();
-  if (items.length && done >= items.length) {
-    return `<div class="banner ok">Зачёт по теме «${escapeHtml(examTopic)}» закрыт: ${done} из ${items.length}.</div>
-      <p><button type="button" class="ghost-link" data-exam-exit="1">Завершить экзамен</button></p>`;
-  }
   return `<p>В зачёте сдано ${done} из ${items.length}. <button type="button" class="ghost-link" data-next="1">Дальше по теме</button>${skipBit}</p>`;
 }
 
@@ -1876,7 +1937,10 @@ function nextUnsolvedItem() {
   const idx = items.findIndex((item) => item.id === currentId);
   const wanted = (item) => !solved.has(item.id) && (!examMode || !examSkip.has(item.id));
   const later = idx >= 0 ? items.slice(idx + 1) : items;
-  return later.find(wanted) || items.find((item) => wanted(item) && item.id !== currentId) || null;
+  const next = later.find(wanted) || items.find((item) => wanted(item) && item.id !== currentId);
+  if (next || !examMode) return next || null;
+  const deferred = item => !solved.has(item.id) && item.id !== currentId;
+  return later.find(deferred) || items.find(deferred) || null;
 }
 
 function openNextUnsolved() {
@@ -1978,6 +2042,9 @@ if (els.progressRecommendations) {
 if (els.startExam) els.startExam.addEventListener("click", startExam);
 if (els.examExit) els.examExit.addEventListener("click", stopExam);
 if (els.examSkip) els.examSkip.addEventListener("click", skipExamTask);
+if (els.examDownload) els.examDownload.addEventListener("click", () => {
+  if (examClosed && currentProblem?.id === currentId) downloadPythonDraft(getCode());
+});
 if (els.onboardOk) {
   els.onboardOk.addEventListener("click", () => {
     localCache.setItem("onboard", "1");
@@ -2258,6 +2325,7 @@ function updatePractice(data, changed) {
     els.result.replaceChildren();
     return;
   }
+  if (examMode && data.exam) syncExamProgress(data.exam);
   if (changed) {
     if (!problems.length || !currentId) return location.reload();
     if (!currentProblem) return openProblem(currentId, false);
@@ -2521,4 +2589,5 @@ function bindTutorUi() {
 
 bindTutorUi();
 boot();
-const checkPractice = watchPracticePage(editor, updatePractice, () => !!studentId && !examMode);
+const checkPractice = watchPracticePage(editor, updatePractice, () =>
+  examMode && !examClosed ? `?exam_id=${examId}` : studentId && !examMode ? "?assist=1" : "");

@@ -1379,6 +1379,108 @@ async function checkConcurrentHandIn(send, site) {
   console.log("ok  a late hand-in displays the accepted code, input and answer on both tabs");
 }
 
+async function checkExamTabs(send) {
+  const site = await startServer("sitting");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#sum-two");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Учебный зачёт";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('studentId && currentProblem?.id==="sum-two"');
+  await pupil.js("els.startExam.click()");
+  await pupil.until("examMode && currentProblem");
+  const ids = await pupil.js("examIds");
+  const sibling = await openTab(send, profile);
+  await sibling.visit(site + "/");
+  await sibling.until("examMode && currentProblem");
+  await sibling.js('editor.setValue("print(91)")');
+  await pupil.js("els.examSkip.click()");
+  await pupil.until("examSkip.size === 1 && currentProblem?.id === examIds[1]");
+  await sibling.call("Page.bringToFront");
+  await sibling.until('els.examStatus.textContent.includes("пропущено 1")');
+  const teacher = await openTab(send);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  await teacher.js('document.getElementById("tab-now").click()');
+  const board = 'document.getElementById("now-exams").textContent';
+  assert(await teacher.js(`${board}.includes("0/8 · пропущено 1")`));
+  console.log("ok  a skipped exam task is visible in both editors and in the teacher's live board");
+
+  // Test fixtures stay in the local harness. Only the current program is typed in the editor.
+  const solutions = JSON.parse(readFileSync(join(root, "data", "solution_manifest.json"), "utf8"));
+  for (const [index, id] of [...ids.slice(1), ids[0]].entries()) {
+    await pupil.until(`currentProblem?.id === ${JSON.stringify(id)} && !els.run.disabled`);
+    const program = solutions.find(row => row.id === id).source;
+    await pupil.js(`editor.setValue(${JSON.stringify(program)}); els.run.click()`);
+    await pupil.until(`lastCheck?.status === "ok" && examSolved.size === ${index + 1}`);
+    if (index === 0) {
+      await sibling.call("Page.bringToFront");
+      await sibling.until('els.examStatus.textContent.includes("сдано 1")');
+      assert(await sibling.js('editor.getValue() === "print(91)" && !assistAllowed()'));
+    }
+    if (index < 7) await pupil.js('els.result.querySelector("[data-next]").click()');
+  }
+  await sibling.call("Page.bringToFront");
+  await sibling.until('els.examStatus.textContent.includes("8 из 8") && els.run.disabled && els.examSkip.disabled');
+  assert(await sibling.js('!examSkip.size && els.list.querySelectorAll(".solved").length === 8 && editor.getValue() === "print(91)"'));
+  await teacher.js("boardRefresh.click()");
+  await teacher.until(`!boardRefresh.disabled && ${board}.includes("8/8 · сдан")`);
+  await teacher.js('document.querySelector("#now-exams [data-student-card]").click()');
+  assert.equal(await teacher.js('attemptBox.querySelectorAll(".student-task-list .ok").length'), 8);
+  await teacher.js('attemptBox.querySelector("[data-close-drawer]").click()');
+  console.log("ok  next returns to an outstanding skip, 8/8 closes both tabs and preserves the other draft");
+
+  // Retake the topic, lose the leave response and recover without a second write.
+  await pupil.js("els.examExit.click()");
+  await pupil.until('!examMode && currentProblem && !els.startExam.disabled');
+  await pupil.js("els.startExam.click()");
+  await pupil.until('examMode && currentProblem && !examSolved.size');
+  await sibling.js("els.examExit.click()");
+  await sibling.until("!examMode && currentProblem && !assistAllowed()");
+  await sibling.js("els.startExam.click()");
+  await sibling.until('examMode && currentProblem');
+  assert.equal(await pupil.js("examId"), await sibling.js("examId"));
+  await sibling.js('editor.setValue("print(301)")');
+  await pupil.call("Page.bringToFront");
+  await pupil.js(`
+    window.leaves = 0;
+    window.realFetch = fetch;
+    window.fetch = async (url, opts) => {
+      const response = await realFetch(url, opts);
+      if (url === "/api/exam" && JSON.parse(opts.body).action === "leave") {
+        leaves++;
+        throw TypeError("disconnected");
+      }
+      return response;
+    };
+    els.examExit.click();
+  `);
+  await pupil.until("!examMode && currentProblem && assistAllowed()");
+  assert.equal(await pupil.js("leaves"), 1);
+  await sibling.call("Page.bringToFront");
+  await sibling.until('els.examStatus.textContent.includes("в другой вкладке") && els.run.disabled');
+  assert(await sibling.js('editor.getValue() === "print(301)" && els.examExit.textContent === "К тренировкам"'));
+  const downloads = mkdtempSync(join(temp, "exam-draft-"));
+  await sibling.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  assert(await sibling.js('els.examSkip.hidden && !els.examDownload.hidden && !els.examDownload.disabled'));
+  await sibling.js("els.examDownload.click()");
+  const file = join(downloads, "draft.py");
+  for (let i = 0; i < 80 && !existsSync(file); i++) await pause(100);
+  assert.equal(readFileSync(file, "utf8"), "print(301)");
+  await sibling.js("els.examExit.click()");
+  await sibling.until('!examMode && currentProblem && !els.run.disabled && assistAllowed()');
+  await teacher.js("boardRefresh.click()");
+  await teacher.until(`!boardRefresh.disabled && ${board}.includes("0/8 · прерван") && ${board}.includes("8/8 · сдан")`);
+  await teacher.js('boardSearch.value = "Другой ученик"; boardSearch.dispatchEvent(new Event("input"))');
+  assert(!await teacher.js(`${board}.includes("Учебный зачёт")`));
+  console.log("ok  a dropped leave response, retake and remote exit keep the two scores separate");
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -1405,6 +1507,7 @@ async function run() {
   await checkPractice(send, merged);
   await checkConcurrentHandIn(send, source);
   await checkLostVerdict(send, target);
+  await checkExamTabs(send);
   await checkLargeCopy(await openTab(send));
   await checkExpiredDraft(send);
 }

@@ -69,14 +69,14 @@ function watchRemoteSession(url, currentKey, onExpired) {
 }
 
 // Only the server decides access. Other tabs can request a fresh check.
-function watchPractice(update, withAssist = () => false) {
+function watchPractice(update, siteQuery = () => "") {
   let generation = 0;
   async function check() {
     if (document.hidden || window.studentAccount?.closing?.()) return;
     const request = ++generation;
     let data;
     try {
-      const response = await fetch(withAssist() ? "/api/site?assist=1" : "/api/site", {
+      const response = await fetch("/api/site" + siteQuery(), {
         cache: "no-store", signal: window.AbortSignal?.timeout?.(6000),
       });
       data = response.ok && await response.json();
@@ -98,7 +98,7 @@ function watchPractice(update, withAssist = () => false) {
   return check;
 }
 
-function watchPracticePage(editor, update, withAssist) {
+function watchPracticePage(editor, update, siteQuery) {
   const main = document.getElementById("main");
   const notice = document.createElement("section");
   notice.className = "panel login-panel practice-notice";
@@ -129,7 +129,7 @@ function watchPracticePage(editor, update, withAssist) {
       if (data.practice) editor?.refresh();
     }
     update(data, changed);
-  }, withAssist);
+  }, siteQuery);
   retry.onclick = async () => {
     retry.disabled = true;
     status.textContent = "Проверяю доступ…";
@@ -138,6 +138,15 @@ function watchPracticePage(editor, update, withAssist) {
     status.textContent = ok === false ? "Не удалось связаться с сервером. Попробуй ещё раз." : "Тренировка пока закрыта.";
   };
   return check;
+}
+
+function downloadPythonDraft(code) {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([code], { type: "text/plain;charset=utf-8" }));
+  link.href = url;
+  link.download = "draft.py";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // A draft can be open in two editors. Compare with the last version this
@@ -251,12 +260,7 @@ function studentDrafts(warning, replaceCode) {
   for (const box of [notice, warning]) {
     box.querySelector("[data-download-draft]").onclick = () => {
       if (!active?.value || box.hidden) return;
-      const link = document.createElement("a");
-      const url = URL.createObjectURL(new Blob([active.value], { type: "text/plain;charset=utf-8" }));
-      link.href = url;
-      link.download = "draft.py";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadPythonDraft(active.value);
     };
   }
   notice.querySelector("[data-use-draft]").onclick = () => {

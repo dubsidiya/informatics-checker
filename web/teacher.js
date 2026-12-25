@@ -818,7 +818,12 @@ function renderNow() {
   const box = document.getElementById("now");
   if (!box) return;
   const liveControls = ((summary.controls && summary.controls.live) || []).filter((item) => matchesQuery(item.student, "control"));
-  const liveExams = ((summary.exams && summary.exams.live) || []).filter((item) => matchesQuery(item.student));
+  const examQuery = queryText();
+  const matchedIds = queryProblemIds();
+  const examMatches = item => !examQuery || item.student.toLowerCase().includes(examQuery)
+    || item.topic.toLowerCase().includes(examQuery) || item.problem_ids?.some(id => matchedIds?.has(id));
+  const liveExams = (summary.exams?.live || []).filter(examMatches);
+  const recentExams = (summary.exams?.recent || []).filter(item => inPeriod(item.updated) && examMatches(item)).slice(0, 5);
   const stuck = (summary.stuck || []).filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 12);
   const recent = (summary.recent || []).filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 16);
   const views = solutionViews.filter((item) => inPeriod(item.ts) && matchesQuery(item.student, item.problem_id)).slice(0, 10);
@@ -832,11 +837,13 @@ function renderNow() {
     "Сейчас никто не пишет контрольную.",
     (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · осталось ${controlClock(item.deadline)}</li>`,
   );
-  const liveExamHtml = listOrEmpty(
-    liveExams,
-    "Сейчас никто не пишет зачёт.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`,
-  );
+  const examRow = item => {
+    const state = item.status === "left" ? "прерван" : item.solved === item.total && item.total > 0 ? "сдан" : "завершён";
+    const note = item.status === "live"
+      ? (item.skipped ? ` · пропущено ${Number(item.skipped)}` : "")
+      : ` · ${state} · ${ago(item.updated)}`;
+    return `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${Number(item.solved)}/${Number(item.total)}${note}</li>`;
+  };
   const stuckHtml = listOrEmpty(
     stuck,
     "Нет учеников с тремя и больше неудачами на одной задаче.",
@@ -869,9 +876,10 @@ function renderNow() {
       <h3>Пишут контрольную</h3>
       ${liveControlHtml}
     </article>
-    <article class="classroom-card">
+    <article class="classroom-card" id="now-exams">
       <h3>Пишут зачёт</h3>
-      ${liveExamHtml}
+      ${listOrEmpty(liveExams, "Сейчас никто не пишет зачёт.", examRow)}
+      ${recentExams.length ? `<h4>Последние зачёты</h4><ul>${recentExams.map(examRow).join("")}</ul>` : ""}
     </article>
     <article class="classroom-card">
       <h3>Затихли</h3>

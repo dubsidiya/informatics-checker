@@ -235,7 +235,7 @@ test("a late site response or offline check cannot reopen a closed classroom", a
       pending.push({ url, fail: reject, reply: practice => resolve({ ok: true, json: async () => ({ practice }) }) });
     }),
   };
-  require("node:vm").runInNewContext(storage + "\nwatchPractice(data => observed.push(data.practice), () => true)", ctx);
+  require("node:vm").runInNewContext(storage + "\nwatchPractice(data => observed.push(data.practice), () => '?assist=1')", ctx);
   const first = events.pageshow();
   const second = events.focus();
   assert.equal(pending[0].url, "/api/site?assist=1");
@@ -633,7 +633,8 @@ test("pending check follows the exact code, student, exercise and exam until con
 });
 
 test("practice check needs the right submission, verdict, counters and exam progress", () => {
-  const { checkConfirmed } = practicePage();
+  const ctx = practicePage();
+  const { checkConfirmed } = ctx;
   const key = "a".repeat(32);
   const result = {submission_id: key, attempt_id: 1, status: "ok", message: "ok",
     tries: 1, failed_attempts: 0, passed: 5, total: 5, tests: [], practice_assist: false, solution_available: false};
@@ -643,10 +644,33 @@ test("practice check needs the right submission, verdict, counters and exam prog
     {passed: 4}, {total: NaN}, {submission_id: "b".repeat(32)}, {tests: null}, {practice_assist: undefined}]) {
     assert(!checkConfirmed({...result, ...change}, key, null));
   }
+  require("node:vm").runInNewContext(`
+    examMode = true; examId = 17; examIds = ["sum-two", "sum-1-n"]; currentId = "sum-two";
+  `, ctx);
   assert(!checkConfirmed(result, key, 17));
   result.exam = {id: 17, solved_ids: ["sum-two"], skipped_ids: [], status: "done"};
   assert(checkConfirmed(result, key, 17));
   assert(!checkConfirmed(result, key, 18));
+  result.exam.solved_ids = ["sum-1-n"];
+  assert(!checkConfirmed(result, key, 17));
+  result.exam.solved_ids = ["sum-two", "other"];
+  assert(!checkConfirmed(result, key, 17));
+});
+
+test("a delayed skip or another sitting cannot undo accepted exam work", () => {
+  const ctx = practicePage();
+  require("node:vm").runInNewContext(`
+    examMode = true; examId = 9; examIds = ["a","b","c"]; currentId = "b";
+    renderList = () => {}; els.result.querySelector = () => null;
+    const sync = (id, status, solved_ids, skipped_ids) => syncExamProgress({id, status, solved_ids, skipped_ids});
+    sync(9, "live", ["b"], ["a"]);
+    sync(9, "live", [], ["b"]);
+    sync(8, "done", ["a","b","c"], []);
+  `, ctx);
+  assert.equal(require("node:vm").runInNewContext(
+    'JSON.stringify([[...examSolved], [...examSkip], examClosed])', ctx), '[["b"],["a"],false]');
+  require("node:vm").runInNewContext('sync(9, "left", ["b"], ["a"]); sync(9, "live", ["a"], [])', ctx);
+  assert.equal(require("node:vm").runInNewContext('examClosed && els.run.disabled && !examSolved.has("a")', ctx), true);
 });
 
 test("table starter and reading help use the same delimiter, file and cell type", () => {
