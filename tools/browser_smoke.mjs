@@ -432,6 +432,15 @@ async function transferJournal(page, source, target) {
     node.querySelector("summary").click();
     return node.open && node.innerText.includes("Задание 21") ? "game" : node.querySelector("a") ? "file" : "plain";
   }).sort()`), ["file", "file", "game", "game", ...Array(6).fill("plain")]);
+  // A wide table behind a fixed drawer can zoom out the entire phone page.
+  for (const width of [320, 390, 768]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: true });
+    await page.until(`innerWidth === ${width} && document.documentElement.scrollWidth <= ${width}
+      && attemptBox.scrollWidth <= attemptBox.clientWidth + 1
+      && [...document.querySelectorAll(".control-board, .control-question")].every(node =>
+        node.scrollWidth <= node.clientWidth + 1)`);
+  }
+  await page.call("Emulation.clearDeviceMetricsOverride", {});
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>
     block.textContent === ("#" + "я".repeat(29978) + "\\nprint(" + i + ")").padEnd(30000, " "))`));
   console.log("ok  backup upload twice, two attempts, all ten programs identical");

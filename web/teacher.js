@@ -867,17 +867,17 @@ function renderControls() {
   const handed = controlRows.filter((item) => item.status === "ok").length;
   const shown = [...controlRows].sort((a, b) => a.percent - b.percent || a.passed - b.passed);
   const liveTable = controlLive.length
-    ? `<table class="board-table control-board">
+    ? `<table class="board-table control-board control-live">
         <thead><tr><th>Ученик</th><th>Начал</th><th>Осталось</th></tr></thead>
         <tbody>${controlLive.map((item) => `<tr>
           <td><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button></td>
-          <td>${when(item.started)}</td>
-          <td>${clockLeft(item.deadline)}</td>
+          <td><span class="control-caption" aria-hidden="true">Начало</span>${when(item.started)}</td>
+          <td><span class="control-caption" aria-hidden="true">Осталось</span>${clockLeft(item.deadline)}</td>
         </tr>`).join("")}</tbody>
       </table>`
     : `<p class="muted">Сейчас никто не пишет контрольную.</p>`;
   const table = shown.length
-    ? `<table class="board-table control-board">
+    ? `<table class="board-table control-board control-submitted">
         <thead><tr><th>Ученик</th><th>Результат</th><th>Балл</th><th>Процент</th><th>Когда</th></tr></thead>
         <tbody>${shown.map((item) => {
           const passed = item.status === "ok";
@@ -907,7 +907,7 @@ function renderControls() {
         <h3>Сданные работы</h3>
         <button type="button" class="ghost-link" data-export-controls="1">Скачать работы</button>
       </div>
-      <p class="muted">${controlRows.length ? `Сдали ${handed} из ${controlRows.length}.` : "В этом срезе работ нет."} Рядом с ответом ученика стоит верный.</p>
+      ${controlRows.length ? `<p class="muted">С зачётом — ${handed} из ${controlRows.length}. Нажмите на имя, чтобы посмотреть ответы и код.</p>` : ""}
       ${table}
       ${missList ? `<h3>Где ошиблись</h3>${missList}` : ""}
     </article>
@@ -1125,13 +1125,13 @@ function controlReviewHtml(group) {
     : `<p class="muted">В редакторе кода не было.</p>`;
   const lines = group.rows.map(entry => {
     const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
-    const label = entry.archived ? "верный ответ" : "ответ в текущем банке";
+    const label = entry.archived ? "Верный ответ" : "Ответ в текущем банке";
     const right = entry.expected
-      ? ` · <span class="control-right">${label} — ${escapeHtml(entry.expected)}</span>`
+      ? `<span class="control-right">${label} — ${escapeHtml(entry.expected)}</span>`
       : "";
-    const part = entry.part ? `№ ${escapeHtml(entry.part)} · ` : "";
+    const part = entry.part ? `№ ${escapeHtml(entry.part)}` : "";
     const answer = String(entry.answer ?? "").trim() || "пусто";
-    return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}ответ ученика — ${escapeHtml(answer)}${right} · ${mark}</p>`;
+    return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}<span>Ответ ученика — ${escapeHtml(answer)} · ${mark}</span>${right}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
     <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question, group.rows[0].archived)}${lines}${code}
@@ -1204,10 +1204,10 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       <div class="banner ${item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad"}">
         ${escapeHtml(item.message)}
       </div>
-      <p class="muted">${when(item.ts)} · ${ago(item.ts)} · ${isControl ? "верно" : "тесты"} ${item.passed} / ${item.total}</p>
+      <p class="muted">${when(item.ts)} · ${ago(item.ts)}${isControl ? "" : ` · тесты ${item.passed} / ${item.total}`}</p>
       ${isControl ? "" : explanationHtml}
-      <h3>История попыток</h3>
-      <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>
+      ${isControl && history?.length <= 1 ? "" : `<h3>История попыток</h3>
+      <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>`}
       <div class="editor-actions spacing">
         <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
       </div>

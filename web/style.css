@@ -698,22 +698,22 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .control-board td.ok, .control-review li.ok { color: var(--ok); font-weight: 700; }
 .control-board td.bad, .control-review li.bad { color: var(--bad); font-weight: 700; }
 .control-review { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.control-review li { padding: 8px 10px; border-radius: 10px; background: var(--surface-soft); font-weight: 500; }
+.control-review li { padding: 13px 15px; border-radius: 10px; background: var(--surface-soft); font-weight: 500; }
 .control-review li p { margin: 4px 0 0; font-weight: 600; }
 .control-review .control-right { color: var(--ok); }
 .control-review .control-answer.ok { color: var(--ok); }
-.control-review .control-answer { overflow-wrap: anywhere; }
+.control-review li .control-answer { display: flex; flex-wrap: wrap; gap: 2px 12px; overflow-wrap: anywhere; font-weight: 500; }
 .control-question { margin: 6px 0; color: var(--ink); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
-.control-question summary { width: fit-content; color: var(--accent); cursor: pointer; font-weight: 600; }
+.control-question summary { width: fit-content; padding-block: 4px; color: var(--info); cursor: pointer; font-weight: 600; }
 .control-question summary:hover { text-decoration: underline; }
 .control-question > div { margin-block: 8px; white-space: pre-wrap; }
-.control-question a { display: inline-block; margin-bottom: 6px; color: var(--accent); }
+.control-question a { display: inline-block; margin-bottom: 6px; color: var(--info); }
 .only-wrong .control-review :is(li, .control-answer).ok { display: none; }
 .example-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
 .example-tools button { font-size: 12px; }
-.control-tools { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin: 0 0 8px; }
+.control-tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; margin: 0 0 8px; }
 .control-misses { margin: 8px 0 0; }
-.control-review .snippet { margin: 8px 0 0; max-height: 280px; white-space: pre-wrap; font-weight: 400; }
+.teacher-drawer-panel .control-review .snippet { margin: 10px 0 2px; max-height: 280px; white-space: pre-wrap; font-weight: 400; }
 .classroom-card ul { margin: 0; padding-left: 18px; }
 .classroom-card li { margin: 4px 0; }
 #import-note { margin: 8px 0 0; }
@@ -1682,6 +1682,39 @@ summary { cursor: pointer; }
   #account-create button, .account-reset button { min-height: 42px; }
 }
 .control-review .snippet, .teacher-drawer-panel .snippet { border-radius: 9px; }
+.control-board { min-width: 0; margin-bottom: 16px; }
+.control-board td { vertical-align: middle; }
+.control-board .ghost-link { text-align: left; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.control-caption { display: none; }
+.controls-card .control-tools h3 { margin: 0; }
+.teacher-drawer-panel .control-tools { margin-top: 16px; }
+.teacher-drawer-panel .control-tools h3 { margin: 0; }
+.teacher-drawer-panel .editor-actions { margin-top: 12px; }
+.control-review li > b { color: var(--ink); }
+@media (max-width: 700px) {
+  .control-board, .control-board tbody { display: block; }
+  .control-board thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .control-board tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 5px 12px;
+    align-items: center;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .control-board td { min-width: 0; padding: 0; border: 0; font-size: 14px; }
+  .control-board .ghost-link { min-height: 40px; font-size: 15px; color: var(--info); }
+  .control-submitted td:nth-child(2) { grid-column: 2 / -1; text-align: right; }
+  .control-submitted td:last-child { grid-column: 1; grid-row: 2; font-size: 13px; color: var(--muted); }
+  .control-live tr { grid-template-columns: 1fr 1fr; }
+  .control-live td:first-child { grid-column: 1 / -1; }
+  .control-live td:last-child { text-align: right; }
+  .control-caption { display: block; color: var(--muted); font-size: 13px; }
+  .teacher-drawer-head { flex-wrap: wrap; }
+  .teacher-drawer-panel .ghost-btn, .teacher-drawer-actions .ghost-link,
+  .control-tools .ghost-link, .control-question summary { min-height: 40px; }
+  .control-question summary { padding-block: 9px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   button, .site-nav a, .ghost-link { transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
   .account-dialog[open] { animation: dialog-in .18s ease-out; }
