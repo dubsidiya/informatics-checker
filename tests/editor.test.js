@@ -881,6 +881,84 @@ test("complete imports, aliases and local functions", () => {
   assert.deepEqual(hints("total_sum = 0\nprint(total_s"), ["total_sum"]);
 });
 
+test("EGE 13 imports names without parentheses, then offers the imported constructors as calls", () => {
+  const item = (s, name) => complete(analyze(s), s.length)?.items.find(x => x.name === name);
+  assert.equal(item("from ipaddress import ip_n", "ip_network").kind, "импорт");
+  for (const header of ["from ipaddress import ip_address, ip_network", "from ipaddress import *"]) {
+    assert.equal(item(header + "\nip_n", "ip_network").kind, "функция");
+    assert.equal(item(header + "\nip_a", "ip_address").signature, "address");
+    assert.deepEqual(hints(header + "\nx = ip_network(s, st").slice(0, 2), ["strict=False", "strict=True"]);
+    assert.deepEqual(hints(header + "\nx = ip_network(s, strict=F"), ["False"]);
+  }
+  const alias = "from ipaddress import ip_network as network\nnetwork('192.0.2.10/28', ";
+  assert.equal(callAt(analyze(alias), alias.length).index, 1);
+  assert.equal(item(alias + "st", "strict=False").kind, "аргумент");
+  assert.equal(item("import ipaddress as ips\nips.IPv4N", "IPv4Network").signature, "address, strict=True");
+  assert(!hints("x = input('ip', st").includes("strict=False"));
+});
+
+test("network attributes, methods, masks and address loops use their actual type", () => {
+  const start = "import ipaddress as ips\nсеть = ips.ip_network('192.0.2.10/28', strict=False)\n";
+  const list = complete(analyze(start + "сеть."), start.length + 5).items;
+  for (const name of ["network_address", "netmask", "hostmask", "prefixlen", "num_addresses", "broadcast_address"]) {
+    assert.equal(list.find(x => x.name === name)?.kind, "свойство");
+  }
+  assert.equal(list.find(x => x.name === "hosts").kind, "метод");
+  assert.deepEqual(hints(start + "сеть.host"), ["hosts", "hostmask"]);
+  assert(!list.some(x => x.name === "append"));
+  assert.deepEqual(hints("from ipaddress import ip_network as make\nmake(s).bro"), ["broadcast_address"]);
+  assert.deepEqual(hints(start + "сеть.num_addresses.bit_"), ["bit_count", "bit_length"]);
+  assert.deepEqual(hints(start + "сеть.netmask.p"), ["packed"]);
+  assert.deepEqual(hints(start + "сеть[1].is_pr"), ["is_private"]);
+  assert.deepEqual(hints(start + "list(сеть.hosts())[0].pa"), ["packed"]);
+  assert.deepEqual(hints(start + "next(iter(сеть)).pa"), ["packed"]);
+  assert.deepEqual(hints(start + "for адрес in сеть:\n    адрес.pa"), ["packed"]);
+  assert.deepEqual(hints(start + "for a in сеть.hosts():\n    a.is_g"), ["is_global"]);
+  assert.deepEqual(hints(start + "for n in сеть.subnets():\n    n.netm"), ["netmask"]);
+  assert.deepEqual(hints(start + "for i, addr in enumerate(сеть):\n    addr.co"), ["compressed"]);
+  assert.deepEqual(hints(start + "for ip in сеть:\n    int(ip).bit_c"), ["bit_count"]);
+  assert.deepEqual(hints(start + "bin(int(сеть[0]))[2:].co"), ["count"]);
+  assert.deepEqual(hints("n = IPv4Network(s)\nn = []\nn.ap"), ["append"]);
+  assert.deepEqual(hints("n = ip_network(s)\n# n.ne"), []);
+  assert.deepEqual(hints("ip_network('192.0.2."), []);
+});
+
+test("editing a previous line or a comprehension keeps the appropriate IP binding", () => {
+  const atCursor = (s) => complete(analyze(s.replace("|", "")), s.indexOf("|"), [], true).items.map(x => x.name);
+  const base = "net = ip_network(address, strict=False)\n";
+  assert.deepEqual(atCursor(base + "print(net.netm|)\nnet = []"), ["netmask"]);
+  assert.deepEqual(atCursor(base + "for addr in net:\n    addr = addr.pa|"), ["packed"]);
+  assert.deepEqual(atCursor(base + "a = [addr.is_pr| for addr in net]"), ["is_private"]);
+  assert.deepEqual(atCursor(base + "a = []\nsum(a.co| for a in net.hosts())"), ["compressed"]);
+  assert.deepEqual(hints(base + "a = []\nsum(a.is_private for a in net.hosts())\na.ap"), ["append"]);
+  assert.deepEqual(atCursor("ip_network(s, |)"), ["strict=False", "strict=True"]);
+  assert.deepEqual(atCursor("ip_network(s, strict=|)"), ["False", "True"]);
+  assert(!atCursor("ip_network(s, st|rict=True)").includes("strict=False"));
+});
+
+test("every published EGE 13 reference can complete its attributes at the dot", () => {
+  const ids = new Set(require("../data/ege_bank.json")["13"]);
+  const solutions = require("../data/solution_manifest.json").filter(x => ids.has(x.id));
+  assert.equal(solutions.length, ids.size);
+  let properties = 0;
+  for (const { id, source } of solutions) {
+    const parsed = analyze(source);
+    parsed.tree.iterate({ enter(cursor) {
+      if (cursor.name !== "PropertyName") return;
+      const property = source.slice(cursor.from, cursor.to);
+      const owner = cursor.node.parent;
+      const called = owner.parent.name === "CallExpression" && owner.parent.firstChild.to === cursor.to;
+      for (const context of [parsed, analyze(source.slice(0, cursor.from))]) {
+        const found = complete(context, cursor.from)?.items.find(entry => entry.name === property);
+        assert.ok(found, id + " ." + property);
+        assert.equal(["функция", "метод"].includes(found.kind), called, id + " ." + property);
+      }
+      properties++;
+    } });
+  }
+  assert(properties >= ids.size);
+});
+
 test("do not offer completions in strings or comments, or overwrite a full keyword", () => {
   for (const text of ["# pri", "msg = 'pri", "print('x.y", "for", "int", "if"]) assert.deepEqual(hints(text), []);
   assert.deepEqual(hints("open('17", ["17.txt", "4.txt"]), ["17.txt"]);

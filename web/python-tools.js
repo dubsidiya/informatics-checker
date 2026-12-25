@@ -2,11 +2,11 @@
 const PythonTools = (() => {
   const { parser } = typeof module === "object" ? require("./vendor/lezer-python/parser.min.js") : PythonGrammar;
   const modules = new Map(Object.entries({
-    math: "ceil floor factorial gcd lcm isqrt sqrt pow log log2 log10 prod dist hypot sin cos tan radians degrees fabs inf pi e",
+    math: "ceil floor factorial comb gcd lcm isqrt sqrt pow log log2 log10 prod dist hypot sin cos tan radians degrees fabs inf pi e",
     itertools: "product permutations combinations combinations_with_replacement accumulate chain groupby repeat count cycle islice pairwise",
     functools: "lru_cache cache reduce partial",
     collections: "Counter defaultdict deque namedtuple",
-    ipaddress: "ip_address ip_network ip_interface IPv4Address IPv4Network",
+    ipaddress: "ip_address ip_network ip_interface IPv4Address IPv4Network IPv4Interface IPv6Address IPv6Network IPv6Interface",
     string: "ascii_letters ascii_uppercase ascii_lowercase digits hexdigits punctuation whitespace",
     re: "findall finditer fullmatch match search sub split compile escape",
     random: "choice choices randint random randrange sample shuffle",
@@ -41,6 +41,9 @@ const PythonTools = (() => {
     count: "value", index: "value", sort: "key=None, reverse=False", add: "value", get: "key, default=None",
     read: "size=-1", readline: "size=-1", readlines: "hint=-1", ip_network: "address, strict=True",
     ip_address: "address", sqrt: "x", gcd: "*integers", log: "x, base", isqrt: "n",
+    ip_interface: "address", comb: "n, k", bin: "number", format: "value, format_spec=''",
+    hosts: "", subnets: "prefixlen_diff=1, new_prefix=None", supernet: "prefixlen_diff=1, new_prefix=None",
+    overlaps: "other", subnet_of: "other", supernet_of: "other", address_exclude: "other", compare_networks: "other",
     list: "iterable=()", set: "iterable=()", tuple: "iterable=()", dict: "**kwargs",
   }));
   const literalTypes = new Map(Object.entries({
@@ -52,21 +55,115 @@ const PythonTools = (() => {
     input: "str", read: "str", readline: "str", strip: "str", rstrip: "str", lstrip: "str", lower: "str", upper: "str",
     replace: "str", join: "str", split: "list", splitlines: "list", readlines: "list", sorted: "list", open: "file",
     Counter: "dict", defaultdict: "dict", len: "int", ord: "int", chr: "str", sum: "int",
+    bin: "str", format: "str", hex: "str", oct: "str", zfill: "str", bit_count: "int", bit_length: "int",
+    ip_network: "network", ip_address: "address", ip_interface: "interface",
   }));
+  for (const version of ["IPv4", "IPv6"]) {
+    for (const kind of ["Network", "Address", "Interface"]) {
+      returns.set(version + kind, kind.toLowerCase());
+      signatures.set(version + kind, signatures.get("ip_" + kind.toLowerCase()));
+    }
+  }
+  // Properties are values, not calls. Their types also drive chained suggestions.
+  const commonIP = {
+    compressed: "str", exploded: "str", version: "int", max_prefixlen: "int",
+    is_global: "bool", is_private: "bool", is_link_local: "bool", is_loopback: "bool",
+    is_multicast: "bool", is_reserved: "bool", is_unspecified: "bool",
+  };
+  const maskFields = {
+    netmask: "address", hostmask: "address", with_netmask: "str", with_hostmask: "str", with_prefixlen: "str",
+  };
+  const ipFields = new Map([
+    ["network", { network_address: "address", broadcast_address: "address", num_addresses: "int",
+      prefixlen: "int", ...maskFields, ...commonIP }],
+    ["address", { packed: "bytes", reverse_pointer: "str", ...commonIP }],
+    ["interface", { ip: "address", network: "network", packed: "bytes", reverse_pointer: "str", ...maskFields, ...commonIP }],
+  ]);
+  const networkMethods = new Map(Object.entries({
+    hosts: "addresses", subnets: "networks", supernet: "network", address_exclude: "networks",
+    overlaps: "bool", subnet_of: "bool", supernet_of: "bool", compare_networks: "int",
+  }));
+  const elementTypes = new Map([["network", "address"], ["addresses", "address"], ["networks", "network"]]);
   const wordRE = /[\p{L}\p{N}_]+$/u;
   function text(source, node) {
     return node ? source.slice(node.from, node.to) : "";
   }
-  function infer(source, node, known) {
-    if (!node) return "";
+  function callName(source, node, known) {
+    const name = text(source, node).match(wordRE)?.[0];
+    if (node?.name !== "VariableName") return name;
+    const binding = known.get(name);
+    return binding?.imported || (binding ? "" : name);
+  }
+  function infer(source, node, known, depth = 0) {
+    if (!node || depth > 20) return "";
+    const nested = child => infer(source, child, known, depth + 1);
     if (literalTypes.has(node.name)) return literalTypes.get(node.name);
     if (node.name === "Number") return text(source, node).includes(".") ? "float" : "int";
     if (node.name === "VariableName") return known.get(text(source, node))?.type || "";
+    if (node.name === "ParenthesizedExpression") return nested(node.firstChild.nextSibling);
+    if (node.name === "MemberExpression") {
+      const owner = nested(node.firstChild);
+      if (node.lastChild.name === "Subscript") {
+        if (node.lastChild.getChild("Slice")) return ["str", "list", "tuple"].includes(owner) ? owner : "";
+        if (owner.startsWith("list:") || owner.startsWith("tuple:")) return owner.split(":")[1];
+        return owner === "network" ? "address" : owner === "bytes" ? "int" : owner === "str" ? "str" : "";
+      }
+      const attr = text(source, node.getChild("PropertyName"));
+      const fields = ipFields.get(owner);
+      return fields && Object.hasOwn(fields, attr) ? fields[attr] : "";
+    }
     if (node.name === "CallExpression") {
-      const call = text(source, node.firstChild).match(wordRE)?.[0];
+      const call = callName(source, node.firstChild, known);
+      if (node.firstChild.name === "MemberExpression" && networkMethods.has(call)
+          && nested(node.firstChild.firstChild) === "network") return networkMethods.get(call);
+      if (["next", "iter", "list", "tuple"].includes(call)) {
+        const seq = nested(node.getChild("ArgList")?.firstChild?.nextSibling);
+        const element = elementType(seq);
+        if (element && call === "next") return element;
+        if (element && call === "iter") return element === "address" ? "addresses" : "networks";
+        if (element) return call + ":" + element;
+      }
       return returns.get(call) || (methods.has(call) ? call : "");
     }
     return "";
+  }
+
+  function elementType(type) {
+    return elementTypes.get(type) || type.split(":")[1];
+  }
+  function loopTypes(source, iterable, known) {
+    if (iterable?.name === "CallExpression" && callName(source, iterable.firstChild, known) === "enumerate") {
+      const seq = iterable.getChild("ArgList")?.firstChild?.nextSibling;
+      return ["int", elementType(infer(source, seq, known))];
+    }
+    return [elementType(infer(source, iterable, known))];
+  }
+
+  function namesAt(analysis, node, offset) {
+    // A later reassignment must not change completion on an earlier line.
+    const names = new Map();
+    for (let [name, entry] of analysis.names) {
+      while (entry && (entry.availableAfter ?? entry.at) >= offset) entry = entry.previous;
+      if (entry) names.set(name, entry);
+    }
+    // In a comprehension the variable is usable before its "for". Keep this
+    // binding local to the expression, even if an outer variable has the same name.
+    const scopes = [];
+    for (let p = node; p; p = p.parent) {
+      if (p.name === "ArgList" || p.name.includes("Comprehension")) scopes.push(p);
+    }
+    for (const scope of scopes.reverse()) {
+      for (const loop of scope.getChildren("for")) {
+        const variable = loop.nextSibling;
+        if (variable?.name !== "VariableName" || variable.nextSibling?.name !== "in") continue;
+        const iterable = variable.nextSibling.nextSibling;
+        if (!iterable || (offset >= loop.from && offset <= iterable.to)) continue;
+        const name = text(analysis.source, variable);
+        const [type] = loopTypes(analysis.source, iterable, names);
+        names.set(name, { name, type, at: variable.from, kind: "переменная" });
+      }
+    }
+    return names;
   }
 
   function diagnostic(source, node) {
@@ -102,10 +199,12 @@ const PythonTools = (() => {
     const names = new Map();
     const errors = [];
     let lastError = -1;
-    const add = (node, kind, type = "", signature) => {
+    const add = (node, kind, type = "", signature, imported) => {
       if (node?.name !== "VariableName") return;
       const name = text(source, node);
-      names.set(name, { name, kind, type, at: node.from, signature });
+      // On the right of "addr = addr.packed" the old address is still in scope.
+      const availableAfter = node.parent.name === "AssignStatement" ? node.parent.to : node.from;
+      names.set(name, { name, kind, type, at: node.from, availableAfter, signature, imported, previous: names.get(name) });
     };
     tree.iterate({ enter(cursor) {
       const kind = cursor.name;
@@ -124,16 +223,20 @@ const PythonTools = (() => {
         const op = node.getChild("AssignOp");
         const rhs = op?.nextSibling;
         const annotation = text(source, node.getChild("TypeDef")).match(/:\s*(\w+)/)?.[1];
-        const type = annotation || infer(source, rhs, names);
+        const type = returns.get(annotation) || annotation || infer(source, rhs, names);
         for (const name of node.getChildren("VariableName")) {
           if (op && name.from >= op.from) break;
           add(name, "переменная", node.firstChild.nextSibling?.name === "," ? "" : type);
         }
-      } else if (kind === "ForStatement" || kind === "WithStatement") {
+      } else if (kind === "ForStatement") {
+        const node = cursor.node;
+        const end = node.getChild("in");
+        const types = loopTypes(source, end?.nextSibling, names);
+        const vars = node.getChildren("VariableName").filter(v => !end || v.from < end.from);
+        vars.forEach((v, i) => add(v, "переменная", vars.length === types.length ? types[i] : ""));
+      } else if (kind === "WithStatement") {
         for (let child = cursor.node.firstChild; child; child = child.nextSibling) {
-          if (child.name === "in") break;
-          if (kind === "ForStatement") add(child, "переменная");
-          else if (child.name === "as") add(child.nextSibling, "переменная", infer(source, child.prevSibling, names));
+          if (child.name === "as") add(child.nextSibling, "переменная", infer(source, child.prevSibling, names));
         }
       } else if (kind === "FunctionDefinition" || kind === "ClassDefinition") {
         const node = cursor.node;
@@ -145,11 +248,17 @@ const PythonTools = (() => {
         }
       } else if (kind === "ImportStatement") {
         const node = cursor.node;
+        const from = text(source, node.getChild("from")?.nextSibling);
         for (let part = node.getChild("import")?.nextSibling; part; part = part.nextSibling) {
+          if (part.name === "*" && from === "ipaddress") {
+            for (const name of modules.get(from).split(" ")) {
+              names.set(name, { name, kind: "функция", at: part.from, signature: signatures.get(name), imported: name, previous: names.get(name) });
+            }
+          }
           if (part.name !== "VariableName" || part.prevSibling?.name === "as") continue;
           const name = text(source, part);
           const alias = part.nextSibling?.name === "as" ? part.nextSibling.nextSibling : part;
-          if (node.getChild("from")) add(alias, "импорт", "", signatures.get(name));
+          if (from) add(alias, from === "ipaddress" && signatures.has(name) ? "функция" : "импорт", "", signatures.get(name), name);
           else add(alias, "модуль", name);
         }
       }
@@ -158,7 +267,7 @@ const PythonTools = (() => {
   }
 
   function complete(analysis, offset, files = [], manual = false) {
-    const { source, names, tree } = analysis;
+    const { source, tree } = analysis;
     const left = source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset);
     const file = left.match(/\bopen\(\s*(['"])([^'"]*)$/);
     const prefix = file ? file[2] : left.match(wordRE)?.[0] || "";
@@ -173,6 +282,7 @@ const PythonTools = (() => {
     }
     let node = tree.resolveInner(offset, -1);
     if (node.name === "Comment") return null;
+    const names = namesAt(analysis, node, offset);
     if (file) {
       for (const filename of files) add(filename, "файл");
     } else if (node.name === "String" || node.name === "FormatString" || node.parent?.name === "String") {
@@ -181,13 +291,33 @@ const PythonTools = (() => {
       node = tree.resolveInner(from - 1, 1);
       while (node && node.name !== "MemberExpression") node = node.parent;
       if (!node) return null;
-      const type = infer(source, node.firstChild, names) || text(source, node.firstChild);
+      const owner = text(source, node.firstChild);
+      const rawType = infer(source, node.firstChild, names) || (modules.has(owner) || methods.has(owner) ? owner : "");
+      const type = rawType.split(":")[0];
       if (modules.has(type)) {
         for (const name of modules.get(type).split(" ")) add(name, /^(inf|pi|e|stdin|stdout|ascii_\w+|digits|hexdigits|punctuation|whitespace)$/.test(name) ? "значение" : "функция", type);
+      } else if (ipFields.has(type)) {
+        // "host" should complete the iterator before the rarely used hostmask.
+        if (type === "network" && lower.startsWith("h")) add("hosts", "метод");
+        for (const name of Object.keys(ipFields.get(type))) add(name, "свойство");
+        if (type === "network") for (const name of networkMethods.keys()) add(name, "метод");
+      } else if (["bool", "bytes", "addresses", "networks"].includes(type)) {
+        return null;
       } else {
         for (const name of methods.get(type)?.split(" ") || allMethods) add(name, "метод", methods.has(type) ? type : "");
       }
     } else {
+      const args = node.name === "ArgList" ? node : node.parent;
+      if (args?.name === "ArgList" && returns.get(callName(source, args.prevSibling, names)) === "network"
+          && (manual || prefix) && args.getChildren(",").filter(c => c.from < from).length === 1) {
+        const before = args.childBefore(from);
+        if (before?.name === "," && !/^\w*\s*=/.test(source.slice(offset, args.to))) {
+          for (const value of ["strict=False", "strict=True"]) add(value, "аргумент");
+        } else if (before?.name === "AssignOp" && text(source, before.prevSibling) === "strict") {
+          for (const value of ["False", "True"]) add(value, "слово");
+        }
+        if (items.size) return { from, prefix, items: Array.from(items.values()) };
+      }
       if (!manual && (prefix.length < 2 || /^\d/.test(prefix) || keywords.includes(prefix) || builtins.includes(prefix))) return null;
       const module = left.match(/^\s*from\s+(\w+)\s+import\s+[\w,\s]*$/)?.[1];
       if (module) {
