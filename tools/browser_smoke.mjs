@@ -177,9 +177,15 @@ async function openTab(send, browserContextId) {
     await call("Page.navigate", { url });
     await until(`location.href === ${JSON.stringify(url)} && document.readyState === "complete"`);
   }
-  async function reload() {
+  async function reload(readyInBackground) {
     await js("window.beforeTestReload = true");
     await call("Page.reload");
+    if (readyInBackground) {
+      // Chrome can defer the load event for hidden tabs with external SVGs.
+      // Require the new page to be usable in the background before showing it.
+      await until(`!window.beforeTestReload && document.hidden && document.readyState !== "loading" && (${readyInBackground})`);
+      await call("Page.bringToFront");
+    }
     await until('!window.beforeTestReload && document.readyState === "complete"');
   }
   return { call, js, until, visit, reload };
@@ -2169,11 +2175,12 @@ async function checkPaperTabs(send) {
   await second.js("els.start.click()");
   await second.until("examLive() && tasks.length === 10");
   await remote.js("allowLeave = true");
-  await remote.reload();
+  await remote.reload("tokenKey && !els.start.disabled");
   await remote.until("tokenKey && !els.start.disabled");
   await remote.js("els.start.click()");
   await remote.until("examLive() && tasks.length === 10");
   assert.equal(await remote.js("token"), await second.js("token"));
+  await second.call("Page.bringToFront");
   const last = await second.js("tasks.findIndex(t => !t.parts?.length)");
   await edit(remote, last, 712);
   await edit(second, last, 811);
