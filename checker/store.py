@@ -68,6 +68,22 @@ def init_store() -> None:
             return
         conn = _connect()
         migrate(conn)
+        # Optional archives extend v9 without changing any existing table. A
+        # rollback can still serve the same journal. A later upgrade must
+        # match both owner and token before using a pre-rollback snapshot.
+        with conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS control_variants (
+                    student_id TEXT PRIMARY KEY REFERENCES control_sittings(student_id) ON DELETE CASCADE,
+                    token TEXT NOT NULL, bank_json TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS control_files (
+                    name TEXT NOT NULL, version TEXT NOT NULL, data BLOB NOT NULL,
+                    PRIMARY KEY (name, version)
+                )
+            """)
         _READY_FOR = marker
 
 
@@ -1887,14 +1903,34 @@ def control_editor_open(student_id: str, token: str) -> bool:
         ).fetchone() is not None
 
 
+def control_bank_row(student_id: str, token: str) -> dict | None:
+    """Fetch the definition for autosave/validation without loading large drafts."""
+    init_store()
+    with _LOCK:
+        row = _connect().execute(
+            "SELECT bank_json FROM control_variants WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def control_file_copy(name: str, version: str) -> bytes | None:
+    init_store()
+    with _LOCK:
+        row = _connect().execute(
+            "SELECT data FROM control_files WHERE name = ? AND version = ?", (name, version),
+        ).fetchone()
+    return row[0] if row else None
+
+
 def get_control_sitting(student_id: str) -> dict[str, Any] | None:
     init_store()
     with _LOCK:
         conn = _connect()
         row = conn.execute(
             """
-            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
-            FROM control_sittings WHERE student_id = ?
+            SELECT s.*, v.bank_json FROM control_sittings s
+            LEFT JOIN control_variants v USING(student_id, token) WHERE s.student_id = ?
             """,
             (student_id,),
         ).fetchone()
@@ -1921,8 +1957,8 @@ def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:
         conn = _connect()
         rows = conn.execute(
             """
-            SELECT student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
-            FROM control_sittings
+            SELECT s.*, v.bank_json FROM control_sittings s
+            LEFT JOIN control_variants v USING(student_id, token)
             WHERE finished_at IS NULL AND deadline < ?
             """,
             (cutoff,),
@@ -1932,10 +1968,11 @@ def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:
 
 def save_control_sitting(
     student_id: str, token: str, started: float, deadline: float, client_key: str = "",
-    *, previous_token: str | None = None,
+    *, previous_token: str | None = None, bank: dict, files: dict,
 ) -> bool:
     """Replace only the finished paper that was current when restart was requested."""
     init_store()
+    snapshot = json.dumps(bank, ensure_ascii=False, separators=(",", ":"))
     with _LOCK, _connect() as conn:
         cursor = conn.execute(
             """
@@ -1955,7 +1992,19 @@ def save_control_sitting(
             """,
             (student_id, token, float(started), float(deadline), client_key, previous_token),
         )
-        return bool(cursor.rowcount)
+        if not cursor.rowcount:
+            return False
+        conn.execute(
+            """INSERT INTO control_variants (student_id, token, bank_json) VALUES (?, ?, ?)
+               ON CONFLICT(student_id) DO UPDATE SET token = excluded.token, bank_json = excluded.bank_json""",
+            (student_id, token, snapshot),
+        )
+        for (name, version), data in files.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO control_files (name, version, data) VALUES (?, ?, ?)",
+                (name, version, data),
+            )
+        return True
 
 
 def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> str:

@@ -872,7 +872,7 @@ def _sign(student_id: str, ids: list[str], started: float) -> str:
     return f"{body}.{signature}"
 
 
-def _open_token(token: str, student_id: str) -> tuple[list[str], float]:
+def _open_token(token: str, student_id: str, bank: dict | None = None) -> tuple[list[str], float]:
     if not isinstance(token, str) or "." not in token:
         raise ControlError("Собери вариант заново.")
     body, signature = token.rsplit(".", 1)
@@ -892,25 +892,28 @@ def _open_token(token: str, student_id: str) -> tuple[list[str], float]:
         raise ControlError("Собери вариант заново.") from None
     if payload.get("student_id") != student_id or not isinstance(ids, list):
         raise ControlError("Собери вариант заново.")
-    if len(ids) != VARIANT_SIZE or any(task_id not in BY_ID for task_id in ids):
+    source = BY_ID if bank is None else bank
+    if len(ids) != VARIANT_SIZE or any(not isinstance(key, str) or key not in source for key in ids):
         raise ControlError("Собери вариант заново.")
     if len(set(ids)) != VARIANT_SIZE:
         raise ControlError("Собери вариант заново.")
     return [str(task_id) for task_id in ids], started
 
 
-def _clock(started: float) -> dict:
+def _clock(started: float, deadline: float | None = None) -> dict:
     now = time.time()
-    deadline = started + limit_seconds()
+    if deadline is None:
+        deadline = started + limit_seconds()
     return {
         "now": int(now * 1000),
-        "deadline": int(deadline * 1000),
+        "deadline": round(deadline * 1000),
         "expired": now >= deadline,
     }
 
 
-def clean_progress(payload: dict) -> dict:
+def clean_progress(payload: dict, bank: dict | None = None) -> dict:
     """Keep the original fields or reject the write. Never grade a truncated program."""
+    source = BY_ID if bank is None else bank
     def field(value: object, kind: str = "field") -> str:
         text = str(value) if type(value) in (str, int) else ""
         if len(text) > FIELD_LIMITS[kind]:
@@ -924,10 +927,10 @@ def clean_progress(payload: dict) -> dict:
     drafts_in = payload.get("drafts") if isinstance(payload.get("drafts"), dict) else {}
     answers: dict[str, str | dict[str, str]] = {}
     for key, value in answers_in.items():
-        if key not in BY_ID:
+        if key not in source:
             continue
-        if isinstance(value, list) and BY_ID[key].get("parts"):
-            value = {part["key"]: item for part, item in zip(BY_ID[key]["parts"], value)}
+        if isinstance(value, list) and source[key].get("parts"):
+            value = {part["key"]: item for part, item in zip(source[key]["parts"], value)}
         if isinstance(value, dict):
             answers[str(key)] = {
                 part: field(value.get(part))
@@ -937,7 +940,7 @@ def clean_progress(payload: dict) -> dict:
             answers[str(key)] = field(value)
     drafts: dict[str, dict[str, str]] = {}
     for key, value in drafts_in.items():
-        if key not in BY_ID or not isinstance(value, dict):
+        if key not in source or not isinstance(value, dict):
             continue
         code = value.get("code") if isinstance(value.get("code"), str) else ""
         stdin = value.get("stdin") if isinstance(value.get("stdin"), str) else ""
@@ -968,12 +971,13 @@ def progress_is_stale(previous: object, incoming: dict) -> bool:
     return isinstance(old, int) and old > incoming["savedAt"]
 
 
-def submission_for_grade(saved: dict, body: dict, deadline: float, now: float) -> tuple[dict, dict]:
+def submission_for_grade(saved: dict, body: dict, deadline: float, now: float,
+                         bank: dict | None = None) -> tuple[dict, dict]:
     """Keep the same revision of the answers and code, including at automatic hand-in."""
-    previous = clean_progress(saved)
+    previous = clean_progress(saved, bank)
     if past_grace(deadline, now):
         return previous["answers"], previous["drafts"]
-    incoming = clean_progress(body)
+    incoming = clean_progress(body, bank)
     if "savedAt" in body and progress_is_stale(previous, incoming):
         if now < deadline:
             raise ControlError("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
@@ -1058,7 +1062,11 @@ def _task_for_review(row: dict) -> dict | None:
 
 
 def expected_answer(row: dict) -> str:
-    """The right answer for one review row. Empty when the row is not from this bank."""
+    """Prefer the key used to grade this row. Only legacy records need the current bank."""
+    grading = row.get("grading")
+    if isinstance(grading, dict):
+        stored = grading.get("expected")
+        return stored if isinstance(stored, str) else ""
     task = _task_for_review(row)
     if not task:
         return ""
@@ -1090,8 +1098,31 @@ def review_rows(raw: str) -> list[dict]:
     return [item for item in parsed if isinstance(item, dict)]
 
 
+def _saved_question(row: dict) -> dict | None:
+    """A journal may be imported. Do not send arbitrary archived fields to the renderer."""
+    task = row["grading"].get("question")
+    if not isinstance(task, dict) or task.get("id") != row.get("id"):
+        return None
+    fields = ("id", "title", "statement", "topic", "hint")
+    if not all(isinstance(task.get(field), str) for field in fields):
+        return None
+    name = task.get("file")
+    if name is not None and (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+\.txt", name)):
+        return None
+    version = task.get("file_version")
+    if version is not None and (not isinstance(version, str) or not re.fullmatch("[0-9a-f]{64}", version)):
+        return None
+    parts = task.get("parts", [])
+    if not isinstance(parts, list) or not all(
+        isinstance(part, dict) and all(isinstance(part.get(k), str) for k in ("key", "label", "prompt", "hint"))
+        for part in parts
+    ):
+        return None
+    return public_task(task["id"], {task["id"]: dict(task, file=name)})
+
+
 def annotate_review(raw: str) -> str:
-    """Attach the current bank question and key to the teacher's copy only."""
+    """Add the statement and expected answer for the teacher's copy only."""
     rows = review_rows(raw)
     if not rows:
         return raw if raw else "[]"
@@ -1099,8 +1130,15 @@ def annotate_review(raw: str) -> str:
     games = set()
     for row in rows:
         copy = dict(row)
-        copy.pop("question", None)
-        task = _task_for_review(row)
+        for field in ("question", "expected", "grading", "archived"):
+            copy.pop(field, None)
+        archived = isinstance(row.get("grading"), dict)
+        task = None if archived else _task_for_review(row)
+        if archived:
+            question = _saved_question(row)
+            if question:
+                copy["question"] = question
+            copy["archived"] = True
         # A modern game has three answer rows but just one statement. Older
         # imports without a group id are displayed as individual questions.
         group = row.get("id") if row.get("part") else None
@@ -1108,7 +1146,7 @@ def annotate_review(raw: str) -> str:
             copy["question"] = public_task(task["id"])
             if group:
                 games.add(task["id"])
-        right = expected_answer(copy)
+        right = expected_answer(row)
         if right:
             copy["expected"] = right
         annotated.append(copy)
@@ -1155,10 +1193,11 @@ def papers_text(records: list[dict]) -> str:
     return ("\n\n" + ("-" * 40) + "\n\n").join(chunks) + "\n"
 
 
-def public_task(task_id: str) -> dict:
-    item = BY_ID[task_id]
-    statement = clarify_statement(item["statement"])
-    if item.get("file"):
+def public_task(task_id: str, bank: dict | None = None) -> dict:
+    """Project only pupil fields. Stored papers already contain the rendered statement."""
+    item = (BY_ID if bank is None else bank)[task_id]
+    statement = clarify_statement(item["statement"]) if bank is None else item["statement"]
+    if bank is None and item.get("file"):
         name = item["file"]
         statement += (
             f"\n\nФайл к этой задаче называется {name}. "
@@ -1173,12 +1212,51 @@ def public_task(task_id: str) -> dict:
         "hint": item["hint"],
         "file": item["file"],
     }
+    if item.get("file_version"):
+        payload["file_version"] = item["file_version"]
     if item.get("parts"):
         payload["parts"] = [
             {"key": part["key"], "label": part["label"], "prompt": part["prompt"], "hint": part["hint"]}
             for part in item["parts"]
         ]
     return payload
+
+
+def capture_paper(tasks: list[dict]) -> tuple[dict, dict]:
+    """Keep the issued questions and keys server-side, separate from pupil progress."""
+    bank = {}
+    files = {}
+    for question in tasks:
+        key = question["id"]
+        item = BY_ID[key]
+        name = question.get("file")
+        if name:
+            path = task_file(name)
+            if not path:
+                raise ControlError("Файл задания недоступен. Сообщи учителю.")
+            data = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            version = hashlib.sha256(data).hexdigest()
+            files[name, version] = data
+            question = {**question, "file_version": version}
+        bank[key] = {**question, "answer": item["answer"], "group": item["group"]}
+    return bank, files
+
+
+def paper_bank(sitting: dict | None) -> dict | None:
+    """A missing row denotes a legacy paper. Never silently regrade a damaged copy."""
+    raw = sitting.get("bank_json") if sitting else None
+    if raw is None:
+        return None
+    try:
+        bank = json.loads(raw)
+        if isinstance(bank, dict) and len(bank) == VARIANT_SIZE and all(
+            isinstance(task, dict) and task.get("id") == key and task.get("statement")
+            and task.get("answer") and task.get("group") for key, task in bank.items()
+        ):
+            return bank
+    except (ValueError, RecursionError):
+        pass
+    raise ControlError("Не удалось прочитать сохранённый вариант. Сообщи учителю.")
 
 
 def _given_parts(given: object, keys: list[str]) -> list[object]:
@@ -1209,14 +1287,14 @@ def new_variant(student_id: str) -> dict:
     }
 
 
-def resume_variant(student_id: str, token: str) -> dict:
-    ids, started = _open_token(token, student_id)
+def resume_variant(student_id: str, token: str, bank: dict | None = None, deadline: float | None = None) -> dict:
+    ids, started = _open_token(token, student_id, bank)
     return {
         "token": token,
         "limits": FIELD_LIMITS.copy(),
-        "tasks": [public_task(task_id) for task_id in ids],
+        "tasks": [public_task(task_id, bank) for task_id in ids],
         "started": started,
-        **_clock(started),
+        **_clock(started, deadline),
     }
 
 
@@ -1252,13 +1330,13 @@ def _field_issue(value: object, *, pair: bool, ascending: bool) -> str:
     return ""
 
 
-def validate_submission(student_id: str, token: str, payload: dict) -> dict:
+def validate_submission(student_id: str, token: str, payload: dict, bank: dict | None = None) -> dict:
     """Inspect only public field rules and syntax. Never run or mark a program."""
-    ids, _ = _open_token(token, student_id)
-    progress = clean_progress(payload)
+    ids, _ = _open_token(token, student_id, bank)
+    progress = clean_progress(payload, bank)
     issues = []
     for task_id in ids:
-        task = BY_ID[task_id]
+        task = (BY_ID if bank is None else bank)[task_id]
         value = progress["answers"].get(task_id, "")
         keys = [part["key"] for part in task.get("parts", ())]
         fields = zip(keys, _given_parts(value, keys)) if keys else [("value", value)]
@@ -1312,18 +1390,19 @@ def reject_bare_answers(result: dict, given: object, drafts: object) -> dict:
     return result
 
 
-def grade_variant(student_id: str, token: str, answers: object) -> dict:
-    ids, started = _open_token(token, student_id)
+def grade_variant(student_id: str, token: str, answers: object, bank: dict | None = None) -> dict:
+    ids, started = _open_token(token, student_id, bank)
+    source = BY_ID if bank is None else bank
     if not isinstance(answers, dict):
         answers = {}
     results = []
     correct = 0
     for task_id in ids:
         given = answers.get(task_id, "")
-        expected = BY_ID[task_id]["answer"]
+        expected = source[task_id]["answer"]
         part_marks: list[bool] | None = None
         if isinstance(expected, list):
-            keys = [part["key"] for part in BY_ID[task_id]["parts"]]
+            keys = [part["key"] for part in source[task_id]["parts"]]
             got = _given_parts(given, keys)
             part_marks = [
                 bool(right) and normalize_answer(value) == right

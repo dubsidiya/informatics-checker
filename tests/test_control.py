@@ -437,6 +437,127 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(self._request("GET", f"/api/control/file/{file_name}")[0], 401)
         self.assertEqual(self._request("GET", "/api/control/file/unknown.txt", cookie=teacher)[0], 404)
 
+    def test_paper_survives_bank_changes_retirement_and_replacement_files(self):
+        from checker.control import task_file
+        from checker.store import export_attempts, export_backup_json, latest_control_records
+
+        _, headers, session = self._request("POST", "/api/student/register",
+                                            {"student": "Первое издание", "password": "test-pass"})
+        pupil = self._cookie(headers, "student"), session["csrf"]
+        sid = session["student_id"]
+
+        def post(action, body):
+            status, _, reply = self._request("POST", "/api/control/" + action, body, *pupil)
+            self.assertEqual(status, 200)
+            return reply
+
+        paper = post("start", {})
+        token = {"token": paper["token"]}
+        tasks = paper["tasks"]
+        files = [t for t in tasks if t["file"]]
+        retired = next(t for t in tasks if t.get("parts"))
+        game_id = retired["id"]
+        original = {t["id"]: BY_ID[t["id"]]["answer"] for t in tasks}
+        code = {key: {"code": "print(2)", "stdin": ""} for key in original}
+        submission = dict(token, answers=original, drafts=code, savedAt=10)
+        file = files[0]
+        name, version = file["file"], file["file_version"]
+        path = "/api/control/file/" + name
+        data = task_file(name).read_text(encoding="utf-8")
+        with patch.dict(BY_ID), patch.dict(os.environ, CHECKER_CONTROL_SECONDS="1"), \
+                tempfile.TemporaryDirectory() as tmp:
+            replacement = Path(tmp) / name
+            replacement.write_text("66\n77\n", encoding="utf-8")
+            del BY_ID[game_id]
+            BY_ID[file["id"]] = dict(BY_ID[file["id"]], answer="900001 900002",
+                                      title="Новое издание", statement="Текст изменился.")
+            with patch("app.task_file", return_value=replacement):
+                self.assertEqual(self._request("GET", path, cookie=pupil[0])[2], "66\n77\n")
+                self.assertEqual(self._request("GET", path + "?v=" + version, cookie=pupil[0])[2], data)
+                self.assertEqual(self._request("GET", path + "?v=other", cookie=pupil[0])[0], 404)
+                self.assertEqual(self._request("GET", path + "?v=" + version)[0], 401)
+            self.assertTrue(post("progress", submission)["ok"])
+            self.assertEqual(post("validate", submission), {"issues": []})
+            live = post("resume", token)
+            self.assertEqual(live["deadline"], paper["deadline"])
+            self.assertEqual(live["tasks"], tasks)
+            self.assertEqual(live["progress"]["drafts"], code)
+            with patch("app.schedule_control_mail") as mail:
+                result = post("grade", submission)
+                self.assertEqual(result["score"], 10)
+                self.assertEqual(result["deadline"], paper["deadline"])
+                self.assertIn(retired["title"], mail.call_args.args[1])
+                self.assertNotIn("Новое издание", mail.call_args.args[1])
+            again = post("grade", token)
+            self.assertEqual(result, again)
+            restored = post("resume", token)
+            self.assertEqual(restored["tasks"], tasks)
+            self.assertEqual(restored["score"], 10)
+            for view in (paper, live, result, again, restored):
+                raw = json.dumps(view)
+                for private in ('"answer":', '"grading"', '"expected"', '"bank_json"'):
+                    self.assertNotIn(private, raw)
+            saved = next(r for r in latest_control_records() if r["student_id"] == sid)
+            review_path = f"/api/teacher/attempts/{saved['id']}"
+            self.assertEqual(self._request("GET", review_path, cookie=pupil[0])[0], 401)
+            _, headers, login = self._request("POST", "/api/teacher/login", {"pin": "test-teacher-pin"})
+            teacher = self._cookie(headers, "teacher")
+            _, _, attempt = self._request("GET", review_path, cookie=teacher)
+            rows = json.loads(attempt["code"])
+            self.assertEqual([r["question"] for r in rows if "question" in r], tasks)
+            self.assertTrue(all(r["archived"] and "grading" not in r and r["ok"] for r in rows))
+            for row in rows:
+                answer = original[row["id"]]
+                if row.get("part"):
+                    answer = answer[int(row["part"]) - 19]
+                self.assertEqual(row["expected"], answer)
+            with patch("app.task_file", return_value=None):
+                self.assertEqual(self._request("GET", path + "?v=" + version, cookie=teacher)[2], data)
+            _, _, text = self._request("POST", "/api/teacher/controls.txt", cookie=teacher, csrf=login["csrf"])
+            self.assertIn("Верный ответ: " + original[file["id"]], text)
+            self.assertNotIn("900001 900002", text)
+            self.assertNotIn("grading", json.dumps(export_attempts()))
+            backup = next(r for r in export_backup_json()["attempts"] if r["student_id"] == sid)
+            self.assertEqual(json.loads(annotate_review(backup["code"])), rows)
+
+        # A new sitting replaces only the live definition. The teacher keeps the old one.
+        self.assertNotEqual(post("start", {"restart": True})["token"], token["token"])
+        _, _, history = self._request("GET", review_path, cookie=teacher)
+        self.assertEqual(json.loads(history["code"]), rows)
+
+    def test_expiry_grades_the_first_edition_and_legacy_papers_still_open(self):
+        import time
+
+        _, headers, session = self._request("POST", "/api/student/register",
+                                            {"student": "История варианта", "password": "test-pass"})
+        pupil = self._cookie(headers, "student"), session["csrf"]
+        _, _, paper = self._request("POST", "/api/control/start", {}, *pupil)
+        sid = session["student_id"]
+        token = {"token": paper["token"]}
+        answers = {t["id"]: BY_ID[t["id"]]["answer"] for t in paper["tasks"]}
+        _, _, saved = self._request("POST", "/api/control/progress", dict(
+            token, answers=answers, drafts={k: {"code": "print(1)"} for k in answers},
+        ), *pupil)
+        self.assertTrue(saved["ok"])
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute("UPDATE control_sittings SET deadline = ? WHERE student_id = ?", (time.time() - 60, sid))
+        with patch.dict(BY_ID, {}, clear=True):
+            status, _, expired = self._request("POST", "/api/control/resume", token, *pupil)
+        self.assertEqual(status, 200)
+        self.assertTrue(expired["expired"])
+        self.assertEqual(expired["score"], 10)
+        self.assertEqual(expired["tasks"], paper["tasks"])
+        self.assertNotIn('"expected"', json.dumps(expired))
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute("UPDATE control_variants SET bank_json = 'broken' WHERE student_id = ?", (sid,))
+        self.assertEqual(self._request("POST", "/api/control/resume", token, *pupil)[0], 400)
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute("DELETE FROM control_variants WHERE student_id = ?", (sid,))
+        status, _, fallback = self._request("POST", "/api/control/resume", token, *pupil)
+        self.assertEqual(status, 200)
+        self.assertEqual(fallback["score"], 10)
+        self.assertEqual([t["id"] for t in fallback["tasks"]], list(answers))
+
     def test_parallel_tabs_and_journal_failure_do_not_lose_a_paper(self):
         from checker.store import get_control_sitting, list_attempts
 

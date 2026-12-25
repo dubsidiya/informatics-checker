@@ -97,7 +97,7 @@ def _mark_text(task: dict, item: dict) -> str:
     return "Верно" if item.get("ok") else "Неверно"
 
 
-def report_text(name: str, result: dict, answers: dict, drafts: dict) -> str:
+def report_text(name: str, result: dict, answers: dict, drafts: dict, bank: dict | None = None) -> str:
     verdict = "Сдал" if result.get("passed") else "Не сдал"
     lines = [
         "Контрольная",
@@ -108,7 +108,7 @@ def report_text(name: str, result: dict, answers: dict, drafts: dict) -> str:
         "",
     ]
     for index, item in enumerate(result.get("results") or [], start=1):
-        task = BY_ID.get(item.get("id"), {})
+        task = (BY_ID if bank is None else bank).get(item.get("id"), {})
         draft = drafts.get(item.get("id")) if isinstance(drafts, dict) else None
         code = draft.get("code") if isinstance(draft, dict) and isinstance(draft.get("code"), str) else ""
         lines.append(f"{index}. {task.get('topic', '')} · {task.get('title', item.get('id', ''))}")

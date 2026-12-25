@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -23,6 +24,9 @@ from checker.control import (
     PAPER_BODY_LIMIT,
     ControlDraftChanged,
     ControlError,
+    capture_paper,
+    paper_bank,
+    public_task,
     submission_for_grade,
     clean_progress,
     grade_variant,
@@ -80,7 +84,9 @@ from checker.store import (
     latest_attempt,
     latest_control_records,
     list_attempts,
+    control_bank_row,
     control_editor_open,
+    control_file_copy,
     finish_control_sitting,
     get_control_sitting,
     list_expired_control_sittings,
@@ -270,7 +276,7 @@ class Handler(SimpleHTTPRequestHandler):
                 token = str(payload.get("token") or "")
                 if not control_editor_open(student_id, token):
                     raise ControlError("Проверить заполнение можно только во время своей контрольной.")
-                result = validate_submission(student_id, token, payload)
+                result = validate_submission(student_id, token, payload, paper_bank(control_bank_row(student_id, token)))
             elif path == "/api/control/progress":
                 self._control_progress(session, str(payload.get("token") or ""), payload)
                 return
@@ -297,7 +303,7 @@ class Handler(SimpleHTTPRequestHandler):
             raise ControlError("Войди в свой аккаунт и открой свой вариант.")
         if not sitting.get("finished_at") and past_grace(float(sitting["deadline"])):
             return self._finalize_expired(session, sitting)
-        return self._control_resume(session["student_id"], token)
+        return self._control_resume(sitting)
 
     def _sweep_expired_controls(self) -> None:
         for sitting in list_expired_control_sittings(CONTROL_GRACE_SECONDS):
@@ -313,9 +319,10 @@ class Handler(SimpleHTTPRequestHandler):
         if own and (not restart or not own.get("finished_at")):
             return self._control_open(session, own["token"])
         result = new_variant(student_id)
+        bank, files = capture_paper(result["tasks"])
         saved = save_control_sitting(
             student_id, result["token"], result["started"], result["deadline"] / 1000,
-            previous_token=own["token"] if own else None,
+            previous_token=own["token"] if own else None, bank=bank, files=files,
         )
         if not saved:
             # A second tab obtained the same pupil's paper first.
@@ -323,31 +330,26 @@ class Handler(SimpleHTTPRequestHandler):
             if not current:
                 raise ControlError("Вариант изменился. Обнови страницу.")
             return self._control_open(session, current["token"])
+        result["tasks"] = [public_task(key, bank) for key in bank]
         return result
 
     def _control_progress(self, session: dict, token: str, payload: dict) -> None:
-        status = save_control_progress(session["student_id"], token, clean_progress(payload))
+        bank = paper_bank(control_bank_row(session["student_id"], token))
+        status = save_control_progress(session["student_id"], token, clean_progress(payload, bank))
         if status == "expired":
             sitting = self._control_sitting(session["student_id"], token)
             if sitting and past_grace(float(sitting["deadline"])):
                 self._finalize_expired(session, sitting)
         self._send_json({"ok": status == "saved", "expired": status == "expired", "state": status})
 
-    def _control_resume(self, student_id: str, token: str) -> dict:
-        result = resume_variant(student_id, token)
-        sitting = get_control_sitting(student_id)
-        matched = sitting if sitting and sitting["token"] == result["token"] else None
-        if not matched or not matched["finished_at"] or not matched["result_json"]:
-            return self._with_progress(result, matched)
-        stored = json.loads(matched["result_json"])
-        if not isinstance(stored, dict):
-            return self._with_progress(result, matched)
-        stored["tasks"] = result["tasks"]
-        stored["token"] = result["token"]
-        stored["now"] = result["now"]
-        stored["deadline"] = result["deadline"]
-        stored["finished"] = True
-        return self._with_progress(stored, matched)
+    def _control_resume(self, sitting: dict) -> dict:
+        view = resume_variant(sitting["student_id"], sitting["token"], paper_bank(sitting), sitting["deadline"])
+        if sitting.get("finished_at") and sitting.get("result_json"):
+            result = self._finished_paper(sitting, sync=True)
+            for key in ("tasks", "token", "now", "deadline", "limits"):
+                result[key] = view[key]
+            return result
+        return self._with_progress(view, sitting)
 
     def _with_progress(self, result: dict, sitting: dict | None) -> dict:
         raw = sitting.get("progress_json") if sitting else None
@@ -370,10 +372,11 @@ class Handler(SimpleHTTPRequestHandler):
             return {}
         return progress if isinstance(progress, dict) else {}
 
-    def _control_review(self, result: dict, given: dict, drafts: dict) -> list[dict]:
+    def _control_review(self, result: dict, given: dict, drafts: dict, bank: dict | None) -> list[dict]:
         review = []
         for item in result["results"]:
-            task = BY_ID.get(item["id"], {})
+            task = (BY_ID if bank is None else bank)[item["id"]]
+            question = public_task(item["id"], bank)
             draft = drafts.get(item["id"]) if isinstance(drafts, dict) else None
             code = draft.get("code") if isinstance(draft, dict) and isinstance(draft.get("code"), str) else ""
             parts = task.get("parts") or []
@@ -395,8 +398,10 @@ class Handler(SimpleHTTPRequestHandler):
                         "answer": str(values.get(part["key"], "")),
                         "ok": bool(part_marks[index]) if index < len(part_marks) else False,
                     }
+                    row["grading"] = {"expected": task["answer"][index]}
                     if index == 0:
                         row["code"] = code
+                        row["grading"]["question"] = question
                     if item.get("needs_code"):
                         row["needs_code"] = True
                         row["code_issue"] = item.get("code_issue")
@@ -409,6 +414,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "answer": str(raw if type(raw) in (str, int) else ""),
                 "ok": bool(item["ok"]),
                 "code": code,
+                "grading": {"expected": task["answer"], "question": question},
                 **({"needs_code": True, "code_issue": item.get("code_issue")} if item.get("needs_code") else {}),
             })
         return review
@@ -419,8 +425,9 @@ class Handler(SimpleHTTPRequestHandler):
         return self._with_progress(result, sitting) if sync else result
 
     def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict,
-                      *, sync: bool = False) -> dict:
+                      bank: dict | None, *, sync: bool = False) -> dict:
         student_id = sitting["student_id"]
+        result["deadline"] = round(sitting["deadline"] * 1000)
         if session and session.get("student_id") == student_id:
             name = session["student"]
             session_id = session.get("session_id")
@@ -433,22 +440,22 @@ class Handler(SimpleHTTPRequestHandler):
             "answers": given, "drafts": drafts,
             "current": self._saved_progress(sitting).get("current", 0),
             "savedAt": int(time.time() * 1000),
-        })
+        }, bank)
         previous = finish_control_sitting(
             student_id, sitting["token"], result, name=name, session_id=session_id,
-            review=json.dumps(self._control_review(result, given, drafts), ensure_ascii=False), progress=progress,
+            review=json.dumps(self._control_review(result, given, drafts, bank), ensure_ascii=False), progress=progress,
             expected_progress_json=sitting["progress_json"],
         )
         if previous is not None:
             return self._finished_paper(previous, sync)
-        self._mail_control(name, result, given, drafts)
+        self._mail_control(name, result, given, drafts, bank)
         if sync and result["expired"]:
             return {**result, "progress": progress}
         return result
 
-    def _mail_control(self, name: str, result: dict, given: dict, drafts: dict) -> None:
+    def _mail_control(self, name: str, result: dict, given: dict, drafts: dict, bank: dict | None) -> None:
         try:
-            schedule_control_mail(name, report_text(name, result, given, drafts))
+            schedule_control_mail(name, report_text(name, result, given, drafts, bank))
         except Exception:
             log_event("mail_fail", error="schedule")
 
@@ -457,37 +464,17 @@ class Handler(SimpleHTTPRequestHandler):
         if not fresh or fresh["token"] != sitting["token"]:
             raise ControlError("Вариант изменился. Обнови страницу.")
         if fresh.get("finished_at") and fresh.get("result_json"):
-            stored = json.loads(fresh["result_json"])
-            if not isinstance(stored, dict):
-                stored = {}
-            stored["finished"] = True
-            stored["expired"] = True
-            try:
-                view = resume_variant(str(fresh["student_id"]), str(fresh["token"]))
-            except ControlError:
-                view = {}
-            if view.get("tasks"):
-                stored["tasks"] = view["tasks"]
-                stored["token"] = view["token"]
-                stored["now"] = view["now"]
-                stored["deadline"] = view["deadline"]
-            return self._with_progress(stored, fresh)
-        progress = clean_progress(self._saved_progress(fresh))
+            return self._control_resume(fresh)
+        bank = paper_bank(fresh)
+        progress = clean_progress(self._saved_progress(fresh), bank)
         saved, drafts = progress["answers"], progress["drafts"]
-        result = reject_bare_answers(grade_variant(str(fresh["student_id"]), str(fresh["token"]), saved), saved, drafts)
+        result = reject_bare_answers(grade_variant(fresh["student_id"], fresh["token"], saved, bank), saved, drafts)
         result["finished"] = True
         result["expired"] = True
-        result = self._store_finish(session, fresh, result, saved, drafts, sync=True)
-        result["expired"] = True
-        try:
-            view = resume_variant(str(fresh["student_id"]), str(fresh["token"]))
-        except ControlError:
-            view = {}
-        if view.get("tasks"):
-            result["tasks"] = view["tasks"]
-            result["token"] = view["token"]
-        result["now"] = view.get("now", int(time.time() * 1000))
-        result["deadline"] = view.get("deadline", int(float(fresh["deadline"]) * 1000))
+        result = self._store_finish(session, fresh, result, saved, drafts, bank, sync=True)
+        view = resume_variant(fresh["student_id"], fresh["token"], bank, fresh["deadline"])
+        for key in ("tasks", "token", "now", "deadline", "limits"):
+            result[key] = view[key]
         return result
 
     def _control_grade(self, session: dict, token: str, payload: dict) -> dict:
@@ -510,11 +497,12 @@ class Handler(SimpleHTTPRequestHandler):
         if sitting["finished_at"] and sitting["result_json"]:
             return self._finished_paper(sitting, sync)
         deadline = float(sitting["deadline"])
-        graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received)
-        result = reject_bare_answers(grade_variant(student_id, token, graded), graded, kept_drafts)
+        bank = paper_bank(sitting)
+        graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received, bank)
+        result = reject_bare_answers(grade_variant(student_id, token, graded, bank), graded, kept_drafts)
         result["finished"] = True
         result["expired"] = received >= deadline
-        return self._store_finish(session, sitting, result, graded, kept_drafts, sync=sync)
+        return self._store_finish(session, sitting, result, graded, kept_drafts, bank, sync=sync)
 
     def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
         # Both pages use the same runner. The control editor must belong to an
@@ -748,8 +736,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path.startswith("/api/control/file/"):
             name = path.removeprefix("/api/control/file/").strip("/")
+            version = (query.get("v") or [""])[0]
             file_path = task_file(name)
-            if file_path is None:
+            if not version and file_path is None:
                 self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
                 return
             session = self._student()
@@ -766,13 +755,18 @@ class Handler(SimpleHTTPRequestHandler):
             ]):
                 self._send_json({"detail": "Слишком много запросов. Подожди минуту."}, 429, head=method == "HEAD")
                 return
-            data = file_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            data = control_file_copy(name, version) if version else None
+            if data is None and file_path:
+                data = file_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            if data is None or (version and hashlib.sha256(data).hexdigest() != version):
+                self._send_json({"detail": "Эта версия файла недоступна."}, 404, head=method == "HEAD")
+                return
             self.send_response(200)
             self._headers_sent = True
             self._status = 200
             self._security_headers()
             self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", content_disposition("attachment", file_path.name))
+            self.send_header("Content-Disposition", content_disposition("attachment", name))
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if method != "HEAD":
