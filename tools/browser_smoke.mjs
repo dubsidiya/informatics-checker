@@ -183,6 +183,17 @@ async function checkConsole(page, site) {
   await checkBreakpointInput(page, "code", 48);
   console.log("ok  first breakpoint uses the practice example and the playground input");
   await page.js('window.findEl = s => document.querySelector(s); window.realFetch = fetch');
+  await page.js(`
+    window.fetch = async (url, opts) => url === "/api/playground"
+      ? Response.json({ok:true,status:"ok"}) : realFetch(url,opts);
+    code.setValue("print(91)");
+    run.click();
+  `);
+  await page.until('output.textContent.includes("не подтвердил") && !run.disabled');
+  assert.equal(await page.js('code.getValue()'), "print(91)");
+  await page.js('window.fetch = realFetch; run.click()');
+  await page.until('output.textContent.trim() === "91"');
+  console.log("ok  an incomplete console result cannot be shown as a successful run with empty output");
   // Delay a completed response to emulate a reply already in flight on stop.
   await page.js('window.fetch = async (...args) => {const r = await realFetch(...args); if (args[0]==="/api/playground") await new Promise(resolve => window.resumeOld = resolve); return r}; code.setValue("print(input())"); stdin.value="one"; run.click()');
   await page.until('typeof resumeOld === "function"');

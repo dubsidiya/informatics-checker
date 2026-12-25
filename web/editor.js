@@ -961,6 +961,11 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
         finish(data?.detail || reason);
         return;
       }
+      if (!["ok", "timeout", "error"].includes(data.status) || typeof data.stdout !== "string" ||
+          typeof data.stderr !== "string" || !Number.isFinite(data.elapsed_ms) || data.elapsed_ms < 0) {
+        finish("Сервер не подтвердил результат. Повтори запуск.");
+        return;
+      }
       cm.showRunResult(data);
       const parts = [data.stdout, data.stderr, data.detail, data.translation].filter(Boolean);
       if (data.status === "timeout" && !data.detail) parts.push("Программа остановлена по ограничению времени.");

@@ -124,6 +124,7 @@ _SUBMISSION_LOCK = threading.Lock()
 _SUBMISSIONS_RUNNING: set[tuple[str, str]] = set()
 _PLAY_SLOTS = 3
 _PLAY_GATE = threading.BoundedSemaphore(_PLAY_SLOTS)
+_PLAY_CLASS_WAIT = 1.5
 _PLAY_TIMEOUT = 8.0
 
 
@@ -565,7 +566,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _playground(self, raw: bytes) -> None:
         session = self._student()
-        if not self._editor_allowed(session, self.headers.get("X-Control-Token", "")):
+        scope = self.headers.get("X-Control-Token", "")
+        if not self._editor_allowed(session, scope):
             return
         who = session["student_id"] if session else self._client_ip()
         # One class often shares a single address, so the personal cap is what
@@ -579,23 +581,38 @@ class Handler(SimpleHTTPRequestHandler):
             bump("http_429")
             self._send_json({"ok": False, "detail": "Слишком много запусков. Подожди минуту."}, 429)
             return
-        acquired = _PLAY_GATE.acquire(timeout=0.4)
-        if not acquired:
+        # A class may press Run at the same time. Allow a short queue for
+        # signed-in pupils without increasing concurrent Python processes.
+        queued = not _PLAY_GATE.acquire(blocking=False)
+        if queued and not _PLAY_GATE.acquire(timeout=_PLAY_CLASS_WAIT if session else 0.4):
             bump("http_503")
-            self._send_json({"ok": False, "detail": "Сейчас много запусков. Попробуй через пару секунд."}, 503)
+            self._send_json({"ok": False, "detail": "Сервер занят. Программа не запускалась. Повтори запуск через пару секунд."}, 503)
             return
         try:
+            if queued:
+                if peer_closed(self.connection):
+                    return
+                # The teacher may have closed practice, or a deadline may
+                # have passed since this request joined the queue.
+                current = self._student()
+                if session and not current:
+                    self._send_json({"ok": False, "detail": "Войди в аккаунт ещё раз."}, 401)
+                    return
+                if not self._editor_allowed(current, scope):
+                    return
             try:
-                self._send_json(_playground_response(raw, lambda: peer_closed(self.connection)))
+                result = _playground_response(raw, lambda: peer_closed(self.connection))
+                status = 200
             except (UnicodeError, json.JSONDecodeError, TypeError, ValueError):
-                self._send_json({"ok": False, "detail": "Не удалось прочитать запрос."}, 400)
+                result, status = {"ok": False, "detail": "Не удалось прочитать запрос."}, 400
             except Exception:
                 if peer_closed(self.connection):
                     return
                 log_event("playground_fail", error=traceback.format_exc(limit=6))
-                self._send_json({"ok": False, "detail": "Песочницу сейчас нельзя запустить."}, 500)
+                result, status = {"ok": False, "detail": "Песочницу сейчас нельзя запустить."}, 500
         finally:
             _PLAY_GATE.release()
+        self._send_json(result, status)
 
     def __init__(self, *args, _release=None, **kwargs):
         # _release is retained for backwards compatibility with older test

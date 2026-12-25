@@ -263,6 +263,45 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["stdout"].strip(), "hello")
 
+    def test_playground_rechecks_access_and_deadline_after_queueing(self):
+        cookie, _ = self._student("Ожидание запуска")
+        for token, test in (("", "app.practice_open"), ("test-paper", "app.control_editor_open")):
+            with patch("app._PLAY_GATE") as gate, patch("app._playground_response") as run:
+                gate.acquire.side_effect = [False, True]
+                with patch(test, side_effect=[True, False]):
+                    status, _, reply = self._request("POST", "/api/playground", {"code": "print(7)"},
+                                                     headers={"X-Control-Token": token}, cookie=cookie)
+                self.assertEqual(status, 403, reply)
+                run.assert_not_called()
+                gate.release.assert_called_once_with()
+        with patch("app._PLAY_GATE") as gate, patch("app._playground_response") as run:
+            gate.acquire.return_value = False
+            status, _, reply = self._request("POST", "/api/playground", {"code": "print(9)"}, cookie=cookie)
+            self.assertEqual(status, 503)
+            self.assertIn("не запускалась", reply["detail"])
+            run.assert_not_called()
+            gate.release.assert_not_called()
+
+    def test_playground_releases_runner_before_writing_result(self):
+        from app import Handler
+
+        gate = threading.BoundedSemaphore(1)
+        original = Handler._send_json
+        available = []
+
+        def send(handler, *args, **kwargs):
+            acquired = gate.acquire(blocking=False)
+            available.append(acquired)
+            if acquired:
+                gate.release()
+            return original(handler, *args, **kwargs)
+
+        with patch("app._PLAY_GATE", gate), patch.object(Handler, "_send_json", send):
+            status, _, result = self._request("POST", "/api/playground", {"code": "print(7)"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["stdout"], "7\n")
+        self.assertEqual(available, [True])
+
     def test_playground_rejects_indirect_builtin_access(self):
         status, _, data = self._request(
             "POST",
