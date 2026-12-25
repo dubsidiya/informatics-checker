@@ -1210,23 +1210,61 @@ def resume_variant(student_id: str, token: str) -> dict:
     }
 
 
-def _code_issue(code: object) -> str:
+def _code_issue(code: object) -> tuple[str, int | None]:
     """Validate a draft without running it. The score still depends on the answer."""
     if not isinstance(code, str) or not code.strip():
-        return "missing"
+        return "missing", None
     try:
         tree = ast.parse(code)
         # Parsing alone accepts e.g. a return outside a function.
         compile(tree, "<контрольная>", "exec", dont_inherit=True)
-    except (SyntaxError, ValueError, RecursionError, OverflowError):
-        return "syntax"
+    except SyntaxError as exc:
+        return "syntax", exc.lineno
+    except (ValueError, RecursionError, OverflowError):
+        return "syntax", None
     for node in tree.body:
         if isinstance(node, ast.Pass):
             continue
         if isinstance(node, ast.Expr) and isinstance(node.value, (ast.Constant, ast.Name)):
             continue
-        return ""
-    return "missing"
+        return "", None
+    return "missing", None
+
+
+def _field_issue(value: object, *, pair: bool, ascending: bool) -> str:
+    parts = normalize_answer(value).split()
+    if not parts:
+        return "empty"
+    if len(parts) != (2 if pair else 1) or any(not re.fullmatch(r"-?[0-9]+", part) for part in parts):
+        return "pair" if pair else "integer"
+    if ascending and int(parts[0]) >= int(parts[1]):
+        return "order"
+    return ""
+
+
+def validate_submission(student_id: str, token: str, payload: dict) -> dict:
+    """Inspect only public field rules and syntax. Never run or mark a program."""
+    ids, _ = _open_token(token, student_id)
+    progress = clean_progress(payload)
+    issues = []
+    for task_id in ids:
+        task = BY_ID[task_id]
+        value = progress["answers"].get(task_id, "")
+        keys = [part["key"] for part in task.get("parts", ())]
+        fields = zip(keys, _given_parts(value, keys)) if keys else [("value", value)]
+        for key, entry in fields:
+            pair = task["group"] == "17" or key == "20"
+            reason = _field_issue(entry, pair=pair, ascending=key == "20")
+            if reason:
+                issues.append({"id": task_id, "field": key, "reason": reason})
+        code = progress["drafts"].get(task_id, {}).get("code")
+        reason, line = _code_issue(code)
+        if reason == "syntax" or (reason and _answer_was_entered(value)):
+            issue = {"id": task_id, "field": "code", "reason": reason}
+            if line and line > 0:
+                issue["line"] = line
+            issues.append(issue)
+    return {"issues": issues}
 
 
 def _answer_was_entered(value: object) -> bool:
@@ -1245,7 +1283,7 @@ def reject_bare_answers(result: dict, given: object, drafts: object) -> dict:
     for item in result["results"]:
         draft = bag.get(item["id"])
         code = draft.get("code") if isinstance(draft, dict) else ""
-        issue = _code_issue(code)
+        issue, _ = _code_issue(code)
         if not issue:
             if item["ok"]:
                 correct += 1

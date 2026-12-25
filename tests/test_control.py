@@ -25,6 +25,7 @@ from checker.control import (
     papers_text,
     reject_bare_answers,
     tasks,
+    validate_submission,
 )
 from checker.store import reset_ready
 
@@ -166,6 +167,21 @@ class ControlBankTests(unittest.TestCase):
         row = next(item for item in hit["results"] if item["id"] == game["id"])
         self.assertEqual(row["parts"], [True, True, True])
         self.assertTrue(row["ok"])
+
+    def test_field_check_accepts_all_published_formats_and_never_uses_the_answer_key(self):
+        codes = {pid: {"code": "raise RuntimeError('must never run')"} for pid in BY_ID}
+        correct = {pid: item["answer"] for pid, item in BY_ID.items()}
+        other = {}
+        for pid, task in BY_ID.items():
+            other[pid] = ["-999", " -0999 ; +888 ", "777"] if task.get("parts") else (
+                "00999, -888" if task["group"] == "17" else "+000999"
+            )
+        with patch("checker.control._open_token", return_value=(list(BY_ID), 0)):
+            self.assertEqual(validate_submission("test", "", {"answers": correct, "drafts": codes}), {"issues": []})
+            public = {key: {k: v for k, v in task.items() if k != "answer"} for key, task in BY_ID.items()}
+            with patch("checker.control.BY_ID", public):
+                result = validate_submission("test", "", {"answers": other, "drafts": codes})
+                self.assertEqual(result, {"issues": []})
 
     def test_answer_without_code_does_not_count(self):
         variant = new_variant("bare")
@@ -490,6 +506,46 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(restored["progress"]["drafts"][pid]["code"], "print(2)")
         self.assertEqual(send("grade", new)["score"], 1)
         self.assertEqual(len(list_attempts(student_id=session["student_id"])), 1)
+
+    def test_field_check_is_private_read_only_and_independent_of_grading(self):
+        from checker.store import get_control_sitting, list_attempts
+
+        _, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Проверка полей", "password": "test-pass"}
+        )
+        cookie, csrf = self._cookie(headers, "student"), session["csrf"]
+        sid = session["student_id"]
+        _, _, paper = self._request("POST", "/api/control/start", {}, cookie, csrf)
+        game = next(t["id"] for t in paper["tasks"] if t.get("parts"))
+        solo = next(t["id"] for t in paper["tasks"] if t["topic"] == "ЕГЭ 14")
+        pair = next(t["id"] for t in paper["tasks"] if t["topic"] == "ЕГЭ 17")
+        body = {
+            "token": paper["token"],
+            "answers": {game: {"19": "10", "20": "9 1"}, solo: "1_2", pair: "7"},
+            "drafts": {solo: {"code": "# первая строка\nreturn 2"}, game: {"code": "# только комментарий"}},
+        }
+        before = get_control_sitting(sid)
+        route = "/api/control/validate"
+        self.assertEqual(self._request("POST", route, body)[0], 401)
+        self.assertEqual(self._request("POST", route, body, cookie)[0], 403)
+        self.assertEqual(self._request("POST", route, dict(body, token="other"), cookie, csrf)[0], 400)
+        with patch("app.grade_variant", side_effect=AssertionError), patch("app.schedule_control_mail") as mail:
+            status, _, info = self._request("POST", route, body, cookie, csrf)
+            self.assertEqual(status, 200)
+            mail.assert_not_called()
+        self.assertEqual(set(info), {"issues"})
+        issues = info["issues"]
+        self.assertIn({"id": game, "field": "20", "reason": "order"}, issues)
+        self.assertIn({"id": game, "field": "21", "reason": "empty"}, issues)
+        self.assertIn({"id": game, "field": "code", "reason": "missing"}, issues)
+        self.assertIn({"id": solo, "field": "value", "reason": "integer"}, issues)
+        self.assertIn({"id": solo, "field": "code", "reason": "syntax", "line": 2}, issues)
+        self.assertIn({"id": pair, "field": "value", "reason": "pair"}, issues)
+        self.assertTrue(all(set(item) <= {"id", "field", "reason", "line"} for item in issues))
+        self.assertEqual(before, get_control_sitting(sid))
+        self.assertFalse(list_attempts(student_id=sid))
+        self.assertEqual(self._request("POST", "/api/control/grade", body, cookie, csrf)[0], 200)
+        self.assertEqual(self._request("POST", route, body, cookie, csrf)[0], 400)
 
     def test_over_limit_input_cannot_be_truncated_or_end_a_paper(self):
         _, headers, session = self._request(

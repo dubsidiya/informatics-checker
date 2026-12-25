@@ -57,6 +57,9 @@ class OfflineControlTests(unittest.TestCase):
         base = {"token": paper["token"]}
         edit = dict(base, answers={key: "10"}, current=3, savedAt=200)
         self.assertTrue(self.post("control/progress", edit)["ok"])
+        inspected = self.post("control/validate", dict(edit, answers={key: "99"}, drafts={key: {"code": "if ("}}))
+        self.assertIn({"id": key, "field": "code", "reason": "syntax", "line": 1}, inspected["issues"])
+        self.assertFalse(list(self.desk.glob("*.txt")))
         for action in ("progress", "grade"):
             too_long = dict(edit, drafts={key: {"code": "print(0)\n".ljust(30000) + "if ("}})
             with self.assertRaises(urllib.error.HTTPError) as rejected:
@@ -77,6 +80,10 @@ class OfflineControlTests(unittest.TestCase):
         self.assertEqual(result["report_status"], "disabled")
         self.assertEqual(self.post("control/grade", edit), result)
         replay = self.post("control/grade", dict(edit, sync_submission=True))
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.post("control/validate", edit)
+        with rejected.exception as response:
+            self.assertEqual(response.code, 400)
         accepted = replay.pop("progress")
         self.assertEqual(result, replay)
         self.assertEqual(accepted["answers"][key], "0")

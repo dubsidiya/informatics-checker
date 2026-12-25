@@ -157,6 +157,12 @@ class ControlClassTests(unittest.TestCase):
         answers = self._answers(tasks, perfect)
         drafts = {item["id"]: {"code": "print(1)\n"} for item in tasks} if perfect else {}
         drafts[task_id] = {"code": code}
+        status, _, checks = self._request(
+            "POST", "/api/control/validate",
+            {"token": variant["token"], "answers": answers, "drafts": drafts}, bound, csrf,
+        )
+        if status != 200 or set(checks) != {"issues"} or bool(checks["issues"]) == perfect:
+            return {"index": index, "error": f"field check {status} {checks}"}
         status, _, graded = self._request(
             "POST",
             "/api/control/grade",

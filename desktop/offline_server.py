@@ -110,6 +110,7 @@ from checker.control import (  # noqa: E402
     reject_bare_answers,
     resume_variant,
     task_file,
+    validate_submission,
 )
 from checker.debugger import debug_pool  # noqa: E402
 from checker.safety import find_forbidden  # noqa: E402
@@ -557,6 +558,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/playground": 2_000_000,
             "/api/debug": 2_000_000,
             "/api/control/grade": PAPER_BODY_LIMIT,
+            "/api/control/validate": PAPER_BODY_LIMIT,
             "/api/control/progress": PAPER_BODY_LIMIT,
         }.get(path, 8_192)
         payload = self._read_json(limit)
@@ -622,6 +624,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/control/resume":
                 result = _resume(state, session, str(payload.get("token") or ""))
                 self._json(result)
+                return
+            if path == "/api/control/validate":
+                token = str(payload.get("token") or "")
+                sitting = state["papers"].get(session["id"])
+                if (not sitting or sitting["token"] != token or sitting["finished"]
+                        or time.time() >= float(sitting["deadline"])):
+                    raise ControlError("Проверить заполнение можно только во время своей контрольной.")
+                self._json(validate_submission(session["id"], token, payload))
                 return
             if path == "/api/control/progress":
                 result = _progress(state, session, str(payload.get("token") or ""), payload)

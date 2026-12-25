@@ -34,6 +34,7 @@ from checker.control import (
     past_grace,
     resume_variant,
     task_file,
+    validate_submission,
 )
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
@@ -237,7 +238,13 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Некорректный запрос"}, 400)
             return
         student_id = session["student_id"]
-        if path == "/api/control/progress":
+        if path == "/api/control/validate":
+            # Inspecting fields must never use up the budget for actually handing in.
+            allowed = _RATE.allow_many([
+                (f"control-validate:{student_id}", 12),
+                ("control-validate-all", 400),
+            ])
+        elif path == "/api/control/progress":
             allowed = _RATE.allow_many([
                 (f"control-progress:{student_id}", 40),
                 # Thirty students saving at the personal cap must still all fit.
@@ -259,6 +266,11 @@ class Handler(SimpleHTTPRequestHandler):
                 result = self._control_start(session, bool(payload.get("restart")))
             elif path == "/api/control/resume":
                 result = self._control_open(session, str(payload.get("token") or ""))
+            elif path == "/api/control/validate":
+                token = str(payload.get("token") or "")
+                if not control_editor_open(student_id, token):
+                    raise ControlError("Проверить заполнение можно только во время своей контрольной.")
+                result = validate_submission(student_id, token, payload)
             elif path == "/api/control/progress":
                 self._control_progress(session, str(payload.get("token") or ""), payload)
                 return
@@ -1130,6 +1142,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/control/start": 8_192,
             "/api/control/resume": 8_192,
             "/api/control/grade": PAPER_BODY_LIMIT,
+            "/api/control/validate": PAPER_BODY_LIMIT,
             "/api/control/progress": PAPER_BODY_LIMIT,
             "/api/solution/view": 8_192,
             "/api/tutor/ask": 96_000,
@@ -1454,7 +1467,8 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Некорректный запрос"}, 400)
             return
 
-        if path in {"/api/control/start", "/api/control/resume", "/api/control/grade", "/api/control/progress"}:
+        if path in {"/api/control/start", "/api/control/resume", "/api/control/grade", "/api/control/progress",
+                    "/api/control/validate"}:
             self._control(path, raw)
             return
         if path == "/api/debug":
