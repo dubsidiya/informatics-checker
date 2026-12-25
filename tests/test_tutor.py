@@ -416,6 +416,55 @@ class TutorApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
 
+    def test_exam_started_during_mentor_work_blocks_delivery(self):
+        cookie, csrf = self._student("Tutor In Flight")
+
+        def finish_after_exam(*args):
+            status, _, _ = self._request("POST", "/api/exam", {"action": "start", "topic": "ввод-вывод"},
+                                         cookie=cookie, csrf=csrf)
+            self.assertEqual(status, 200)
+            return {"ok": True, "reply": "Скрытый текст"}
+
+        with mock.patch("app.ask_tutor", side_effect=finish_after_exam):
+            status, _, denied = self._request("POST", "/api/tutor/ask",
+                                              {"problem_id": "sum-two", "action": "start"},
+                                              cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 403)
+        self.assertIs(denied["practice_assist"], False)
+        self.assertNotIn("Скрытый текст", str(denied))
+
+    def test_control_started_during_solution_build_does_not_log_a_view(self):
+        name = "Solution In Flight"
+        cookie, csrf = self._student(name)
+        _, _, me = self._request("GET", "/api/student/me", cookie=cookie)
+        for _ in range(10):
+            attempt_id = record_attempt(name, "sum-two", "fail", 0, 1, "Ошибка", "print(2)",
+                                        student_id=me["student_id"])
+
+        def finish_after_control(*args, **kwargs):
+            status, _, _ = self._request("POST", "/api/control/start", {}, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, 200)
+            return {"code": "Скрытый текст"}
+
+        with mock.patch("app.build_solution", side_effect=finish_after_control), \
+                mock.patch("app.record_solution_view") as viewed:
+            status, _, denied = self._request("POST", "/api/solution/view", {"problem_id": "sum-two"},
+                                              cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 403)
+        self.assertIs(denied["practice_assist"], False)
+        self.assertNotIn("code", denied)
+        viewed.assert_not_called()
+        with mock.patch("app.ans_review.read_review", return_value={"state": "done", "review": "Скрытый текст"}):
+            _, _, reply = self._request("GET", f"/api/ans/review?attempt_id={attempt_id}", cookie=cookie)
+        self.assertEqual(reply, {"state": "none", "practice_assist": False})
+
+    def test_tutor_and_review_reject_out_of_range_ids(self):
+        cookie, _ = self._student("Tutor Invalid Id")
+        status, _, _ = self._request("GET", f"/api/tutor/status/{2**63}", cookie=cookie)
+        self.assertEqual(status, 404)
+        _, _, reply = self._request("GET", f"/api/ans/review?attempt_id={2**63}", cookie=cookie)
+        self.assertEqual(reply, {"state": "none"})
+
     def test_control_page_hides_assistant_markup(self):
         status, _, page = self._request("GET", "/control")
         self.assertEqual(status, 200)

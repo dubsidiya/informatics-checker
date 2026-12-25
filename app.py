@@ -789,15 +789,18 @@ class Handler(SimpleHTTPRequestHandler):
                 attempt_id = int((query.get("attempt_id") or ["0"])[0])
             except ValueError:
                 attempt_id = 0
+            if not 0 < attempt_id < 2**63:
+                self._send_json({"state": "none"}, head=method == "HEAD")
+                return
             if session:
-                if active_assessment(session["student_id"]):
-                    self._send_json({"state": "none"}, head=method == "HEAD")
-                    return
                 attempt = get_attempt(attempt_id)
                 if not attempt or str(attempt.get("student_id") or "") != str(session["student_id"]):
                     self._send_json({"state": "none"}, head=method == "HEAD")
                     return
-                self._send_json(ans_review.read_review(attempt_id, session["student_id"]), head=method == "HEAD")
+                review = ans_review.read_review(attempt_id, session["student_id"])
+                if self._tutor_blocked(session):
+                    review = {"state": "none", "practice_assist": False}
+                self._send_json(review, head=method == "HEAD")
                 return
             attempt = get_attempt(attempt_id)
             student_id = str((attempt or {}).get("student_id") or "")
@@ -1345,7 +1348,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if path in {"/api/check", "/api/exam", "/api/solution/view", "/api/tutor/ask"} and not practice_open() and not self._teacher():
-            self._send_json({"detail": "Сейчас открыта только контрольная."}, 403)
+            self._send_json({"detail": "Сейчас открыта только контрольная.", "practice_assist": False}, 403)
             return
 
         if path == "/api/exam":
@@ -1429,7 +1432,7 @@ class Handler(SimpleHTTPRequestHandler):
             assessment = active_assessment(session["student_id"])
             if assessment:
                 after = "контрольной" if assessment == "control" else "зачёта"
-                self._send_json({"detail": f"Подробные решения доступны после {after}."}, 403)
+                self._send_json({"detail": f"Подробные решения доступны после {after}.", "practice_assist": False}, 403)
                 return
             source = solution_source(problem_id)
             failed = failed_attempt_count(
@@ -1442,17 +1445,19 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Для этой задачи подробный эталон пока не подготовлен."}, 404)
                 return
             try:
-                record_solution_view(
-                    session["student"],
-                    problem_id,
-                    student_id=session["student_id"],
-                    student_session_id=session["session_id"],
-                )
                 payload_out = build_solution(
                     problem,
                     source,
                     failed_attempts=failed,
                     viewed=True,
+                )
+                if self._deny_tutor(session):
+                    return
+                record_solution_view(
+                    session["student"],
+                    problem_id,
+                    student_id=session["student_id"],
+                    student_session_id=session["session_id"],
                 )
                 payload_out["view_count"] = solution_view_count(
                     session["student"], problem_id, student_id=session["student_id"]
@@ -1461,7 +1466,8 @@ class Handler(SimpleHTTPRequestHandler):
                 log_event("solution_view_fail", request_id=self.request_id, problem_id=problem_id)
                 self._send_json({"detail": "Не удалось открыть разбор. Попробуй ещё раз."}, 500)
                 return
-            self._send_json(payload_out)
+            if not self._deny_tutor(session):
+                self._send_json(payload_out)
             return
         if path != "/api/check":
             self._send_json({"detail": "Страница не найдена"}, 404)
@@ -1606,14 +1612,19 @@ class Handler(SimpleHTTPRequestHandler):
             return "Помощник на зачёте недоступен."
         return ""
 
+    def _deny_tutor(self, session: dict, *, head: bool = False) -> bool:
+        blocked = self._tutor_blocked(session)
+        if not blocked:
+            return False
+        self._send_json({"detail": blocked, "practice_assist": False}, 403, head=head)
+        return True
+
     def _tutor_get(self, path: str, query: dict, method: str) -> None:
         session = self._student()
         if not session:
             self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
             return
-        blocked = self._tutor_blocked(session)
-        if blocked:
-            self._send_json({"detail": blocked}, 403, head=method == "HEAD")
+        if self._deny_tutor(session, head=method == "HEAD"):
             return
         problem_id = str((query.get("problem_id") or [""])[0]).strip()
         try:
@@ -1622,26 +1633,23 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Задача не найдена"}, 404, head=method == "HEAD")
             return
         if path == "/api/tutor/idea":
-            self._send_json(
-                {
-                    "ok": True,
-                    "problem_id": problem.id,
-                    "cover": "Сначала попробуй сам",
-                    "steps": build_idea_steps(problem),
-                },
-                head=method == "HEAD",
-            )
-            return
-        self._send_json(tutor_status(session, problem), head=method == "HEAD")
+            data = {
+                "ok": True,
+                "problem_id": problem.id,
+                "cover": "Сначала попробуй сам",
+                "steps": build_idea_steps(problem),
+            }
+        else:
+            data = tutor_status(session, problem)
+        if not self._deny_tutor(session, head=method == "HEAD"):
+            self._send_json(data, head=method == "HEAD")
 
     def _tutor_request_status(self, path: str, method: str) -> None:
         session = self._student()
         if not session:
             self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
             return
-        blocked = self._tutor_blocked(session)
-        if blocked:
-            self._send_json({"detail": blocked}, 403, head=method == "HEAD")
+        if self._deny_tutor(session, head=method == "HEAD"):
             return
         raw_id = path.rsplit("/", 1)[-1]
         try:
@@ -1649,11 +1657,12 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
             return
-        payload = read_tutor_request(request_id, session["student_id"])
+        payload = read_tutor_request(request_id, session["student_id"]) if 0 < request_id < 2**63 else None
         if payload is None:
             self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
             return
-        self._send_json(payload, head=method == "HEAD")
+        if not self._deny_tutor(session, head=method == "HEAD"):
+            self._send_json(payload, head=method == "HEAD")
 
     def _tutor_ask(self, raw: bytes) -> None:
         session = self._student()
@@ -1663,9 +1672,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._csrf_ok(session["csrf_hash"]):
             self._send_json({"detail": "Обнови страницу и попробуй ещё раз."}, 403)
             return
-        blocked = self._tutor_blocked(session)
-        if blocked:
-            self._send_json({"detail": blocked}, 403)
+        if self._deny_tutor(session):
             return
         if not _RATE.allow(f"tutor:{session['student_id']}", 15):
             bump("http_429")
@@ -1698,7 +1705,9 @@ class Handler(SimpleHTTPRequestHandler):
         result.pop("solution", None)
         result.pop("reference", None)
         result.pop("code_solution", None)
-        self._send_json(result)
+        # A slow mentor can finish after an assessment starts in another tab.
+        if not self._deny_tutor(session):
+            self._send_json(result)
 
     def _ready(self) -> tuple[bool, str]:
         try:
