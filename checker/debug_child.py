@@ -11,6 +11,33 @@ import runpy
 import sys
 import types
 from functools import lru_cache
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+
+
+IP_ADDRESSES = (IPv4Address, IPv6Address)
+IP_NETWORKS = (IPv4Network, IPv6Network)
+NETWORK_FIELDS = {"network_address", "broadcast_address", "netmask", "hostmask", "prefixlen", "num_addresses", "version"}
+ADDRESS_FIELDS = {"packed", "compressed", "exploded", "version"}
+
+
+def network_snapshot(net):
+    # Indexing a network or reading its broadcast address populates cached
+    # properties. Only the debugger's copy should acquire those properties.
+    kind = type(net)
+    if kind not in IP_NETWORKS:
+        raise ValueError
+    address, prefix = net.network_address, net.prefixlen
+    if type(address) not in IP_ADDRESSES or type(prefix) is not int:
+        raise ValueError
+    return kind((int(address), prefix))
+
+
+def ip_text(value):
+    if type(value) in IP_NETWORKS:
+        return str(network_snapshot(value))
+    if type(value) in IP_ADDRESSES:
+        return str(value)
+    raise ValueError
 
 
 class Console(io.StringIO):
@@ -23,6 +50,11 @@ class Console(io.StringIO):
 def preview(value, depth=0):
     """Bound even recursive values. Avoid calling user-defined repr while paused."""
     kind = type(value)
+    if kind in IP_ADDRESSES or kind in IP_NETWORKS:
+        try:
+            return ip_text(value)[:160]
+        except Exception:
+            return f"<{kind.__name__}>"
     if kind in (str, bytes):
         return repr(value[:160]) + ("…" if len(value) > 160 else "")
     if kind is int and value.bit_length() > 1024:
@@ -51,6 +83,7 @@ def preview(value, depth=0):
 
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Mod: operator.mod, ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+       ast.BitAnd: operator.and_, ast.BitOr: operator.or_, ast.BitXor: operator.xor,
        ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.Gt: operator.gt,
        ast.LtE: operator.le, ast.GtE: operator.ge}
 SCALARS = (int, float, bool, str, type(None))
@@ -62,27 +95,64 @@ def expression(text):
 
 
 def evaluate(text, frame):
-    """Read-only subset for watches and conditional breakpoints. No eval or attribute access."""
+    """Read-only subset. Never dispatch watch calls or arbitrary attributes to pupil objects."""
+    code = frame.f_code
+
+    def local(name):
+        return name in code.co_varnames or name in code.co_cellvars or name in code.co_freevars
+
     def read(node):
         if isinstance(node, ast.Name) and not node.id.startswith("__"):
             if node.id in frame.f_locals:
                 return frame.f_locals[node.id]
-            code = frame.f_code
-            if node.id in code.co_varnames or node.id in code.co_cellvars or node.id in code.co_freevars:
+            if local(node.id):
                 # The local or enclosing binding exists, but has no value at this stop.
                 raise ValueError
             return frame.f_globals[node.id]
         if isinstance(node, ast.Constant) and type(node.value) in SCALARS:
             return node.value
+        if isinstance(node, ast.Attribute):
+            value = read(node.value)
+            if type(value) in IP_NETWORKS and node.attr in NETWORK_FIELDS:
+                return getattr(network_snapshot(value), node.attr)
+            if type(value) in IP_ADDRESSES and node.attr in ADDRESS_FIELDS:
+                return getattr(value, node.attr)
+            raise ValueError
         if isinstance(node, ast.Subscript):
-            seq, key = read(node.value), read(node.slice)
+            seq = read(node.value)
+            if isinstance(node.slice, ast.Slice) and type(seq) in (str, bytes) and len(seq) <= 16000:
+                parts = [read(n) if n else None for n in (node.slice.lower, node.slice.upper, node.slice.step)]
+                if all(n is None or type(n) is int for n in parts):
+                    return seq[slice(*parts)]
+            key = read(node.slice)
+            if type(seq) in IP_NETWORKS and type(key) is int:
+                return network_snapshot(seq)[key]
             if type(seq) in (str, bytes, list, tuple, range, dict) and type(key) in SCALARS:
                 return seq[key]
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len"
-                and len(node.args) == 1 and not node.keywords):
-            seq = read(node.args[0])
-            if type(seq) in (str, bytes, list, tuple, range, dict, set, frozenset):
-                return len(seq)
+        if isinstance(node, ast.Call) and not node.keywords:
+            if isinstance(node.func, ast.Name) and len(node.args) == 1:
+                name = node.func.id
+                if name in frame.f_locals or local(name) or name in frame.f_globals:
+                    raise ValueError
+                value = read(node.args[0])
+                kind = type(value)
+                if name == "len" and kind in (str, bytes, list, tuple, range, dict, set, frozenset):
+                    return len(value)
+                if name == "int" and kind in IP_ADDRESSES:
+                    return int(value)
+                if name == "str":
+                    return ip_text(value)
+                if name == "bin" and kind is int and value.bit_length() <= 1024:
+                    return bin(value)
+            if isinstance(node.func, ast.Attribute):
+                value = read(node.func.value)
+                if node.func.attr == "bit_count" and not node.args and type(value) is int and value.bit_length() <= 1024:
+                    return value.bit_count()
+                if node.func.attr == "count" and len(node.args) == 1 and type(value) is str and len(value) <= 16000:
+                    target = read(node.args[0])
+                    if type(target) is str:
+                        return value.count(target)
+            raise ValueError
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             n = read(node.operand)
             if type(n) in (int, float):
@@ -91,11 +161,20 @@ def evaluate(text, frame):
             a, b = read(node.left), read(node.right)
             if type(a) in (int, float) and type(b) in (int, float):
                 if all(type(n) is float or n.bit_length() <= 1024 for n in (a, b)):
+                    if type(a) is int and type(b) is int and 0 <= b <= 1024:
+                        if isinstance(node.op, ast.RShift):
+                            return a >> b
+                        if isinstance(node.op, ast.LShift) and a.bit_length() + b <= 1024:
+                            return a << b
                     return OPS[type(node.op)](a, b)
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
             a, b = read(node.left), read(node.comparators[0])
             if type(a) in SCALARS and type(b) in SCALARS:
                 return OPS[type(node.ops[0])](a, b)
+            if type(a) in IP_ADDRESSES and type(a) is type(b):
+                return OPS[type(node.ops[0])](a, b)
+            if type(a) in IP_ADDRESSES and type(b) in IP_NETWORKS and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+                return (a in network_snapshot(b)) != isinstance(node.ops[0], ast.NotIn)
         raise ValueError
 
     return read(expression(text))

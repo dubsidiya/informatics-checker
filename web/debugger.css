@@ -63,7 +63,7 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
 .dbg-body > div { height: 100%; }
 .dbg-vars, .dbg-terminal { display: flex; flex-direction: column; }
 .dbg-list, .dbg-terminal pre, .dbg-breaks { overflow: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
-.dbg-list { padding: 6px 12px 10px; }
+.dbg-list { padding: 6px 12px 10px; container-type: inline-size; }
 .dbg-value { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; font: 13px/1.6 var(--ed-font); }
 .dbg-value b { color: var(--ed-fn); font-weight: normal; max-width: 45%; overflow-wrap: anywhere; }
 .dbg-value code {
@@ -74,6 +74,15 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
 .dbg-value .changed { color: var(--ed-keyword); }
 .dbg-value .dbg-close { margin-left: auto; align-self: center; height: 22px; }
 .dbg-value .dbg-close svg { width: 14px; }
+@container (max-width: 430px) {
+  .dbg-value {
+    position: relative; flex-wrap: wrap; gap: 0 7px; line-height: 1.45;
+  }
+  .dbg-value:has(.dbg-close) { padding-right: 32px; }
+  .dbg-value b { flex-basis: 100%; max-width: none; }
+  .dbg-value small { overflow-wrap: anywhere; }
+  .dbg-value .dbg-close { position: absolute; right: 0; top: 0; height: 100%; }
+}
 .dbg-label { color: var(--ed-dim); margin: 5px 0 2px; }
 .dbg-note { color: var(--ed-dim); margin-block: 6px; line-height: 1.65; }
 .dbg form { gap: 6px; padding: 5px 8px; border-top: 1px solid var(--ed-line); }

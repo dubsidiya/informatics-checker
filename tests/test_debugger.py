@@ -103,6 +103,92 @@ class DebugTests(unittest.TestCase):
                          ["2", "3", "недоступно", "недоступно", "недоступно"])
         self.assertEqual(self.command("continue")["stdout"], "[1, 2]\n")
 
+    def test_ip_watches_and_conditional_stop_use_actual_values(self):
+        source = ("from ipaddress import ip_network, ip_address\n"
+                  "net = ip_network('192.0.2.6/29', strict=False)\n"
+                  "ip = ip_address('192.0.2.6')\n"
+                  "for addr in net:\n"
+                  "    print(addr, int(addr) - int(net.network_address))")
+        watches = ["net.netmask", "net.network_address", "net.broadcast_address", "net.prefixlen",
+                   "net.num_addresses", "net[-1]", "addr.packed[-1]", "int(ip) - int(net.network_address)",
+                   "bin(int(addr))[2:].count('1')", "int(addr).bit_count()"]
+        opts = {"points": [{"line": 5, "condition": "addr.packed[-1] == 3"}], "watches": watches}
+        result = self.start(source, **opts)
+        self.assertEqual(result["detail"], "Точка останова")
+        self.assertEqual(result["stdout"], "192.0.2.0 0\n192.0.2.1 1\n192.0.2.2 2\n")
+        self.assertEqual(values(result["globals"]), {"net": "192.0.2.0/29", "ip": "192.0.2.6", "addr": "192.0.2.3"})
+        self.assertEqual([row["value"] for row in result["frames"][0]["watches"]],
+                         ["255.255.255.248", "192.0.2.0", "192.0.2.7", "29", "8", "192.0.2.7", "3", "6", "5", "5"])
+        self.assertEqual(self.command("inspect", **opts)["frames"], result["frames"])
+        final = self.command("continue", **opts)
+        self.assertEqual(final["status"], "done")
+        self.assertTrue(final["stdout"].endswith("192.0.2.7 7\n"))
+
+    def test_ip_watches_do_not_fill_network_caches_or_advance_iterators(self):
+        source = ("from ipaddress import ip_network\n"
+                  "net = ip_network('192.0.2.0/31')\n"
+                  "before = sorted(vars(net))\n"
+                  "addresses = net.hosts()\n"
+                  "print(before == sorted(vars(net)), next(addresses))")
+        watches = ["net.hostmask", "net.broadcast_address", "net[0]", "net[-2]", "net[2]", "net[-3]",
+                   "next(addresses)", "net.hosts()", "net._prefixlen", "net.__dict__"]
+        state = self.start(source, points=[{"line": 5}], watches=watches)
+        self.assertEqual([row["value"] for row in state["frames"][0]["watches"]],
+                         ["0.0.0.1", "192.0.2.1", "192.0.2.0", "192.0.2.0"] + ["недоступно"] * 6)
+        self.assertEqual(self.command("continue")["stdout"], "True 192.0.2.0\n")
+
+    def test_ip_bit_operations_remain_bounded_and_match_the_running_program(self):
+        source = ("from ipaddress import ip_network, ip_address\n"
+                  "net = ip_network('192.0.2.0/29')\n"
+                  "host = ip_address('192.0.2.6')\n"
+                  "print(int(host) & int(net.hostmask), int(host) >> 24)")
+        names = ["int(host) & int(net.hostmask)", "int(host) >> 24", "1 << (32 - net.prefixlen)",
+                 "host in net", "host not in net", "str(net.netmask)", "1 << 1000000000", "1 << -1",
+                 "bin(1 << 1024)", "net[1:4]"]
+        result = self.start(source, points=[{"line": 4}], watches=names)
+        view = values(result["frames"][0]["watches"])
+        self.assertEqual(list(view.values()), ["6", "192", "8", "True", "False", "'255.255.255.248'"] + ["недоступно"] * 4)
+        self.assertEqual(self.command("continue")["stdout"], f"{view[names[0]]} {view[names[1]]}\n")
+
+    def test_ip_watch_boundaries_and_network_address_comparison(self):
+        source = ("from ipaddress import ip_network, ip_address\n"
+                  "host = ip_address('192.0.2.1')\n"
+                  "for prefix in (30, 31, 32):\n"
+                  "    net = ip_network(f'{host}/{prefix}', strict=False)\n"
+                  "    print(prefix)")
+        result = self.start(source, points=[{"line": 5, "condition": "net.network_address == host"}],
+                            watches=["net[0]", "net[-1]", "net.netmask", "net.num_addresses", "bin(int(net.hostmask))"])
+        self.assertEqual(result["stdout"], "30\n31\n")
+        self.assertEqual([row["value"] for row in result["frames"][0]["watches"]],
+                         ["192.0.2.1", "192.0.2.1", "255.255.255.255", "1", "'0b0'"])
+        self.command("continue")
+        for cidr, last, size in (("0.0.0.0/0", "255.255.255.255", 2**32),
+                                 ("2001:db8::/64", "2001:db8::ffff:ffff:ffff:ffff", 2**64)):
+            self.start("from ipaddress import ip_network\nnet = ip_network(" + repr(cidr) + ")")
+            done = self.command("continue", watches=["net[-1]", "net.broadcast_address", "net.num_addresses"])
+            self.assertEqual(values(done["globals"])["net"], cidr)
+            self.assertEqual([row["value"] for row in done["frames"][0]["watches"]], [last, last, str(size)])
+
+    def test_watch_shortcuts_never_dispatch_to_pupil_objects_or_shadowed_builtins(self):
+        source = ("from ipaddress import IPv4Address\n"
+                  "events = []\n"
+                  "class Address(IPv4Address):\n"
+                  "    @property\n"
+                  "    def packed(self): events.append('packed')\n"
+                  "    def __int__(self): events.append('int'); return 0\n"
+                  "    def __str__(self): events.append('str'); return ''\n"
+                  "    def count(self, x): events.append('count')\n"
+                  "    def bit_count(self): events.append('bits')\n"
+                  "x = Address('192.0.2.1')\n"
+                  "bin = len = lambda v: events.append('call')\n"
+                  "print(events)")
+        watches = ["x.packed", "int(x)", "str(x)", "x.count(1)", "x.bit_count()", "bin(7)", "len(events)",
+                   "bin.__name__", "x.real", "x.__dict__"]
+        state = self.start(source, points=[{"line": 12}], watches=watches)
+        self.assertEqual(values(state["globals"])["x"], "<Address>")
+        self.assertEqual([r["value"] for r in state["frames"][0]["watches"]], ["недоступно"] * len(watches))
+        self.assertEqual(self.command("continue")["stdout"], "[]\n")
+
     def test_unbound_local_does_not_inherit_the_value_of_a_global(self):
         opts = {"watches": ["n", "base"]}
         result = self.start("n=9\nbase=2\ndef f():\n n=4\n return n+base\nprint(f())",

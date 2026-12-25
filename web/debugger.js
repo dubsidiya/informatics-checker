@@ -1,6 +1,7 @@
 /* Shared by practice, control and the playground. Only the server runs Python. */
 window.PythonDebugger = (() => {
   "use strict";
+  let watchListId = 0;
 
   function node(tag, cls, text) {
     const el = document.createElement(tag);
@@ -116,6 +117,10 @@ window.PythonDebugger = (() => {
     const prompt = find(".dbg-prompt");
     const input = prompt.querySelector("input");
     const watch = find(".dbg-watch input");
+    const watchPlaceholder = watch.placeholder;
+    const suggestions = node("datalist");
+    suggestions.id = "dbg-watches-" + (++watchListId);
+    watch.after(suggestions);
     const data = find("textarea");
     const tabs = {};
     const controls = {};
@@ -261,6 +266,31 @@ window.PythonDebugger = (() => {
       return (repeated ? `#${index} ` : "") + frame.name + "()";
     }
 
+    function suggestWatches(frame) {
+      const options = [];
+      const seen = new Set();
+      const rows = frame ? [...(frame.locals || []), ...(current.globals || [])] : [];
+      for (const { name, type } of rows) {
+        if (seen.has(name) || !/^[\p{ID_Start}_][\p{ID_Continue}]*$/u.test(name)) continue;
+        seen.add(name);
+        let expressions;
+        if (type === "IPv4Network" || type === "IPv6Network") {
+          expressions = ["netmask", "network_address", "broadcast_address", "prefixlen", "num_addresses", "hostmask"]
+            .map(field => name + "." + field);
+        } else if (type === "IPv4Address" || type === "IPv6Address") {
+          expressions = [name + ".packed[-1]", "int(" + name + ")", "bin(int(" + name + "))", "int(" + name + ").bit_count()"];
+        } else continue;
+        for (const expression of expressions) {
+          if (expression.length <= watch.maxLength && !watches.includes(expression)) options.push(expression);
+        }
+        if (options.length >= 20) break;
+      }
+      suggestions.replaceChildren(...options.slice(0, 20).map(text => new Option(text, text)));
+      if (options.length) watch.setAttribute("list", suggestions.id);
+      else watch.removeAttribute("list");
+      watch.placeholder = options.length ? "Например, " + options[0] : watchPlaceholder;
+    }
+
     function renderValues() {
       list.replaceChildren();
       calls.replaceChildren(node("div", "dbg-label", "Стек вызовов"));
@@ -276,6 +306,7 @@ window.PythonDebugger = (() => {
       }
       calls.hidden = !current?.frames?.length;
       const frame = current?.frames?.[selected];
+      suggestWatches(frame);
       const last = frame?.id == null ? undefined : previous?.frames?.find(f => f.id === frame.id);
       function group(label, rows, before, canRemove = false) {
         if (!rows?.length) return;
@@ -402,6 +433,7 @@ window.PythonDebugger = (() => {
         panel.hidden = true;
         shell.classList.remove("debugging");
         previous = current = null;
+        suggestWatches(null);
         list.replaceChildren();
         calls.replaceChildren();
         output.textContent = "";
@@ -432,6 +464,7 @@ window.PythonDebugger = (() => {
         release(session);
         session = "";
         current = previous = null;
+        suggestWatches(null);
         panel.hidden = false;
         shell.classList.add("debugging");
         cm.closeHint();

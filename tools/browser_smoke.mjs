@@ -1863,6 +1863,51 @@ async function checkNetworkCompletion(send) {
   await edit("def score(a, b): return a + b\nscore(1, |)\ndef score(c): return c");
   await pupil.until('document.querySelector(".ide-tip:not([hidden]) strong")?.textContent === "b"');
   console.log("ok  Python locals stay in their functions, Ctrl+B and signature help follow the cursor");
+
+  await edit("for addr in net:\n    |print(addr)");
+  await key("F8", 119, 2);
+  await pupil.js('window.debugEl = s => document.querySelector(s); debugEl(".dbg-start").click()');
+  const paused = '!debugEl(".dbg-continue").disabled && debugEl(".dbg-status").textContent.includes("Точка останова")';
+  await pupil.until(paused);
+  const options = 'Array.from(debugEl(".dbg-watch input").list.options, opt => opt.value)';
+  const rows = () => pupil.js('Object.fromEntries(Array.from(document.querySelectorAll(".dbg-value"), row => [row.querySelector("b").textContent, row.querySelector("code").textContent]))');
+  assert.deepEqual(await rows(), { net: "192.0.2.8/29", addr: "192.0.2.8" });
+  for (const expression of ["net.netmask", "net.broadcast_address", "int(addr).bit_count()"]) {
+    assert((await pupil.js(options)).includes(expression));
+    await pupil.js(`debugEl(".dbg-watch input").value = ${JSON.stringify(expression)}; debugEl(".dbg-watch").requestSubmit()`);
+    await pupil.until(paused);
+    assert(!(await pupil.js(options)).includes(expression));
+  }
+  assert.deepEqual(await rows(), {
+    net: "192.0.2.8/29", addr: "192.0.2.8", "net.netmask": "255.255.255.248",
+    "net.broadcast_address": "192.0.2.15", "int(addr).bit_count()": "4",
+  });
+  await pupil.js(`
+    document.querySelectorAll(".dbg nav button")[2].click();
+    const condition = debugEl(".dbg-breaks input");
+    condition.value = "addr.packed[-1] == 11";
+    condition.dispatchEvent(new Event("input"));
+    document.querySelectorAll(".dbg nav button")[0].click();
+    debugEl(".dbg-continue").click();
+  `);
+  await pupil.until(paused);
+  assert.equal((await rows()).addr, "192.0.2.11");
+  assert.equal((await rows())["int(addr).bit_count()"], "6");
+  assert.equal(await pupil.js('debugEl(".dbg-value code.changed").title'), "Было 4");
+  await pupil.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 760, deviceScaleFactor: 1, mobile: true });
+  assert(await pupil.js(`(() => {
+    const list = debugEl(".dbg-list");
+    const fields = list.querySelectorAll(".dbg-value b, .dbg-value code");
+    return list.scrollWidth <= list.clientWidth && fields.length === 10 &&
+      Array.from(fields).every(el => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)));
+  })()`), "IP addresses and watch expressions should fit on a narrow phone");
+  await pupil.call("Emulation.clearDeviceMetricsOverride");
+  await pupil.js('debugEl(".dbg-continue").click()');
+  await pupil.until('debugEl(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await pupil.js('debugEl(".dbg-terminal pre").textContent'), Array.from({length: 8}, (_, i) => "192.0.2." + (i + 8) + "\n").join(""));
+  await pupil.js('debugEl(".dbg-close").click()');
+  assert(await pupil.js('!debugEl(".dbg-watch input").list && !debugEl(".dbg-watch datalist").childElementCount'));
+  console.log("ok  network and address watches follow the loop, stop on a specific octet and leave the program output intact");
 }
 
 async function checkGradingQueue(send) {
