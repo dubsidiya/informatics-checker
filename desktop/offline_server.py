@@ -105,13 +105,16 @@ from checker.control import (  # noqa: E402
     submission_for_grade,
     clean_progress,
     grade_variant,
+    merge_progress,
     new_variant,
     past_grace,
     progress_is_stale,
+    progress_reply,
     reject_bare_answers,
     resume_variant,
     task_file,
     validate_submission,
+    variant_bank,
 )
 from checker.debugger import debug_pool  # noqa: E402
 from checker.safety import find_forbidden  # noqa: E402
@@ -375,8 +378,11 @@ def _grade(state: dict, session: dict, token: str, payload: dict) -> dict:
         result = dict(sitting["result"])
     else:
         progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
-        graded, drafts = submission_for_grade(progress, payload, float(sitting["deadline"]), time.time())
+        bank = variant_bank(session["id"], token) if "editedAt" in payload else None
+        graded, drafts = submission_for_grade(progress, payload, float(sitting["deadline"]), time.time(), bank)
         result = _finish(state, sitting, graded, drafts)
+        if payload.get("sync_submission") is True and "editedAt" in payload:
+            return {**result, "progress": sitting["progress"], "submitted": True}
     if payload.get("sync_submission") is True and (replay or result["expired"]):
         return {**result, "progress": sitting.get("progress", {})}
     return result
@@ -393,12 +399,14 @@ def _progress(state: dict, session: dict, token: str, payload: dict) -> dict:
             progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
             _finish(state, sitting, progress.get("answers") or {}, progress.get("drafts") or {})
         return {"ok": False, "expired": True, "state": "expired"}
-    incoming = clean_progress(payload)
-    if progress_is_stale(sitting.get("progress"), incoming):
+    bank = variant_bank(session["id"], token) if "editedAt" in payload else None
+    incoming = clean_progress(payload, bank)
+    previous = sitting.get("progress") or {}
+    if "editedAt" not in incoming and progress_is_stale(previous, incoming):
         return {"ok": False, "expired": False, "state": "stale"}
-    sitting["progress"] = incoming
+    sitting["progress"] = merge_progress(clean_progress(previous, bank), incoming)
     _save(state)
-    return {"ok": True, "expired": False, "state": "saved"}
+    return progress_reply("saved", incoming, sitting["progress"])
 
 
 def _playground(payload: dict, cancel=None) -> dict:

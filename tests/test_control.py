@@ -759,6 +759,88 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual([len(row["code"]) for row in review if "code" in row], [30000] * 10)
         self.assertTrue(all(row["code"] == code for row in review if "code" in row))
 
+    def test_parallel_question_edits_keep_both_programs_and_grade_the_combined_paper_once(self):
+        from checker.store import list_attempts
+
+        _, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Вкладки контрольной", "password": "test-pass"}
+        )
+        cookie = self._cookie(headers, "student")
+
+        def send(action, body, expected=200):
+            status, _, data = self._request("POST", "/api/control/" + action, body, cookie, session["csrf"])
+            self.assertEqual(status, expected, data)
+            return data
+
+        paper = send("start", {})
+        base = {"token": paper["token"]}
+        a, b, c, d = [t["id"] for t in paper["tasks"] if not t.get("parts")][:4]
+        game = next(t["id"] for t in paper["tasks"] if t.get("parts"))
+
+        def edit(key, stamp):
+            return dict(base, savedAt=stamp, editedAt={key: stamp}, answers={key: BY_ID[key]["answer"]},
+                        drafts={key: {"code": f"print({stamp})", "stdin": str(stamp)}})
+
+        # A legacy paper can be resumed by the newer UI without losing its first answer.
+        original = edit(a, 200)
+        original.pop("editedAt")
+        self.assertTrue(send("progress", original)["ok"])
+        later = edit(b, 300)
+        later["answers"][a] = ""
+        later["drafts"][a] = {"code": "# no edit in this tab"}
+        updated = send("progress", later)
+        self.assertEqual(set(updated["updates"]), {a})
+        self.assertEqual(updated["updates"][a]["draft"], original["drafts"][a])
+        self.assertNotIn("expected", json.dumps(updated))
+        # An older edit to a different question must still be kept.
+        delayed = edit(game, 100)
+        self.assertEqual(set(send("progress", delayed)["updates"]), {a, b})
+        same = edit(b, 300)
+        same["drafts"][b]["code"] = "print(-1)"
+        for stale in (edit(b, 50), same):
+            self.assertEqual(send("progress", stale)["updates"][b]["draft"]["code"], "print(300)")
+        before = send("resume", base)["progress"]
+        self.assertEqual(before["savedAt"], 300)
+        self.assertEqual(before["editedAt"], {a: 200, b: 300, game: 100})
+        self.assertEqual(set(before["answers"][game]), {"19", "20", "21"})
+        invalid = next(key for key in BY_ID if key not in {q["id"] for q in paper["tasks"]})
+        for bad in ([a], {a: True}, {a: -1}, {a: 0.1}, {invalid: 500}, {d: 10}):
+            for action in ("progress", "grade"):
+                send(action, dict(original, editedAt=bad), 400)
+        self.assertEqual(send("resume", base)["progress"], before)
+        # Grade even if the last autosave was lost and the browser has an old copy of b.
+        final = dict(edit(c, 210), sync_submission=True)
+        final["drafts"][b] = {"code": "# outdated"}
+        final["answers"][b] = ""
+        result = send("grade", final)
+        self.assertTrue(result["submitted"])
+        self.assertEqual(result["score"], 4)
+        saved = result["progress"]
+        for key, stamp in ((a, 200), (b, 300), (c, 210), (game, 100)):
+            self.assertEqual(saved["drafts"][key], edit(key, stamp)["drafts"][key])
+        self.assertEqual(send("grade", dict(edit(d, 410), sync_submission=True))["progress"], saved)
+        self.assertEqual(send("resume", base)["progress"], saved)
+        self.assertEqual(len(list_attempts(student_id=session["student_id"])), 1)
+
+    def test_parallel_edits_do_not_mix_code_and_answers_at_the_deadline(self):
+        from checker.control import submission_for_grade
+
+        a, b = [key for key, q in BY_ID.items() if not q.get("parts")][:2]
+        previous = {"answers": {a: "1"}, "drafts": {a: {"code": "print(1)"}}, "savedAt": 20, "editedAt": {a: 20}}
+        sent = {"answers": {a: "", b: "2"}, "drafts": {a: {"code": "# old"}, b: {"code": "print(2)"}},
+                "savedAt": 15, "editedAt": {a: 7, b: 15}}
+        given, used = submission_for_grade(previous, sent, deadline=50, now=51)
+        self.assertEqual(given, {a: "1", b: "2"})
+        self.assertEqual(used[a]["code"], "print(1)")
+        self.assertEqual(used[b]["code"], "print(2)")
+        given, used = submission_for_grade(previous, sent, deadline=50, now=90)
+        self.assertEqual(given, {a: "1"})
+        self.assertEqual(set(used), {a})
+        cleared = {"answers": {a: ""}, "drafts": {a: {"code": "", "stdin": ""}},
+                   "savedAt": 30, "editedAt": {a: 30}}
+        given, used = submission_for_grade(previous, cleared, deadline=50, now=45)
+        self.assertEqual((given[a], used[a]["code"]), ("", ""))
+
     def test_late_autosave_does_not_replace_a_newer_draft(self):
         status, headers, session = self._request(
             "POST", "/api/student/register", {"student": "Очередь сохранения", "password": "test-pass"}

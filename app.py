@@ -26,6 +26,7 @@ from checker.control import (
     ControlError,
     capture_paper,
     paper_bank,
+    progress_reply,
     public_task,
     submission_for_grade,
     clean_progress,
@@ -39,6 +40,7 @@ from checker.control import (
     resume_variant,
     task_file,
     validate_submission,
+    variant_bank,
 )
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
@@ -348,12 +350,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _control_progress(self, session: dict, token: str, payload: dict) -> None:
         bank = paper_bank(control_bank_row(session["student_id"], token))
-        status = save_control_progress(session["student_id"], token, clean_progress(payload, bank))
+        if "editedAt" in payload:
+            bank = variant_bank(session["student_id"], token, bank)
+        incoming = clean_progress(payload, bank)
+        status, saved = save_control_progress(session["student_id"], token, incoming, bank)
         if status == "expired":
             sitting = self._control_sitting(session["student_id"], token)
             if sitting and past_grace(float(sitting["deadline"])):
                 self._finalize_expired(session, sitting)
-        self._send_json({"ok": status == "saved", "expired": status == "expired", "state": status})
+        self._send_json(progress_reply(status, incoming, saved))
 
     def _control_resume(self, sitting: dict) -> dict:
         view = resume_variant(sitting["student_id"], sitting["token"], paper_bank(sitting), sitting["deadline"])
@@ -438,7 +443,7 @@ class Handler(SimpleHTTPRequestHandler):
         return self._with_progress(result, sitting) if sync else result
 
     def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict,
-                      bank: dict | None, *, sync: bool = False) -> dict:
+                      bank: dict | None, *, sync: bool = False, combined: bool = False) -> dict:
         student_id = sitting["student_id"]
         result["deadline"] = round(sitting["deadline"] * 1000)
         if session and session.get("student_id") == student_id:
@@ -462,6 +467,8 @@ class Handler(SimpleHTTPRequestHandler):
         if previous is not None:
             return self._finished_paper(previous, sync)
         self._mail_control(name, result, given, drafts, bank)
+        if sync and combined:
+            return {**result, "progress": progress, "submitted": True}
         if sync and result["expired"]:
             return {**result, "progress": progress}
         return result
@@ -511,11 +518,13 @@ class Handler(SimpleHTTPRequestHandler):
             return self._finished_paper(sitting, sync)
         deadline = float(sitting["deadline"])
         bank = paper_bank(sitting)
-        graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received, bank)
+        combined = "editedAt" in payload
+        edit_bank = variant_bank(student_id, token, bank) if combined else bank
+        graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received, edit_bank)
         result = reject_bare_answers(grade_variant(student_id, token, graded, bank), graded, kept_drafts)
         result["finished"] = True
         result["expired"] = received >= deadline
-        return self._store_finish(session, sitting, result, graded, kept_drafts, bank, sync=sync)
+        return self._store_finish(session, sitting, result, graded, kept_drafts, bank, sync=sync, combined=combined)
 
     def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
         # Both pages use the same runner. The control editor must belong to an

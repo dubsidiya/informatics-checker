@@ -101,6 +101,27 @@ class OfflineControlTests(unittest.TestCase):
         self.assertIn("print(0)", text)
         self.assertFalse((self.home / "outbox").exists())
 
+    def test_different_questions_from_two_windows_survive_in_one_desktop_report(self):
+        paper = self.post("control/start", {})
+        a, b = [t["id"] for t in paper["tasks"] if not t.get("parts")][:2]
+
+        def edit(key, stamp):
+            return {"token": paper["token"], "savedAt": stamp, "editedAt": {key: stamp},
+                    "answers": {key: str(stamp)}, "drafts": {key: {"code": f"print({stamp})"}}}
+
+        self.assertTrue(self.post("control/progress", edit(a, 789))["ok"])
+        combined = self.post("control/progress", edit(b, 456))
+        self.assertEqual(combined["updates"][a]["draft"]["code"], "print(789)")
+        final = self.post("control/grade", dict(edit(b, 456), sync_submission=True))
+        self.assertEqual(final["progress"]["answers"], {a: "789", b: "456"})
+        self.assertTrue(final["submitted"])
+        self.assertEqual(self.post("control/resume", {"token": paper["token"]})["progress"], final["progress"])
+        reports = list(self.desk.glob("*.txt"))
+        self.assertEqual(len(reports), 1)
+        text = reports[0].read_text(encoding="utf-8")
+        for stamp in ("789", "456"):
+            self.assertIn(f"print({stamp})", text)
+
     def test_unreadable_offline_papers_are_not_overwritten(self):
         path = self.home / "papers.json"
         for damaged in (b'{"papers":', b'{"accounts":null}', bytes([128])):

@@ -911,6 +911,13 @@ def _clock(started: float, deadline: float | None = None) -> dict:
     }
 
 
+def variant_bank(student_id: str, token: str, bank: dict | None = None) -> dict:
+    """Limit synchronized edits to the issued questions, including papers without a stored bank."""
+    ids, _ = _open_token(token, student_id, bank)
+    source = BY_ID if bank is None else bank
+    return {key: source[key] for key in ids}
+
+
 def clean_progress(payload: dict, bank: dict | None = None) -> dict:
     """Keep the original fields or reject the write. Never grade a truncated program."""
     source = BY_ID if bank is None else bank
@@ -955,12 +962,20 @@ def clean_progress(payload: dict, bank: dict | None = None) -> dict:
         saved_at = 0
     # A clock set into the future must not make this draft look newer than later honest saves.
     saved_at = max(0, min(saved_at, int(time.time() * 1000)))
-    return {
+    result = {
         "answers": answers,
         "drafts": drafts,
         "current": max(0, min(VARIANT_SIZE - 1, current)),
         "savedAt": saved_at,
     }
+    if "editedAt" in payload:
+        edits = payload["editedAt"]
+        if (not isinstance(edits, dict) or len(edits) > VARIANT_SIZE
+                or any((key not in answers and key not in drafts) or type(stamp) is not int
+                       or stamp < 0 or stamp > 2**53 - 1 for key, stamp in edits.items())):
+            raise ControlError("Не удалось определить изменённые задачи. Обнови страницу перед сохранением.")
+        result["editedAt"] = {key: min(stamp, saved_at) for key, stamp in edits.items()}
+    return result
 
 
 def progress_is_stale(previous: object, incoming: dict) -> bool:
@@ -971,6 +986,47 @@ def progress_is_stale(previous: object, incoming: dict) -> bool:
     return isinstance(old, int) and old > incoming["savedAt"]
 
 
+def merge_progress(previous: dict, incoming: dict) -> dict:
+    """Keep the last deliberate edit per question. Never splice an answer onto another program."""
+    if "editedAt" not in incoming:
+        return incoming
+    edits = previous.get("editedAt")
+    if edits is None:
+        # Older papers have a single timestamp for all their populated fields.
+        edits = dict.fromkeys(previous["answers"].keys() | previous["drafts"].keys(), previous["savedAt"])
+    result = {
+        "answers": dict(previous["answers"]), "drafts": dict(previous["drafts"]),
+        "savedAt": max(previous["savedAt"], incoming["savedAt"]),
+        "current": (previous if progress_is_stale(previous, incoming) else incoming)["current"],
+        "editedAt": dict(edits),
+    }
+    for key, stamp in incoming["editedAt"].items():
+        if stamp <= edits.get(key, -1):
+            continue
+        result["editedAt"][key] = stamp
+        for field in ("answers", "drafts"):
+            if key in incoming[field]:
+                result[field][key] = incoming[field][key]
+            else:
+                result[field].pop(key, None)
+    return result
+
+
+def progress_reply(status: str, incoming: dict, saved: dict | None = None) -> dict:
+    """A normal autosave is a small acknowledgement. Send only missing or newer questions."""
+    reply = {"ok": status == "saved", "expired": status == "expired", "state": status}
+    if status == "saved" and saved is not None and "editedAt" in incoming:
+        updates = {}
+        for key, stamp in saved["editedAt"].items():
+            if (stamp == incoming["editedAt"].get(key)
+                    and all(saved[k].get(key) == incoming[k].get(key) for k in ("answers", "drafts"))):
+                continue
+            updates[key] = {"editedAt": stamp, "answer": saved["answers"].get(key), "draft": saved["drafts"].get(key)}
+        if updates:
+            reply["updates"] = updates
+    return reply
+
+
 def submission_for_grade(saved: dict, body: dict, deadline: float, now: float,
                          bank: dict | None = None) -> tuple[dict, dict]:
     """Keep the same revision of the answers and code, including at automatic hand-in."""
@@ -978,6 +1034,9 @@ def submission_for_grade(saved: dict, body: dict, deadline: float, now: float,
     if past_grace(deadline, now):
         return previous["answers"], previous["drafts"]
     incoming = clean_progress(body, bank)
+    if "editedAt" in incoming:
+        merged = merge_progress(previous, incoming)
+        return merged["answers"], merged["drafts"]
     if "savedAt" in body and progress_is_stale(previous, incoming):
         if now < deadline:
             raise ControlError("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
