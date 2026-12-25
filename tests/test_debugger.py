@@ -124,6 +124,68 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(final["status"], "done")
         self.assertTrue(final["stdout"].endswith("192.0.2.7 7\n"))
 
+    def test_compound_breakpoint_compares_networks_and_stops_before_print(self):
+        source = ("from ipaddress import ip_network\n"
+                  "na = ip_network('10.0.0.1/29', strict=False)\n"
+                  "nb = ip_network('10.0.0.5/29', strict=False)\n"
+                  "other = ip_network('10.0.0.0/30')\n"
+                  "for addr in na:\n"
+                  "    print(addr)")
+        condition = "na == nb and na != other and 2 <= addr.packed[-1] < 5 and not addr.packed[-1] % 2"
+        opts = {"points": [{"line": 6, "condition": condition}],
+                "watches": [condition, "addr", "na == other", "nb == na != other", "na[-1] - 1", "na[0] + 1"]}
+        for i in [2, 4]:
+            r = self.start(source, **opts) if i == 2 else self.command("continue", **opts)
+            self.assertEqual(r["detail"], "Точка останова")
+            self.assertEqual(r["stdout"], "".join(f"10.0.0.{j}\n" for j in range(i)))
+            self.assertEqual([w["value"] for w in r["frames"][0]["watches"]],
+                             ["True", f"10.0.0.{i}", "False", "True", "10.0.0.6", "10.0.0.1"])
+        self.assertEqual(self.command("continue", **opts)["status"], "done")
+
+    def test_logical_operators_preserve_operands_and_short_circuit(self):
+        source = "best = None\nn = 4\na = []\nprint(n)"
+        condition = "(best is None or n < best) and not a"
+        watches = ["n or missing", "0 and missing", "a and a[0]", "best is not None", "best is None",
+                   "n < 3 < 1 / 0", "0 or n and 'yes'", "n > 0 and n < 7 or 1 / 0", "not n == 4", "2 <= n < 4"]
+        r = self.start(source, points=[{"line": 4, "condition": condition}], watches=watches)
+        self.assertEqual(r["detail"], "Точка останова")
+        self.assertEqual([w["value"] for w in r["frames"][0]["watches"]],
+                         ["4", "0", "[]", "False", "True", "False", "'yes'", "True", "False", "False"])
+        self.assertEqual(self.command("continue")["stdout"], "4\n")
+
+    def test_watch_binary_padding_and_octets_match_python(self):
+        source = ("from ipaddress import ip_network\n"
+                  "net = ip_network('10.0.0.0/29')\n"
+                  "addr = net[2]\n"
+                  "print(f'{int(addr):032b}', int(str(net.netmask).split('.')[3]))")
+        watches = ["format(int(addr), '032b')", "f'{int(addr):032b}'", "f'{int(addr):032b}'.count('0')",
+                   "int(str(net.netmask).split('.')[3])", "format(addr.packed[-1], '08b')",
+                   "format(int(addr), '01000000000b')", "f'{2:0999999b}'", "format(1, 'f')",
+                   "f'{2:{3}b}'", "int('9' * 1000000)"]
+        r = self.start(source, points=[{"line": 4}], watches=watches)
+        bits = "00001010000000000000000000000010"
+        self.assertEqual([w["value"] for w in r["frames"][0]["watches"]],
+                         [repr(bits), repr(bits), "29", "248", "'00000010'"] + ["недоступно"] * 5)
+        self.assertEqual(self.command("continue")["stdout"], bits + " 248\n")
+
+    def test_conditions_do_not_dispatch_truth_comparison_or_format_to_user_code(self):
+        source = ("calls = []\n"
+                  "class Custom:\n"
+                  "    def __bool__(self): calls.append(1); return True\n"
+                  "    def __eq__(self, other): calls.append(2); return True\n"
+                  "    def __format__(self, spec): calls.append(3); return ''\n"
+                  "    def split(self, sep): calls.append(4); return []\n"
+                  "x = Custom()\n"
+                  "format = lambda n, spec: calls.append(5)\n"
+                  "print(calls)")
+        watches = ["not x", "x or 1", "x and 2", "x == x", "f'{x:032b}'", "x.split('.')",
+                   "format(2, '08b')", "True or x", "False and x", "x is not None"]
+        r = self.start(source, points=[{"line": 9, "condition": "True and x"}], watches=watches)
+        self.assertEqual(r["detail"], "Проверь условие точки останова")
+        self.assertEqual([w["value"] for w in r["frames"][0]["watches"]],
+                         ["недоступно"] * 7 + ["True", "False", "True"])
+        self.assertEqual(self.command("continue")["stdout"], "[]\n")
+
     def test_ip_watches_do_not_fill_network_caches_or_advance_iterators(self):
         source = ("from ipaddress import ip_network\n"
                   "net = ip_network('192.0.2.0/31')\n"

@@ -1872,6 +1872,15 @@ async function checkNetworkCompletion(send) {
   const options = 'Array.from(debugEl(".dbg-watch input").list.options, opt => opt.value)';
   const rows = () => pupil.js('Object.fromEntries(Array.from(document.querySelectorAll(".dbg-value"), row => [row.querySelector("b").textContent, row.querySelector("code").textContent]))');
   assert.deepEqual(await rows(), { net: "192.0.2.8/29", addr: "192.0.2.8" });
+  const bits = () => pupil.js(`Array.from(document.querySelectorAll(".dbg-bits:not([hidden])"), row => ({
+    octets: Array.from(row.querySelectorAll(":scope > span"), s => s.textContent),
+    prefix: Array.from(row.querySelectorAll(".dbg-prefix"), s => s.textContent).join("").length
+  }))`);
+  assert.deepEqual(await bits(), []);
+  await pupil.js('document.querySelectorAll(".dbg-bit-toggle").forEach(button => button.click())');
+  const firstIp = ["11000000", "00000000", "00000010", "00001000"];
+  assert.deepEqual(await bits(), [{ octets: firstIp, prefix: 29 }, { octets: firstIp, prefix: 0 }]);
+  assert((await pupil.js(options)).includes("format(int(addr), '032b')"));
   for (const expression of ["net.netmask", "net.broadcast_address", "int(addr).bit_count()"]) {
     assert((await pupil.js(options)).includes(expression));
     await pupil.js(`debugEl(".dbg-watch input").value = ${JSON.stringify(expression)}; debugEl(".dbg-watch").requestSubmit()`);
@@ -1885,7 +1894,7 @@ async function checkNetworkCompletion(send) {
   await pupil.js(`
     document.querySelectorAll(".dbg nav button")[2].click();
     const condition = debugEl(".dbg-breaks input");
-    condition.value = "addr.packed[-1] == 11";
+    condition.value = "addr in net and 10 <= addr.packed[-1] < 12 and addr.packed[-1] % 2 != 0";
     condition.dispatchEvent(new Event("input"));
     document.querySelectorAll(".dbg nav button")[0].click();
     debugEl(".dbg-continue").click();
@@ -1894,6 +1903,11 @@ async function checkNetworkCompletion(send) {
   assert.equal((await rows()).addr, "192.0.2.11");
   assert.equal((await rows())["int(addr).bit_count()"], "6");
   assert.equal(await pupil.js('debugEl(".dbg-value code.changed").title'), "Было 4");
+  assert.deepEqual(await bits(), [
+    { octets: firstIp, prefix: 29 }, { octets: [...firstIp.slice(0, 3), "00001011"], prefix: 0 },
+  ]);
+  assert(await pupil.js(`Array.from(document.querySelectorAll(".dbg-bit-toggle")).every(button =>
+      document.getElementById(button.getAttribute("aria-controls")).hidden === (button.getAttribute("aria-expanded") === "false"))`));
   await pupil.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 760, deviceScaleFactor: 1, mobile: true });
   assert(await pupil.js(`(() => {
     const list = debugEl(".dbg-list");
@@ -1907,6 +1921,7 @@ async function checkNetworkCompletion(send) {
   assert.equal(await pupil.js('debugEl(".dbg-terminal pre").textContent'), Array.from({length: 8}, (_, i) => "192.0.2." + (i + 8) + "\n").join(""));
   await pupil.js('debugEl(".dbg-close").click()');
   assert(await pupil.js('!debugEl(".dbg-watch input").list && !debugEl(".dbg-watch datalist").childElementCount'));
+  assert.deepEqual(await bits(), []);
   console.log("ok  network and address watches follow the loop, stop on a specific octet and leave the program output intact");
 }
 

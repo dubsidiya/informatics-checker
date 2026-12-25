@@ -278,7 +278,9 @@ window.PythonDebugger = (() => {
           expressions = ["netmask", "network_address", "broadcast_address", "prefixlen", "num_addresses", "hostmask"]
             .map(field => name + "." + field);
         } else if (type === "IPv4Address" || type === "IPv6Address") {
-          expressions = [name + ".packed[-1]", "int(" + name + ")", "bin(int(" + name + "))", "int(" + name + ").bit_count()"];
+          const width = type === "IPv4Address" ? 32 : 128;
+          expressions = [name + ".packed[-1]", "int(" + name + ")", "bin(int(" + name + "))",
+            `format(int(${name}), '0${width}b')`, "int(" + name + ").bit_count()"];
         } else continue;
         for (const expression of expressions) {
           if (expression.length <= watch.maxLength && !watches.includes(expression)) options.push(expression);
@@ -291,7 +293,49 @@ window.PythonDebugger = (() => {
       watch.placeholder = options.length ? "Например, " + options[0] : watchPlaceholder;
     }
 
+    function showBits(row, variable, key, expanded) {
+      if (!["IPv4Address", "IPv4Network"].includes(variable.type)) return;
+      const match = /^(\d{1,3}(?:\.\d{1,3}){3})(?:\/(\d{1,2}))?$/.exec(variable.value);
+      if (!match || (match[2] != null) !== (variable.type === "IPv4Network")) return;
+      const octets = match[1].split(".").map(Number);
+      const prefix = Number(match[2] || 0);
+      if (prefix > 32 || octets.some(n => n > 255)) return;
+      const toggle = node("button", "dbg-bit-toggle", "32 бита");
+      toggle.type = "button";
+      toggle.dataset.key = key;
+      toggle.setAttribute("aria-label", "Двоичная запись " + variable.name);
+      const bits = node("div", "dbg-bits");
+      bits.id = suggestions.id + "-bits-" + list.childElementCount;
+      toggle.setAttribute("aria-controls", bits.id);
+      for (const [i, octet] of octets.entries()) {
+        const binary = octet.toString(2).padStart(8, "0");
+        const group = node("span");
+        const n = Math.max(0, Math.min(8, prefix - i * 8));
+        if (n) group.append(node("span", "dbg-prefix", binary.slice(0, n)));
+        group.append(binary.slice(n));
+        bits.append(group);
+      }
+      if (match[2]) {
+        bits.title = "Подчёркнутые биты задают сеть, остальные — номер узла";
+        bits.append(node("small", "", `Сеть ${prefix} · Узел ${32 - prefix}`));
+      }
+      function expand(open) {
+        toggle.setAttribute("aria-expanded", String(open));
+        bits.hidden = !open;
+      }
+      toggle.onclick = () => {
+        expand(bits.hidden);
+        const overflow = bits.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
+        if (!bits.hidden && overflow > 0) list.scrollTop += overflow;
+      };
+      expand(expanded.has(key));
+      row.append(toggle);
+      list.append(bits);
+    }
+
     function renderValues() {
+      const expanded = new Set(Array.from(list.querySelectorAll('.dbg-bit-toggle[aria-expanded="true"]'),
+        button => button.dataset.key));
       list.replaceChildren();
       calls.replaceChildren(node("div", "dbg-label", "Стек вызовов"));
       for (const [index, frame] of (current?.frames || []).entries()) {
@@ -318,6 +362,8 @@ window.PythonDebugger = (() => {
           const value = node("code", changed ? "changed" : "", v.value);
           if (changed) value.title = "Было " + old.value;
           row.append(node("b", "", v.name), node("span", "", "="), value, node("small", "", v.type));
+          list.append(row);
+          showBits(row, v, JSON.stringify([frame?.id, label, v.name]), expanded);
           if (canRemove) {
             const remove = button("close", "Убрать выражение " + v.name);
             remove.disabled = busy;
@@ -327,7 +373,6 @@ window.PythonDebugger = (() => {
             };
             row.append(remove);
           }
-          list.append(row);
         }
       }
       if (current?.returned && !selected) group("Возвращено", [current.returned]);

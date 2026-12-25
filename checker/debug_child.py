@@ -87,6 +87,42 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.Gt: operator.gt,
        ast.LtE: operator.le, ast.GtE: operator.ge}
 SCALARS = (int, float, bool, str, type(None))
+CONTAINERS = (bytes, list, tuple, range, dict, set, frozenset)
+BINARY_FORMATS = {"b"} | {f"0{width}b" for width in range(1, 129)}
+
+
+def binary_text(value, spec):
+    # Never use an arbitrary format string or call a pupil's __format__.
+    if (type(value) is int and value.bit_length() <= 1024 and type(spec) is str
+            and len(spec) <= 5 and spec in BINARY_FORMATS):
+        return format(value, spec)
+    raise ValueError
+
+
+def truth(value):
+    if type(value) in SCALARS or type(value) in CONTAINERS:
+        return bool(value)
+    raise ValueError
+
+
+def compare(a, op, b):
+    if isinstance(op, (ast.Is, ast.IsNot)):
+        if a is None or b is None or type(a) is bool or type(b) is bool:
+            return (a is b) != isinstance(op, ast.IsNot)
+        raise ValueError
+    if isinstance(op, (ast.In, ast.NotIn)):
+        if type(a) in IP_ADDRESSES and type(b) in IP_NETWORKS:
+            return (a in network_snapshot(b)) != isinstance(op, ast.NotIn)
+        if (type(a) is str and type(b) is str) or (type(a) is int and type(b) is range):
+            return (a in b) != isinstance(op, ast.NotIn)
+        raise ValueError
+    if type(a) in SCALARS and type(b) in SCALARS:
+        return OPS[type(op)](a, b)
+    if type(a) in IP_ADDRESSES and type(b) in IP_ADDRESSES:
+        return OPS[type(op)](a, b)
+    if type(a) in IP_NETWORKS and type(b) in IP_NETWORKS:
+        return OPS[type(op)](network_snapshot(a), network_snapshot(b))
+    raise ValueError
 
 
 @lru_cache(maxsize=64)
@@ -111,6 +147,13 @@ def evaluate(text, frame):
             return frame.f_globals[node.id]
         if isinstance(node, ast.Constant) and type(node.value) in SCALARS:
             return node.value
+        if isinstance(node, ast.JoinedStr) and len(node.values) == 1:
+            part = node.values[0]
+            if isinstance(part, ast.FormattedValue) and part.conversion == -1 and part.format_spec:
+                parts = part.format_spec.values
+                if len(parts) == 1 and isinstance(parts[0], ast.Constant):
+                    return binary_text(read(part.value), parts[0].value)
+            raise ValueError
         if isinstance(node, ast.Attribute):
             value = read(node.value)
             if type(value) in IP_NETWORKS and node.attr in NETWORK_FIELDS:
@@ -130,15 +173,19 @@ def evaluate(text, frame):
             if type(seq) in (str, bytes, list, tuple, range, dict) and type(key) in SCALARS:
                 return seq[key]
         if isinstance(node, ast.Call) and not node.keywords:
-            if isinstance(node.func, ast.Name) and len(node.args) == 1:
+            if isinstance(node.func, ast.Name):
                 name = node.func.id
                 if name in frame.f_locals or local(name) or name in frame.f_globals:
                     raise ValueError
+                if name == "format" and len(node.args) == 2:
+                    return binary_text(read(node.args[0]), read(node.args[1]))
+                if len(node.args) != 1:
+                    raise ValueError
                 value = read(node.args[0])
                 kind = type(value)
-                if name == "len" and kind in (str, bytes, list, tuple, range, dict, set, frozenset):
+                if name == "len" and (kind is str or kind in CONTAINERS):
                     return len(value)
-                if name == "int" and kind in IP_ADDRESSES:
+                if name == "int" and (kind in IP_ADDRESSES or (kind is str and len(value) <= 128)):
                     return int(value)
                 if name == "str":
                     return ip_text(value)
@@ -152,13 +199,30 @@ def evaluate(text, frame):
                     target = read(node.args[0])
                     if type(target) is str:
                         return value.count(target)
+                if node.func.attr == "split" and len(node.args) == 1 and type(value) is str and len(value) <= 160:
+                    sep = read(node.args[0])
+                    if type(sep) is str and len(sep) == 1:
+                        return value.split(sep)
             raise ValueError
+        if isinstance(node, ast.BoolOp):
+            # Like Python, return the actual operand and skip unnecessary reads.
+            value = read(node.values[0])
+            for other in node.values[1:]:
+                if truth(value) == isinstance(node.op, ast.Or):
+                    break
+                value = read(other)
+            return value
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not truth(read(node.operand))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             n = read(node.operand)
             if type(n) in (int, float):
                 return -n
         if isinstance(node, ast.BinOp):
             a, b = read(node.left), read(node.right)
+            if (type(a) in IP_ADDRESSES and type(b) is int and b.bit_length() <= 128
+                    and isinstance(node.op, (ast.Add, ast.Sub))):
+                return OPS[type(node.op)](a, b)
             if type(a) in (int, float) and type(b) in (int, float):
                 if all(type(n) is float or n.bit_length() <= 1024 for n in (a, b)):
                     if type(a) is int and type(b) is int and 0 <= b <= 1024:
@@ -167,14 +231,14 @@ def evaluate(text, frame):
                         if isinstance(node.op, ast.LShift) and a.bit_length() + b <= 1024:
                             return a << b
                     return OPS[type(node.op)](a, b)
-        if isinstance(node, ast.Compare) and len(node.ops) == 1:
-            a, b = read(node.left), read(node.comparators[0])
-            if type(a) in SCALARS and type(b) in SCALARS:
-                return OPS[type(node.ops[0])](a, b)
-            if type(a) in IP_ADDRESSES and type(a) is type(b):
-                return OPS[type(node.ops[0])](a, b)
-            if type(a) in IP_ADDRESSES and type(b) in IP_NETWORKS and isinstance(node.ops[0], (ast.In, ast.NotIn)):
-                return (a in network_snapshot(b)) != isinstance(node.ops[0], ast.NotIn)
+        if isinstance(node, ast.Compare):
+            left = read(node.left)
+            for op, right_node in zip(node.ops, node.comparators):
+                right = read(right_node)
+                if not compare(left, op, right):
+                    return False
+                left = right
+            return True
         raise ValueError
 
     return read(expression(text))
@@ -286,9 +350,7 @@ class Debugger:
             condition = self.points[line]
             try:
                 match = evaluate(condition, frame) if condition else True
-                if type(match) not in SCALARS:
-                    raise ValueError
-                if match:
+                if truth(match):
                     stop, detail = True, "Точка останова"
             except Exception:
                 stop, detail = True, "Проверь условие точки останова"

@@ -74,6 +74,15 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
 .dbg-value .changed { color: var(--ed-keyword); }
 .dbg-value .dbg-close { margin-left: auto; align-self: center; height: 22px; }
 .dbg-value .dbg-close svg { width: 14px; }
+.ide .dbg-bit-toggle {
+  flex: none; font: 11px/1.5 var(--sans); color: var(--ed-fn); padding: 3px 6px;
+}
+.dbg-bits:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 1ch; margin: 0 0 5px;
+  color: var(--ed-fg); font: 13px/1.6 var(--ed-font);
+}
+.dbg-bits small { color: var(--ed-dim); font: 11px/1.5 var(--sans); }
+.dbg-prefix { color: var(--ed-fn); text-decoration: underline; text-underline-offset: 3px; }
 @container (max-width: 430px) {
   .dbg-value {
     position: relative; flex-wrap: wrap; gap: 0 7px; line-height: 1.45;
@@ -82,6 +91,10 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
   .dbg-value b { flex-basis: 100%; max-width: none; }
   .dbg-value small { overflow-wrap: anywhere; }
   .dbg-value .dbg-close { position: absolute; right: 0; top: 0; height: 100%; }
+}
+@container (max-width: 330px) {
+  .dbg-value:has(.dbg-bit-toggle) small { display: none; }
+  .dbg-bits:not([hidden]) { gap: 2px .65ch; font-size: 12px; }
 }
 .dbg-label { color: var(--ed-dim); margin: 5px 0 2px; }
 .dbg-note { color: var(--ed-dim); margin-block: 6px; line-height: 1.65; }
