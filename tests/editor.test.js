@@ -334,6 +334,19 @@ function teacherPage() {
   return { ctx, nodes };
 }
 
+test("teacher countdown uses server time, rounds like the pupil clock and stops at zero", () => {
+  const { ctx } = teacherPage();
+  ctx.Date = { now: () => 1800000 };
+  require("node:vm").runInContext("lastLoadedAt = 1799000; summary.now = 9000", ctx);
+  assert.equal(ctx.clockLeft(14410), "04:00:00");
+  assert.equal(ctx.clockLeft(14409), "03:59:59");
+  assert.equal(ctx.clockLeft(70.001), "00:01:01");
+  assert.equal(ctx.clockLeft(10.001), "00:00:01");
+  assert.equal(ctx.clockLeft(10), "00:00:00");
+  assert.equal(ctx.clockLeft(1), "00:00:00");
+  assert.equal(ctx.controlClock(null), "—");
+});
+
 test("teacher logout immediately clears private work and waits for a confirmed retry", async () => {
   const { ctx, nodes } = teacherPage();
   nodes.attempt.innerHTML = "paper";

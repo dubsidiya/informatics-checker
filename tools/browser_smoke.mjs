@@ -874,6 +874,17 @@ async function checkPractice(send, site) {
   await paper.js('document.querySelector(".dbg-continue").click()');
   await paper.until('document.querySelector(".dbg-terminal pre").textContent.trim()==="74"');
   console.log("ok  live practice closure hides help and suspends the sandbox, control run and debugger stay available");
+  await teacher.call("Page.bringToFront");
+  await teacher.js('document.getElementById("tab-controls").click(); boardRefresh.click()');
+  await teacher.until('!boardRefresh.disabled && !boardAuto.checked && document.querySelector(".control-live [data-control-deadline]")');
+  const clocks = 'Array.from(document.querySelectorAll("[data-control-deadline]"), node => node.textContent)';
+  const [stamp, initial] = await teacher.js('[lastLoadedAt, ' + clocks + '[0]]');
+  assert.match(initial, /^0[0-4]:[0-5]\d:[0-5]\d$/);
+  await teacher.until(clocks + '.every(time => time < ' + JSON.stringify(initial) + ')');
+  const times = await teacher.js(clocks);
+  assert.deepEqual(times, [times[0], times[0]]);
+  assert(await teacher.js("Number.isFinite(summary.now) && lastLoadedAt === " + stamp));
+  console.log("ok  both teacher countdowns tick while journal refresh is disabled");
   await toggle(true);
   await otherTeacher.js("boardRefresh.click()");
   await otherTeacher.until('!boardRefresh.disabled && practiceToggle.dataset.open === "1"');

@@ -62,6 +62,7 @@ let openCell = null;
 let openStudent = "";
 let openStudentId = "";
 let refreshTimer = 0;
+let countdownTimer = 0;
 let lastLoadedAt = 0;
 let summaryGeneration = 0;
 let practiceGeneration = 0;
@@ -110,10 +111,38 @@ function ago(ts) {
   return when(ts);
 }
 
-function clockLeft(deadline) {
-  const sec = Math.max(0, Math.round((deadline || 0) - Date.now() / 1000));
-  const min = Math.floor(sec / 60);
-  return `${min}:${String(sec % 60).padStart(2, "0")}`;
+function boardTime() {
+  const offset = lastLoadedAt && Number.isFinite(summary.now) ? summary.now - lastLoadedAt : 0;
+  return Date.now() + offset;
+}
+
+function clockLeft(deadline, now = boardTime()) {
+  const sec = Math.max(0, Math.ceil((deadline * 1000 - now) / 1000));
+  return [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60]
+    .map(part => String(part).padStart(2, "0")).join(":");
+}
+
+function controlClock(deadline) {
+  if (!Number.isFinite(deadline)) return "—";
+  return `<span data-control-deadline="${deadline}">${clockLeft(deadline)}</span>`;
+}
+
+// Keep both views in sync without reloading the journal or disturbing focus.
+function syncCountdowns() {
+  clearInterval(countdownTimer);
+  countdownTimer = 0;
+  if (document.hidden) return;
+  const clocks = document.querySelectorAll("[data-control-deadline]");
+  if (!clocks.length) return;
+  function tick() {
+    const now = boardTime();
+    for (const clock of clocks) {
+      const time = clockLeft(Number(clock.dataset.controlDeadline), now);
+      if (clock.textContent !== time) clock.textContent = time;
+    }
+  }
+  tick();
+  countdownTimer = setInterval(tick, 1000);
 }
 
 function periodStart(value = period) {
@@ -209,6 +238,8 @@ function openDrawer() {
 }
 
 function clearTeacherState() {
+  clearInterval(countdownTimer);
+  countdownTimer = 0;
   sessionGeneration += 1;
   summaryGeneration += 1;
   practiceGeneration += 1;
@@ -760,6 +791,7 @@ function renderAll() {
   renderNow();
   renderGrid();
   renderControls();
+  syncCountdowns();
   renderAnalytics();
 }
 
@@ -783,7 +815,7 @@ function renderNow() {
   const liveControlHtml = listOrEmpty(
     liveControls,
     "Сейчас никто не пишет контрольную.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · осталось ${clockLeft(item.deadline)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · осталось ${controlClock(item.deadline)}</li>`,
   );
   const liveExamHtml = listOrEmpty(
     liveExams,
@@ -872,7 +904,7 @@ function renderControls() {
         <tbody>${controlLive.map((item) => `<tr>
           <td><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button></td>
           <td><span class="control-caption" aria-hidden="true">Начало</span>${when(item.started)}</td>
-          <td><span class="control-caption" aria-hidden="true">Осталось</span>${clockLeft(item.deadline)}</td>
+          <td><span class="control-caption" aria-hidden="true">Осталось</span>${controlClock(item.deadline)}</td>
         </tr>`).join("")}</tbody>
       </table>`
     : `<p class="muted">Сейчас никто не пишет контрольную.</p>`;
@@ -1263,6 +1295,7 @@ function refreshVisibleBoard() {
 }
 
 document.addEventListener("visibilitychange", () => {
+  syncCountdowns();
   if (Date.now() - lastLoadedAt >= 12000) refreshVisibleBoard();
 });
 

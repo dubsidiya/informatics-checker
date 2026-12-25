@@ -966,7 +966,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._sweep_expired_controls()
             summary = summarize(since=since)
-            self._send_json({**summary, "practice": practice_open()})
+            self._send_json({**summary, "practice": practice_open(), "now": round(time.time() * 1000)})
             return
         if path == "/api/teacher/attempts":
             if not self._teacher():
