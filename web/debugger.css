@@ -36,6 +36,12 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
   color: var(--ed-dim); padding: 0 6px; font-variant-numeric: tabular-nums;
 }
 .dbg-status.error { color: var(--ed-red); }
+.dbg-retry {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 10px; line-height: 1.45; border-bottom: 1px solid var(--ed-line);
+}
+.dbg-retry[hidden] { display: none; }
+.ide .dbg-retry button { color: var(--ed-accent); flex: none; padding: 5px 6px; }
 .dbg-head { justify-content: space-between; gap: 8px; padding: 0 9px; background: var(--ed-chrome); }
 .dbg nav { gap: 6px; }
 .ide .dbg nav button {

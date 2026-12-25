@@ -180,8 +180,10 @@ class DebugPool:
         with self.lock:
             if action == "start":
                 owned = sum(s.owner == owner for s in self.sessions.values())
-                if len(self.sessions) >= self.capacity or owned >= (4 if owner.startswith("guest:") else 2):
-                    return _error("Слишком много сеансов. Закрой другую отладку или попробуй позже.")
+                if owned >= (4 if owner.startswith("guest:") else 2):
+                    return _error("Закрой другую отладку или попробуй позже.", not_started=True)
+                if len(self.sessions) >= self.capacity:
+                    return _error("Все места для отладки заняты. Попробуй чуть позже.", not_started=True)
                 session = self.sessions[token] = _Session(owner, scope)
             else:
                 session = self.sessions.get(token)
@@ -200,7 +202,12 @@ class DebugPool:
         try:
             acquired = self.slots.acquire(timeout=0.8)
             if not acquired:
-                return _error("Все обработчики заняты. Повтори запуск через несколько секунд.")
+                if session.stopped:
+                    return _error(_EXPIRED)
+                # Nothing has been sent to Python. A paused process is still
+                # waiting for exactly the same command, including input().
+                keep = action != "start"
+                return _error("Сервер занят. Попробуй через несколько секунд.", not_started=True)
             if action == "start":
                 session.launch(source, files, filename, content)
             if session.stopped:

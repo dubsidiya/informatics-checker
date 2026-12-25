@@ -547,7 +547,8 @@ class Handler(SimpleHTTPRequestHandler):
             *([(f"debug-start:{owner}", 24), ("debug-start-all", 200)] if start else []),
         ]):
             bump("http_429")
-            self._send_json({"detail": "Слишком много запусков. Подожди минуту."}, 429)
+            self._send_json({"ok": False, "detail": "Слишком много команд отладки. Подожди минуту.",
+                             "not_started": True}, 429)
             return
         scope = self.headers.get("X-Control-Token", "")
         practice_file = start and bool(payload.get("problem_id"))

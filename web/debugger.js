@@ -42,7 +42,19 @@ window.PythonDebugger = (() => {
     if (response.status === 413) throw new Error("Слишком большой файл или программа.");
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.ok) {
-      throw Object.assign(new Error(result?.detail || "Сервер не подтвердил шаг. Перезапусти отладку."), { line: result?.line });
+      throw Object.assign(new Error(result?.detail || "Сервер не подтвердил шаг. Перезапусти отладку."), {
+        line: result?.line,
+        notStarted: result?.ok === false && result.not_started === true,
+      });
+    }
+    if (data.action !== "stop" && data.action !== "pause") {
+      const live = ["ready", "paused", "input"].includes(result.status);
+      if (result.ok !== true || !Array.isArray(result.frames) || typeof result.stdout !== "string" ||
+          typeof result.session !== "string" ||
+          (live ? !result.session || (data.session && data.session !== result.session)
+                : !["done", "error"].includes(result.status) || result.session !== "")) {
+        throw new Error("Сервер не подтвердил шаг. Перезапусти отладку.");
+      }
     }
     return result;
   }
@@ -57,6 +69,10 @@ window.PythonDebugger = (() => {
     panel.setAttribute("aria-label", "Отладчик Python");
     panel.innerHTML = `
       <div class="dbg-tools"></div>
+      <div class="dbg-retry" hidden>
+        <span role="status"></span>
+        <button type="button"></button>
+      </div>
       <div class="dbg-head">
         <nav aria-label="Панели отладки"></nav>
         <span class="dbg-hint">Нажми на номер строки для остановки</span>
@@ -89,6 +105,8 @@ window.PythonDebugger = (() => {
     shell.append(panel);
     const find = sel => panel.querySelector(sel);
     const tools = find(".dbg-tools");
+    const retry = find(".dbg-retry");
+    const retryButton = retry.querySelector("button");
     const status = node("span", "dbg-status");
     status.setAttribute("role", "status");
     const stack = find("select");
@@ -147,7 +165,9 @@ window.PythonDebugger = (() => {
 
     function syncControls() {
       const paused = current?.status === "paused" && !busy && session;
-      for (const id of ["continue", "next", "step", "out", "cursor"]) controls[id].disabled = !paused;
+      const prepared = current?.status === "ready" && !busy && session;
+      controls.continue.disabled = !paused && !prepared;
+      for (const id of ["next", "step", "out", "cursor"]) controls[id].disabled = !paused;
       controls.out.disabled ||= current?.frames?.length < 2;
       controls.stop.disabled = !session && !busy;
       controls.restart.disabled = busy || !!cm.getOption("readOnly");
@@ -156,8 +176,8 @@ window.PythonDebugger = (() => {
       controls.continue.hidden = busy;
       start.disabled = !!cm.getOption("readOnly");
       start.setAttribute("aria-expanded", String(!panel.hidden));
-      watch.disabled = busy;
-      find(".dbg-watch button").disabled = busy || watches.length >= 10;
+      watch.disabled = busy || prepared;
+      find(".dbg-watch button").disabled = watch.disabled || watches.length >= 10;
       input.disabled = busy;
       prompt.querySelector("button").disabled = busy;
     }
@@ -290,13 +310,13 @@ window.PythonDebugger = (() => {
     }
 
     function refreshWatches() {
-      if (session && !busy) execute("inspect");
+      if (session && !busy && current?.status !== "ready") execute("inspect");
       else { renderValues(); syncControls(); }
     }
     find(".dbg-watch").onsubmit = event => {
       event.preventDefault();
       const text = watch.value.trim();
-      if (!text || busy || watches.includes(text) || watches.length >= 10) return;
+      if (!text || watch.disabled || watches.includes(text) || watches.length >= 10) return;
       watches.push(text);
       watch.value = "";
       refreshWatches();
@@ -345,8 +365,34 @@ window.PythonDebugger = (() => {
       if (token) post({ action: "stop", session: token }, true).catch(() => {});
     }
 
+    function clearRetry() {
+      retry.hidden = true;
+      retryButton.onclick = null;
+      retry.querySelector("span").textContent = "";
+    }
+
+    function offerRetry(action, message) {
+      // Only a rejection before dispatch is safe to repeat. In particular,
+      // input() must never receive the same line twice after a lost reply.
+      const labels = { restart: "Повторить запуск", continue: "Продолжить", inspect: "Обновить", cursor: "До курсора" };
+      retryButton.hidden = action === "input";
+      retryButton.textContent = labels[action] || "Повторить шаг";
+      retryButton.onclick = () => execute(action);
+      retry.hidden = false;
+      retry.querySelector("span").textContent = message;
+      status.textContent = !session ? "Запуск отложен" : action === "input" ? "Ввод не отправлен" :
+        current?.line ? `Пауза · стр. ${current.line}` : "Пауза";
+      if (action === "inspect") renderValues();
+      syncControls();
+      if (action === "input") {
+        selectTab("terminal");
+        input.focus({ preventScroll: true });
+      }
+    }
+
     function cancel(close) {
       sequence++;
+      clearRetry();
       release(session);
       session = "";
       busy = false;
@@ -379,6 +425,7 @@ window.PythonDebugger = (() => {
       const restoreFocus = document.activeElement;
       const starting = action === "restart";
       if (!starting && !session) return;
+      clearRetry();
       if (starting) {
         CodeMirror.signal(cm, "debugStart");
         cm.clearRunResult?.();
@@ -424,8 +471,10 @@ window.PythonDebugger = (() => {
         if (result.status === "ready") {
           if (ticket !== sequence) return release(result.session);
           session = result.session;
+          current = result;
+          action = "continue";
           syncControls();
-          result = await post({ action: "continue", session, watches, points });
+          result = await post({ action, session, watches, points });
         }
         if (ticket !== sequence) return release(result.session);
         session = result.session;
@@ -434,9 +483,13 @@ window.PythonDebugger = (() => {
         display(result, action);
       } catch (error) {
         if (ticket !== sequence) return;
+        busy = false;
+        if (error.notStarted === true) {
+          offerRetry(action, error.message);
+          return;
+        }
         release(session);
         session = "";
-        busy = false;
         const detail = error.name === "TimeoutError" || error instanceof TypeError
           ? "Связь с отладчиком прервалась. Проверь подключение и перезапусти отладку."
           : error.message;
@@ -445,7 +498,7 @@ window.PythonDebugger = (() => {
         // Disabling a clicked step button while waiting moves focus to the page.
         // Keep subsequent function keys in the debugger, without stealing focus from input().
         if (ticket === sequence && document.activeElement === document.body && shell.contains(restoreFocus)) {
-          const focus = restoreFocus.disabled || restoreFocus.hidden ? panel : restoreFocus;
+          const focus = restoreFocus.disabled || !restoreFocus.getClientRects().length ? panel : restoreFocus;
           focus.focus({ preventScroll: true });
         }
       }

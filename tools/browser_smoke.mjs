@@ -22,6 +22,20 @@ async function startServer(name) {
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
 init_store()
+if ${JSON.stringify(name)} == "debug-busy":
+    # Refuse the first attempt at each command before dispatch. The
+    # debugger and its Python process are otherwise the production ones.
+    from app import debug_pool
+    from unittest.mock import patch
+    run_debug = debug_pool.handle
+    pending = {"start","continue","inspect","next","input"}
+    def busy_once(payload, *args, **kwargs):
+        if payload["action"] in pending:
+            pending.remove(payload["action"])
+            with patch.object(debug_pool.slots, "acquire", return_value=False):
+                return run_debug(payload, *args, **kwargs)
+        return run_debug(payload, *args, **kwargs)
+    debug_pool.handle = busy_once
 if ${JSON.stringify(name)} == "target":
     # The receiving classroom no longer has the original files in its bank.
     import app
@@ -204,6 +218,77 @@ async function checkConsole(page, site) {
   await page.js('stdin.value="three"; stdin.dispatchEvent(new Event("input"))');
   assert(await page.js('findEl(".dbg").hidden && !findEl(".dbg-terminal pre").textContent'));
   console.log("ok  breakpoint, step in, watch, step out, finish and changed input");
+}
+
+async function checkBusyDebugger(page) {
+  const site = await startServer("debug-busy");
+  await page.visit(site + "/playground");
+  await page.js(`
+    window.el = s => document.querySelector(s);
+    window.calls = [];
+    window.network = fetch;
+    window.fetch = (url, opts) => {
+      if (url === "/api/debug") calls.push(JSON.parse(opts.body));
+      return network(url, opts);
+    };
+    code.setValue("a=int(input())\\nprint(a)\\nb=input('Ещё? ')\\nprint(a+int(b))");
+    stdin.value = "7";
+    code.setCursor(2, 0);
+    code.focus();
+  `);
+  const retry = 'el(".dbg-retry button").click()';
+  const busy = '!el(".dbg-retry").hidden';
+  const ready = 'el(".dbg-status").textContent.includes("стр. 3") && !el(".dbg-next").disabled';
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F8", code: "F8", modifiers: 2 });
+  await page.js('el(".dbg-start").click()');
+  await page.until(busy);
+  assert(await page.js('el(".dbg-retry button").textContent.includes("запуск") && el(".dbg-stop").disabled'));
+  await page.js(retry);
+  await page.until(busy);
+  assert(await page.js('!el(".dbg-continue").disabled && el(".dbg-next").disabled && el(".dbg-watch input").disabled'));
+  await page.js(retry);
+  await page.until(ready);
+  await page.js('el(".dbg-watch input").value = "a + 5"; el(".dbg-watch").requestSubmit()');
+  await page.until(busy);
+  assert(await page.js('el(".dbg-list").textContent.includes("a + 5") && el(".dbg-line") !== null'));
+  await page.js(retry);
+  await page.until('el(".dbg-value code")?.textContent === "12"');
+  const before = await page.js('[el(".dbg-list").textContent, el(".dbg-terminal pre").textContent, el(".dbg select").value]');
+  await page.js('el(".dbg-next").click()');
+  await page.until(busy);
+  assert.deepEqual(await page.js('[el(".dbg-list").textContent, el(".dbg-terminal pre").textContent, el(".dbg select").value]'), before);
+  await page.js(retry);
+  await page.until('!el(".dbg-prompt").hidden');
+  await page.js('el(".dbg-prompt input").value = "12"; el(".dbg-prompt").requestSubmit()');
+  await page.until(busy);
+  assert(await page.js('el(".dbg-prompt input").value === "12" && el(".dbg-terminal pre").textContent === "7\\nЕщё? "'));
+  assert(await page.js('el(".dbg-retry button").hidden && document.activeElement === el(".dbg-prompt input")'));
+  await page.js('el(".dbg-prompt input").value = "13"; el(".dbg-prompt").requestSubmit()');
+  await page.until('el(".dbg-status").textContent.includes("стр. 4") && !el(".dbg-continue").disabled');
+  await page.js('el(".dbg-continue").click()');
+  await page.until('el(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await page.js('el(".dbg-terminal pre").textContent'), "7\nЕщё? 13\n20\n");
+  assert(await page.js('new Set(calls.slice(2).map(c => c.session)).size === 1 && !calls.some(c => c.action === "stop")'));
+  console.log("ok  busy start, continue, watch, step and input preserve the same debugger session");
+  await page.js(`
+    window.inputs = 0;
+    window.fetch = async (url, opts) => {
+      const reply = await network(url, opts);
+      if (url === "/api/debug" && JSON.parse(opts.body).action === "input") {
+        inputs++;
+        return Response.json({ok:true});
+      }
+      return reply;
+    };
+    el(".dbg-restart").click();
+  `);
+  await page.until(ready);
+  await page.js('el(".dbg-next").click()');
+  await page.until('!el(".dbg-prompt").hidden');
+  await page.js('el(".dbg-prompt input").value = "19"; el(".dbg-prompt").requestSubmit()');
+  await page.until('el(".dbg-terminal pre").textContent.includes("Перезапусти")');
+  assert(await page.js('inputs === 1 && el(".dbg-retry").hidden && el(".dbg-prompt").hidden && el(".dbg-continue").disabled'));
+  console.log("ok  an unconfirmed debugger reply cannot send the same input twice");
 }
 
 async function checkRecursiveFrames(page, site) {
@@ -1522,6 +1607,7 @@ async function run() {
   const first = await openTab(send);
   await checkConsole(first, source);
   await checkRecursiveFrames(first, source);
+  await checkBusyDebugger(first);
   await handIn(first, source);
   const second = await openTab(send);
   await protectDrafts(first, second, source);

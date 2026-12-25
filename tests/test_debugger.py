@@ -2,6 +2,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from checker.debugger import DebugPool
 
@@ -189,6 +190,62 @@ class DebugTests(unittest.TestCase):
         for data in ({"code": "x ="}, {"code": "import os"}, {"code": "x" * 80001},
                      {"code": "x=1", "points": [None]}, {"code": "x=1", "watches": ["a"]*11}):
             self.assertFalse(self.pool.handle(dict(data, action="start"), "alice")["ok"])
+        self.assertFalse(self.pool.sessions)
+
+    def test_slot_pressure_keeps_the_same_stack_and_does_not_consume_input(self):
+        opts = {"points": [{"line": 3}], "watches": ["a"]}
+        self.start("a=7\nprint(a)\nb=input('Число? ')\nprint(a+int(b))", prepare=True, **opts)
+        proc = self.pool.sessions[self.token].proc
+
+        def blocked(action, **extra):
+            cmd = dict(extra, action=action, session=self.token, **opts)
+            with patch.object(self.pool.slots, "acquire", return_value=False):
+                result = self.pool.handle(cmd, "alice")
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["not_started"])
+            active = self.pool.sessions[self.token]
+            self.assertFalse(active.busy)
+            self.assertIsNotNone(active.expiry)
+            self.assertIs(active.proc, proc)
+            self.assertIsNone(proc.poll())
+
+        blocked("continue")
+        paused = self.command("continue", **opts)
+        self.assertEqual(paused["line"], 3)
+        blocked("next")
+        blocked("inspect")
+        self.assertEqual(self.command("inspect", **opts), paused)
+        self.assertEqual(self.command("next", **opts)["status"], "input")
+        blocked("input", value="12")
+        waiting = self.command("inspect", **opts)
+        self.assertEqual((waiting["status"], waiting["stdout"]), ("input", "7\nЧисло? "))
+        resumed = self.command("input", value="13", **opts)
+        self.assertEqual((resumed["status"], resumed["line"]), ("paused", 4))
+        self.assertEqual(self.command("continue")["stdout"], "7\nЧисло? 13\n20\n")
+        self.assertFalse(self.pool.sessions)
+
+    def test_blocked_start_and_cancelled_or_expired_step_release_their_slots(self):
+        with patch.object(self.pool.slots, "acquire", return_value=False):
+            result = self.pool.handle({"action": "start", "code": "x=1"}, "alice")
+        self.assertTrue(result["not_started"])
+        self.assertFalse(self.pool.sessions)
+        self.start("a=1\nprint(a)")
+        command = {"action": "next", "session": self.token}
+
+        def stop_while_queued(timeout):
+            self.pool.stop(self.token, "alice")
+            return False
+
+        with patch.object(self.pool.slots, "acquire", side_effect=stop_while_queued):
+            stopped = self.pool.handle(command, "alice")
+        self.assertFalse(stopped.get("not_started"))
+        self.assertFalse(self.pool.sessions)
+        self.start("print(1)")
+        self.pool.idle = 0.1
+        with patch.object(self.pool.slots, "acquire", return_value=False):
+            blocked = self.pool.handle(dict(command, session=self.token), "alice")
+        self.assertTrue(blocked["not_started"])
+        time.sleep(0.3)
         self.assertFalse(self.pool.sessions)
 
     def test_timeout_idle_and_capacity(self):
