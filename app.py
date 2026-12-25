@@ -63,6 +63,7 @@ from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
     AmbiguousJournalStudent,
+    JournalFileError,
     JournalLoginConflict,
     StudentAuthError,
     active_assessment,
@@ -1294,6 +1295,9 @@ class Handler(SimpleHTTPRequestHandler):
                     result = import_journal(text.lstrip("\ufeff"), kind)
                     if result.get("detail"):
                         raise ValueError("invalid journal")
+            except JournalFileError:
+                self._send_json({"detail": "В копии нет файла контрольной или он повреждён. Скачайте копию заново. Журнал не изменён."}, 400)
+                return
             except JournalLoginConflict as error:
                 self._send_json({
                     "detail": "Эти имена для входа уже заняты. Укажите другие имена для учеников из копии. Журнал не изменён.",
@@ -1359,7 +1363,11 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_bytes(body, "text/csv; charset=utf-8", "attempts.csv")
                 return
             if path.endswith("export.json") or path.endswith("backup.json"):
-                payload = export_attempts(limit=None, include_code=False) if path.endswith("export.json") else export_backup_json()
+                try:
+                    payload = export_attempts(limit=None, include_code=False) if path.endswith("export.json") else export_backup_json()
+                except JournalFileError:
+                    self._send_json({"detail": "Не удалось создать полную копию. Есть недоступные файлы контрольной. Обратитесь к администратору."}, 409)
+                    return
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 name = "backup.json" if path.endswith("backup.json") else "attempts.json"
                 self._send_bytes(body, "application/json; charset=utf-8", name)

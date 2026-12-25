@@ -26,6 +26,7 @@ from checker.problems import all_problems
 from checker.runner import ExecutionRequest, RunnerError, set_runner
 from checker.store import (
     AmbiguousJournalStudent,
+    JournalFileError,
     JournalLoginConflict,
     StudentAuthError,
     create_student_session,
@@ -122,6 +123,11 @@ class BackupTests(unittest.TestCase):
             os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
             reset_ready()
             entry = payload["control_files"][0]
+            for incomplete in (dict(payload, control_files=[]), dict(payload, control_files=[entry, entry]),
+                               {key: value for key, value in payload.items() if key != "control_files"}):
+                with self.assertRaises(JournalFileError):
+                    restore_backup_json(incomplete)
+                self.assertEqual(export_backup_json()["students"], [])
             for change in ({"text": "17"}, {"version": "another"}, {"name": "../file.txt"}):
                 with self.assertRaises(ValueError):
                     restore_backup_json(dict(payload, control_files=[dict(entry, **change)]))
@@ -132,6 +138,35 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(control_file_copy(name, version), data)
             self.assertEqual(export_backup_json()["control_files"], [entry])
             reset_ready()
+
+    def test_backup_refuses_a_lost_file_and_a_verified_restore_repairs_it(self):
+        import hashlib
+        import sqlite3
+        from checker.store import db_path
+
+        data = b"10\n20\n"
+        version = hashlib.sha256(data).hexdigest()
+        entry = {"name": "retired.txt", "version": version, "text": data.decode()}
+        review = json.dumps([{"grading": {"question": {"file": entry["name"], "file_version": version}}}])
+        record_attempt("Класс", "control", "ok", 10, 10, "сдано", review)
+        with self.assertRaises(JournalFileError):
+            export_backup_json()
+        with sqlite3.connect(db_path()) as conn:
+            conn.execute("INSERT INTO control_files VALUES(?,?,?)", (entry["name"], version, data))
+        good = export_backup_json()
+        with sqlite3.connect(db_path()) as conn:
+            conn.execute("UPDATE control_files SET data = ?", (b"99",))
+        with self.assertRaises(JournalFileError):
+            export_backup_json()
+        self.assertEqual(restore_backup_json(good)["inserted"], 0)
+        self.assertEqual(export_backup_json()["control_files"], [entry])
+
+    def test_legacy_journal_without_file_revisions_still_transfers(self):
+        review = json.dumps([{"grading": {"question": {"file": "old.txt"}}}])
+        record_attempt("Класс", "control", "ok", 10, 10, "сдано", review)
+        payload = export_backup_json()
+        del payload["control_files"]
+        self.assertEqual(restore_backup_json(payload)["inserted"], 0)
 
     def test_json_backup_keeps_solution_views(self):
         from checker.store import record_solution_view, list_solution_views

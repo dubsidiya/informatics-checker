@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -395,6 +395,11 @@ async function downloadJournal(page) {
     for (let i = 0; i < 100 && !existsSync(path); i++) await pause(100);
     assert(existsSync(path), "Missing journal download " + file);
   }
+  const incomplete = JSON.parse(readFileSync(join(downloads, "backup.json"), "utf8"));
+  if (incomplete.control_files.length) {
+    incomplete.control_files.pop();
+    writeFileSync(join(downloads, "incomplete.json"), JSON.stringify(incomplete));
+  }
   return upload;
 }
 
@@ -405,6 +410,11 @@ async function transferJournal(page, source, target) {
   await page.visit(target + "/teacher");
   await login(page);
   await page.js("window.confirm = () => true");
+  await upload("incomplete.json");
+  await page.until('!importOpen.disabled && importNote.textContent.includes("нет файла контрольной")');
+  await page.js("loadSummary()");
+  assert(await page.js('!board.classList.contains("hidden") && summary.total_attempts === 0 && !summary.students.length'));
+  console.log("ok  an incomplete control backup is refused without modifying the journal or ending the teacher session");
   for (let i = 0; i < 2; i++) {
     await upload("backup.json");
     await page.until('!restoreNote.hidden && board.classList.contains("hidden")');

@@ -586,22 +586,34 @@ def export_csv(limit: int | None = None) -> str:
     return buf.getvalue()
 
 
+class JournalFileError(ValueError):
+    """A submitted paper cannot be transferred with its original input data."""
+
+
 def _paper_files(attempts: list) -> set[tuple[str, str]]:
     """Files referenced by submitted control questions, excluding unfinished papers."""
     from checker.control import review_rows
 
     refs = set()
     for attempt in attempts:
-        if not isinstance(attempt, dict) or attempt.get("problem_id") != "control":
+        if not isinstance(attempt, dict) or str(attempt.get("problem_id")).strip() != "control":
             continue
         for row in review_rows(str(attempt.get("code") or "")):
             grading = row.get("grading")
             question = grading.get("question") if isinstance(grading, dict) else None
-            if isinstance(question, dict):
+            if isinstance(question, dict) and "file_version" in question:
                 name, version = question.get("file"), question.get("file_version")
-                if isinstance(name, str) and isinstance(version, str):
-                    refs.add((name, version))
+                if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}\.txt", name)
+                        or not isinstance(version, str) or not re.fullmatch("[0-9a-f]{64}", version)):
+                    raise JournalFileError("invalid control file reference")
+                refs.add((name, version))
     return refs
+
+
+def _check_file_data(data: bytes | None, version: str) -> None:
+    if (not isinstance(data, bytes) or len(data) > 1_500_000 or not re.fullmatch(rb"[0-9\n -]+", data)
+            or hashlib.sha256(data).hexdigest() != version):
+        raise JournalFileError("missing or damaged control file")
 
 
 def export_backup_json() -> dict[str, Any]:
@@ -616,8 +628,8 @@ def export_backup_json() -> dict[str, Any]:
     files = []
     for name, version in sorted(_paper_files(attempts)):
         data = control_file_copy(name, version)
-        if data is not None:
-            files.append({"name": name, "version": version, "text": data.decode("utf-8")})
+        _check_file_data(data, version)
+        files.append({"name": name, "version": version, "text": data.decode("ascii")})
     return {
         "format": "informatics-checker-backup",
         "version": CURRENT_SCHEMA_VERSION,
@@ -1668,21 +1680,21 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
         or not any(name in payload for name in ("students", "attempts", "exams", "solution_views"))
     ):
         raise ValueError("bad backup")
-    file_refs = _paper_files(attempts) if files else set()
+    file_refs = _paper_files(attempts)
     verified = []
     for entry in files:
         if not isinstance(entry, dict):
-            raise ValueError("invalid control file")
+            raise JournalFileError("invalid control file")
         name, version, text = entry.get("name"), entry.get("version"), entry.get("text")
-        if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}\.txt", name)
-                or not isinstance(version, str) or (name, version) not in file_refs
-                or not isinstance(text, str) or len(text) > 1_500_000 or not re.fullmatch(r"[0-9\n -]+", text)):
-            raise ValueError("invalid control file")
+        if (not isinstance(name, str) or not isinstance(version, str) or (name, version) not in file_refs
+                or not isinstance(text, str) or not text.isascii()):
+            raise JournalFileError("invalid control file")
         data = text.encode("ascii")
-        if hashlib.sha256(data).hexdigest() != version:
-            raise ValueError("control file version mismatch")
+        _check_file_data(data, version)
         file_refs.remove((name, version))
         verified.append((name, version, data))
+    if file_refs:
+        raise JournalFileError("incomplete set of control files")
     init_store()
     inserted = 0
     enriched = 0
@@ -1726,7 +1738,11 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 )
         if conflicts:
             raise JournalLoginConflict(conflicts)
-        conn.executemany("INSERT OR IGNORE INTO control_files (name, version, data) VALUES (?, ?, ?)", verified)
+        conn.executemany(
+            """INSERT INTO control_files (name, version, data) VALUES (?, ?, ?)
+               ON CONFLICT(name, version) DO UPDATE SET data = excluded.data
+               WHERE control_files.data != excluded.data""", verified,
+        )
         exam_links, exams_added = _restore_exams(conn, exams)
         for item in attempts:
             if not isinstance(item, dict):
