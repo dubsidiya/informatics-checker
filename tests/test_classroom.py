@@ -308,7 +308,13 @@ class ClassroomApiTests(unittest.TestCase):
         os.environ["CHECKER_DB"] = cls.tmp.name
         reset_ready()
         from app import Handler, _teacher_pin
+        from checker.http_security import RateLimiter
 
+        # This temporary server has its own clients. Do not spend the login
+        # budget of unrelated API tests that also bind to the loopback IP.
+        limiter = patch("app._RATE", RateLimiter())
+        limiter.start()
+        cls.addClassCleanup(limiter.stop)
         cls.pin = _teacher_pin()
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         cls.port = cls.server.server_address[1]
@@ -486,6 +492,40 @@ class ClassroomApiTests(unittest.TestCase):
         _, _, board = self._request("GET", path, cookie=cookie)
         cell = next(s for s in board["students"] if s["name"] == "Earlier")["problems"][pid]
         self.assertEqual((cell["best_attempt_id"], cell["attempts"], cell["failures"]), (previous, 4, 3))
+
+    def test_control_history_and_export_keep_pupils_with_the_same_name_separate(self):
+        teacher, csrf = self._login()
+        name = "Тёзка"
+        a = create_student_session(name)["student_id"]
+        b = create_student_session(name)["student_id"]
+        start = 2_499_000_000
+        for sid, seconds, score in [(a, -1, 2), (a, 0, 3), (b, 1, 9), (a, 1, 5)]:
+            code = json.dumps([{"id": "14-in-1", "answer": str(score), "code": f"print({score})"}])
+            record_attempt(name, "control", "ok" if score >= 8 else "fail", score, 10, "", code,
+                           ts=start + seconds, student_id=sid)
+        status, _, board = self._request("GET", f"/api/teacher/summary?since={start}", cookie=teacher)
+        self.assertEqual(status, 200)
+        papers = {r["student_id"]: r for r in board["controls"]["latest"]}
+        self.assertEqual((papers[a]["passed"], papers[a]["attempts"]), (5, 2))
+        self.assertEqual((papers[b]["passed"], papers[b]["attempts"]), (9, 1))
+        self.assertNotEqual(papers[a]["student"], papers[b]["student"])
+        self.assertNotIn("print(", str(papers))
+        status, _, history = self._request(
+            "GET", f"/api/teacher/attempts?student_id={a}&problem_id=control&brief=1", cookie=teacher
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual({row["student_id"] for row in history}, {a})
+        self.assertTrue(all("code" not in row for row in history))
+        status, _, export = self._request("POST", f"/api/teacher/controls.txt?since={start}",
+                                         cookie=teacher, csrf=csrf)
+        self.assertEqual(status, 200)
+        self.assertIn("print(5)", export)
+        self.assertIn("print(9)", export)
+        self.assertNotIn("print(3)", export)
+        self.assertIn(papers[a]["student"], export)
+        self.assertIn(papers[b]["student"], export)
+        self.assertEqual(self._request("POST", "/api/teacher/controls.txt?since=nan",
+                                       cookie=teacher, csrf=csrf)[0], 400)
 
     def test_teacher_import_json(self):
         cookie, csrf = self._login()

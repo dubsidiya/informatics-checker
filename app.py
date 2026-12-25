@@ -934,7 +934,7 @@ class Handler(SimpleHTTPRequestHandler):
                     student=student,
                     problem_id=problem_id,
                     student_id=student_id,
-                    include_code=True,
+                    include_code=query.get("brief") != ["1"],
                 ),
                 head=method == "HEAD",
             )
@@ -1285,12 +1285,13 @@ class Handler(SimpleHTTPRequestHandler):
             if path.endswith("controls.txt"):
                 raw_since = (parse_qs(parsed.query).get("since") or ["0"])[0]
                 try:
-                    since = max(0.0, float(raw_since))
+                    since = float(raw_since)
+                    if not 0 <= since <= 1e12:
+                        raise ValueError
                 except ValueError:
-                    since = 0.0
-                records = latest_control_records()
-                if since:
-                    records = [row for row in records if float(row.get("ts") or 0) >= since]
+                    self._send_json({"detail": "Некорректное начало периода."}, 400)
+                    return
+                records = latest_control_records(since=since)
                 body = papers_text(records).encode("utf-8")
                 self._send_bytes(body, "text/plain; charset=utf-8", "controls.txt")
                 return

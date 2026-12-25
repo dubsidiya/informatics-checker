@@ -585,7 +585,7 @@ function renderNow() {
     ? `<ol class="activity-list">${recent.map((item) => {
       const klass = item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad";
       const mark = item.status === "ok" ? "сдано" : `${item.passed}/${item.total}`;
-      return `<li class="${klass}"><button type="button" class="ghost-link" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${mark} · ${ago(item.ts)}</li>`;
+      return `<li class="${klass}"><button type="button" class="ghost-link" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${mark} · ${ago(item.ts)}</li>`;
     }).join("")}</ol>`
     : `<p class="muted">В этом срезе ещё нет сдач.</p>`;
   const viewsHtml = listOrEmpty(
@@ -668,11 +668,11 @@ function renderControls() {
         <tbody>${shown.map((item) => {
           const passed = item.status === "ok";
           return `<tr>
-            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+            <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button></td>
             <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
             <td>${item.passed} из ${item.total}</td>
             <td>${item.percent}%</td>
-            <td>${when(item.ts)}${item.attempts > 1 ? ` · ${item.attempts} сдачи` : ""}</td>
+            <td>${when(item.ts)}${item.attempts > 1 ? ` · ${ruPlural(item.attempts, "сдача", "сдачи", "сдач")}` : ""}</td>
           </tr>`;
         }).join("")}</tbody>
       </table>`
@@ -849,9 +849,11 @@ function showStudent(name, studentId) {
       return `<li><button type="button" class="history-item ${klass}" data-id="${cell.best_attempt_id || cell.attempt_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)} · ${label} · ${triesLabel(cell.attempts)}</button></li>`;
     }).join("")}</ul>`
     : `<p class="muted">В этом срезе у ученика нет сдач.</p>`;
-  const control = ((summary.controls && summary.controls.latest) || []).find((item) => item.student === name && inPeriod(item.ts));
+  const control = (summary.controls?.latest || []).find((item) =>
+    inPeriod(item.ts) && (item.student_id ? item.student_id === student.id : item.student === student.name)
+  );
   const controlHtml = control
-    ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}">Контрольная · ${control.passed} из ${control.total}</button></p>`
+    ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}" data-student-id="${escapeHtml(control.student_id || "")}">Контрольная · ${control.passed} из ${control.total}</button></p>`
     : "";
   attemptBox.innerHTML = `
     <div class="teacher-drawer-head">
@@ -883,9 +885,10 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       attemptId
         ? api(`/api/teacher/attempts/${attemptId}`)
         : api(`/api/teacher/latest?${identity}&problem_id=${encodeURIComponent(problemId)}`),
-      api(`/api/teacher/attempts?${identity}&problem_id=${encodeURIComponent(problemId)}`),
+      api(`/api/teacher/attempts?${identity}&problem_id=${encodeURIComponent(problemId)}&brief=1`),
     ]);
     if (openCell !== requested) return;
+    const displayName = summary.students.find((s) => item.student_id && s.id === item.student_id)?.name || item.student;
     const problem = problems.find((entry) => entry.id === item.problem_id);
     const isControl = item.problem_id === "control";
     let review = [];
@@ -936,11 +939,11 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     attemptBox.innerHTML = `
       <div class="teacher-drawer-head">
         <div>
-          <p class="eyebrow">${escapeHtml(item.student)}</p>
+          <p class="eyebrow">${escapeHtml(displayName)}</p>
           <h2>${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))}</h2>
         </div>
         <div class="teacher-drawer-actions">
-          <button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || studentId || "")}">К ученику</button>
+          <button type="button" class="ghost-link" data-student-card="${escapeHtml(displayName)}" data-student-id="${escapeHtml(item.student_id || studentId || "")}">К ученику</button>
           <button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>
         </div>
       </div>

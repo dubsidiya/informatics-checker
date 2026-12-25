@@ -354,7 +354,7 @@ def list_attempts(
     sql = f"SELECT {fields} FROM attempts"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY ts DESC LIMIT ?"
+    sql += " ORDER BY ts DESC, id DESC LIMIT ?"
     args.append(max(1, min(limit, 500)))
     with _LOCK:
         conn = _connect()
@@ -748,7 +748,8 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
         {
             "id": row["id"],
             "ts": row["ts"],
-            "student": row["student"],
+            "student_id": row["student_id"] or "",
+            "student": labels.get(row["student_id"], row["student"]),
             "problem_id": row["problem_id"],
             "status": row["status"],
             "passed": row["passed"],
@@ -768,7 +769,7 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
         "inactive": inactive[:40],
         "exams": exam_board(),
         "solution_views": list_solution_views(200),
-        "controls": control_report(),
+        "controls": control_report(since=since),
         "recent": recent,
     }
 
@@ -793,46 +794,43 @@ def _control_items(code: str) -> list[dict[str, Any]]:
     return items
 
 
-def latest_control_records() -> list[dict[str, Any]]:
-    """Newest finished paper for each student name, including the stored review."""
+def latest_control_records(*, since: float = 0.0) -> list[dict[str, Any]]:
+    """Fetch one review per pupil. Legacy attempts without an ID use their name."""
     init_store()
     with _LOCK:
         conn = _connect()
+        labels = _student_display_labels(conn)
         rows = conn.execute(
             """
-            SELECT id, ts, student, status, passed, total, message, code
-            FROM attempts
-            WHERE problem_id = 'control'
-            ORDER BY ts DESC
-            """
+            WITH ranked AS (
+                SELECT id, COUNT(*) OVER pupil AS attempts,
+                       ROW_NUMBER() OVER (pupil ORDER BY ts DESC, id DESC) AS position
+                FROM attempts
+                WHERE problem_id = 'control' AND ts >= ?
+                WINDOW pupil AS (PARTITION BY COALESCE(NULLIF(student_id, ''), 'name:' || student))
+            )
+            SELECT a.id, a.ts, a.student, a.student_id, a.status, a.passed,
+                   a.total, a.message, a.code, ranked.attempts
+            FROM ranked JOIN attempts a ON a.id = ranked.id
+            WHERE ranked.position = 1
+            ORDER BY a.ts DESC, a.id DESC
+            """,
+            (since,),
         ).fetchall()
-    latest: dict[str, dict[str, Any]] = {}
-    counts: dict[str, int] = {}
-    order: list[str] = []
-    for row in rows:
-        name = str(row["student"])
-        counts[name] = counts.get(name, 0) + 1
-        if name in latest:
-            continue
-        latest[name] = dict(row)
-        order.append(name)
-    records = []
-    for name in order:
-        item = latest[name]
-        item["attempts"] = counts[name]
-        records.append(item)
-    return records
+    return [dict(row, student=labels.get(row["student_id"], row["student"])) for row in rows]
 
 
-def control_report() -> dict[str, Any]:
-    """Latest control result for each student name, plus papers still in progress."""
-    records = latest_control_records()
+def control_report(*, since: float = 0.0) -> dict[str, Any]:
+    """Latest control result per pupil in the period, plus all papers still in progress."""
+    records = latest_control_records(since=since)
     init_store()
     with _LOCK:
         conn = _connect()
+        labels = _student_display_labels(conn)
         live_rows = conn.execute(
             """
-            SELECT students.display_name AS student, control_sittings.started, control_sittings.deadline
+            SELECT students.display_name AS student, students.id AS student_id,
+                   control_sittings.started, control_sittings.deadline
             FROM control_sittings
             JOIN students ON students.id = control_sittings.student_id
             WHERE control_sittings.finished_at IS NULL
@@ -845,6 +843,7 @@ def control_report() -> dict[str, Any]:
         total = int(row["total"] or 0)
         latest.append({
             "student": row["student"],
+            "student_id": row["student_id"] or "",
             "id": int(row["id"]),
             "ts": row["ts"],
             "status": row["status"],
@@ -858,7 +857,8 @@ def control_report() -> dict[str, Any]:
     return {
         "latest": latest,
         "live": [
-            {"student": row["student"], "started": row["started"], "deadline": row["deadline"]}
+            {"student": labels.get(row["student_id"], row["student"]), "student_id": row["student_id"],
+             "started": row["started"], "deadline": row["deadline"]}
             for row in live_rows
         ],
     }
