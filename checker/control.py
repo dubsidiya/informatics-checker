@@ -46,6 +46,10 @@ class ControlError(ValueError):
     """Вариант нельзя проверить: подпись, ученик или состав не сходятся."""
 
 
+class ControlDraftChanged(ControlError):
+    """The saved draft changed between reading the paper and writing its grade."""
+
+
 def normalize_answer(value: object) -> str:
     text = ("" if value is None else str(value)).replace(",", " ").replace(";", " ")
     parts = text.split()

@@ -21,6 +21,7 @@ from checker.config import get_config, reset_config
 from checker.control import (
     BY_ID,
     PAPER_BODY_LIMIT,
+    ControlDraftChanged,
     ControlError,
     submission_for_grade,
     clean_progress,
@@ -418,6 +419,7 @@ class Handler(SimpleHTTPRequestHandler):
         previous = finish_control_sitting(
             student_id, sitting["token"], result, name=name, session_id=session_id,
             review=json.dumps(self._control_review(result, given, drafts), ensure_ascii=False), progress=progress,
+            expected_progress_json=sitting["progress_json"],
         )
         if previous is not None:
             previous["finished"] = True
@@ -470,6 +472,17 @@ class Handler(SimpleHTTPRequestHandler):
         return self._with_progress(result, fresh)
 
     def _control_grade(self, session: dict, token: str, payload: dict) -> dict:
+        received = time.time()
+        try:
+            return self._grade_revision(session, token, payload, received)
+        except ControlDraftChanged:
+            if "savedAt" not in payload:
+                raise
+            # One overlapping autosave is normal. Recheck edit order against
+            # the new snapshot, keeping the original hand-in time.
+            return self._grade_revision(session, token, payload, received)
+
+    def _grade_revision(self, session: dict, token: str, payload: dict, received: float) -> dict:
         student_id = session["student_id"]
         sitting = self._control_sitting(student_id, token)
         if not sitting:
@@ -478,7 +491,6 @@ class Handler(SimpleHTTPRequestHandler):
             stored = json.loads(sitting["result_json"])
             stored["finished"] = True
             return stored
-        received = time.time()
         deadline = float(sitting["deadline"])
         graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received)
         result = reject_bare_answers(grade_variant(student_id, token, graded), graded, kept_drafts)

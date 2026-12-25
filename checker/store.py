@@ -1997,9 +1997,10 @@ def save_control_progress(student_id: str, token: str, progress: dict[str, Any])
 def finish_control_sitting(
     student_id: str, token: str, result: dict[str, Any], *,
     name: str, session_id: str | None, review: str, progress: dict[str, Any],
+    expected_progress_json: str | None,
 ) -> dict[str, Any] | None:
     """Commit the graded draft, mark and journal entry together, once per paper."""
-    from checker.control import ControlError
+    from checker.control import ControlDraftChanged, ControlError
 
     init_store()
     payload = json.dumps(result, ensure_ascii=False)
@@ -2010,8 +2011,9 @@ def finish_control_sitting(
             UPDATE control_sittings
             SET finished_at = ?, result_json = ?, progress_json = ?
             WHERE student_id = ? AND token = ? AND finished_at IS NULL
+              AND progress_json IS ?
             """,
-            (stamp, payload, json.dumps(progress, ensure_ascii=False), student_id, token),
+            (stamp, payload, json.dumps(progress, ensure_ascii=False), student_id, token, expected_progress_json),
         )
         if cursor.rowcount:
             _insert_attempt(
@@ -2022,11 +2024,13 @@ def finish_control_sitting(
             )
             return None
         row = conn.execute(
-            "SELECT token, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
+            "SELECT finished_at, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
             (student_id, token),
         ).fetchone()
         if row and row["result_json"]:
             return json.loads(row["result_json"])
+        if row and row["finished_at"] is None:
+            raise ControlDraftChanged("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
         raise ControlError("Эта контрольная уже другая. Обнови страницу.")
 
 

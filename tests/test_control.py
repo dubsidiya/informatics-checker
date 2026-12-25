@@ -442,6 +442,51 @@ class ControlApiTests(unittest.TestCase):
         self.assertIsNone(get_control_sitting(sid)["finished_at"])
         self.assertEqual(len(list_attempts(student_id=sid)), 1)
 
+    def test_autosave_during_grading_cannot_be_overwritten_by_the_older_tab(self):
+        from checker.store import list_attempts
+
+        status, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Вторая версия", "password": "test-pass"}
+        )
+        self.assertEqual(status, 200)
+        cookie = self._cookie(headers, "student")
+
+        def send(action, body, expected=200):
+            status, _, reply = self._request("POST", "/api/control/" + action, body, cookie, session["csrf"])
+            self.assertEqual(status, expected)
+            return reply
+
+        paper = send("start", {})
+        pid = next(t["id"] for t in paper["tasks"] if not t.get("parts"))
+        base = {"token": paper["token"]}
+        old = dict(base, savedAt=10, answers={pid: "-1"}, drafts={pid: {"code": "print(-1)"}})
+        new = dict(base, savedAt=20, answers={pid: BY_ID[pid]["answer"]}, drafts={pid: {"code": "print(2)"}})
+        self.assertTrue(send("progress", old)["ok"])
+        grading, resume = threading.Event(), threading.Event()
+
+        def pause_grading(*args):
+            grading.set()
+            if not resume.wait(5):
+                raise TimeoutError
+            return grade_variant(*args)
+
+        with patch("app.grade_variant", pause_grading), patch("app.schedule_control_mail") as mail, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            delayed = pool.submit(send, "grade", old, 400)
+            try:
+                self.assertTrue(grading.wait(5))
+                self.assertEqual(send("progress", new)["state"], "saved")
+            finally:
+                resume.set()
+            self.assertIn("свежий черновик", delayed.result()["detail"])
+            mail.assert_not_called()
+        self.assertFalse(list_attempts(student_id=session["student_id"]))
+        restored = send("resume", base)
+        self.assertFalse(restored.get("finished"))
+        self.assertEqual(restored["progress"]["drafts"][pid]["code"], "print(2)")
+        self.assertEqual(send("grade", new)["score"], 1)
+        self.assertEqual(len(list_attempts(student_id=session["student_id"])), 1)
+
     def test_over_limit_input_cannot_be_truncated_or_end_a_paper(self):
         _, headers, session = self._request(
             "POST", "/api/student/register", {"student": "Размер работы", "password": "test-pass"}
