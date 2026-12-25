@@ -438,6 +438,35 @@ class ControlApiTests(unittest.TestCase):
         self.assertIsNone(get_control_sitting(sid)["finished_at"])
         self.assertEqual(len(list_attempts(student_id=sid)), 1)
 
+    def test_late_autosave_does_not_replace_a_newer_draft(self):
+        status, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Очередь сохранения", "password": "test-pass"}
+        )
+        self.assertEqual(status, 200)
+        cookie = self._cookie(headers, "student")
+
+        def send(action, body):
+            status, _, data = self._request("POST", "/api/control/" + action, body, cookie, session["csrf"])
+            self.assertEqual(status, 200)
+            return data
+
+        paper = send("start", {})
+        pid = next(t["id"] for t in paper["tasks"] if not t.get("parts"))
+        base = {"token": paper["token"]}
+        newest = dict(base, savedAt=200, current=4, answers={pid: "0"}, drafts={pid: {"code": "print(0)"}})
+        self.assertTrue(send("progress", newest)["ok"])
+        self.assertTrue(send("progress", newest)["ok"])
+        for older in (dict(base, savedAt=100), base):
+            late = send("progress", older)
+            self.assertFalse(late["ok"])
+            self.assertEqual(late["state"], "stale")
+        restored = send("resume", base)["progress"]
+        self.assertEqual(restored["current"], 4)
+        self.assertEqual(restored["answers"][pid], "0")
+        self.assertEqual(restored["drafts"][pid]["code"], "print(0)")
+        send("grade", newest)
+        self.assertEqual(send("progress", newest)["state"], "finished")
+
     def test_resume_shows_the_graded_version_after_missed_autosave(self):
         status, headers, session = self._request(
             "POST", "/api/student/register", {"student": "Версия сдачи", "password": "test-pass"}

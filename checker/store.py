@@ -1787,31 +1787,39 @@ def save_control_sitting(
 
 
 def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> str:
-    """Save a draft only before the deadline. Returns saved, expired, finished, or missing."""
+    """Only save current, unexpired drafts. A delayed request may not erase newer edits."""
+    from checker.control import progress_is_stale
+
     init_store()
-    with _LOCK:
-        conn = _connect()
+    with _LOCK, _connect() as conn:
+        row = conn.execute(
+            "SELECT finished_at, deadline, progress_json FROM control_sittings WHERE student_id = ? AND token = ?",
+            (student_id, token),
+        ).fetchone()
+        if not row:
+            return "missing"
+        if row["finished_at"] is not None:
+            return "finished"
+        now = time.time()
+        if row["deadline"] < now:
+            return "expired"
+        raw = row["progress_json"]
+        try:
+            previous = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            return "unreadable"
+        if progress_is_stale(previous, progress):
+            return "stale"
         cursor = conn.execute(
             """
             UPDATE control_sittings
             SET progress_json = ?
             WHERE student_id = ? AND token = ? AND finished_at IS NULL AND deadline >= ?
+              AND progress_json IS ?
             """,
-            (json.dumps(progress, ensure_ascii=False), student_id, token, time.time()),
+            (json.dumps(progress, ensure_ascii=False), student_id, token, now, raw),
         )
-        if cursor.rowcount:
-            conn.commit()
-            return "saved"
-        row = conn.execute(
-            "SELECT finished_at, deadline FROM control_sittings WHERE student_id = ? AND token = ?",
-            (student_id, token),
-        ).fetchone()
-        conn.commit()
-    if not row:
-        return "missing"
-    if row["finished_at"]:
-        return "finished"
-    return "expired"
+        return "saved" if cursor.rowcount else "stale"
 
 
 def finish_control_sitting(

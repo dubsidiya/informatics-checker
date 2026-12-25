@@ -934,11 +934,11 @@ def clean_progress(payload: dict) -> dict:
         drafts[str(key)] = {"code": code[:30_000], "stdin": stdin[:8_000]}
     try:
         current = int(payload.get("current") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         current = 0
     try:
         saved_at = int(payload.get("savedAt") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         saved_at = 0
     # A clock set into the future must not make this draft look newer than later honest saves.
     saved_at = max(0, min(saved_at, int(time.time() * 1000)))
@@ -948,6 +948,14 @@ def clean_progress(payload: dict) -> dict:
         "current": max(0, min(VARIANT_SIZE - 1, current)),
         "savedAt": saved_at,
     }
+
+
+def progress_is_stale(previous: object, incoming: dict) -> bool:
+    """Compare edit times, not request arrival times. Repeating a save is safe."""
+    if not isinstance(previous, dict):
+        return False
+    old = previous.get("savedAt")
+    return isinstance(old, int) and old > incoming["savedAt"]
 
 
 _SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")

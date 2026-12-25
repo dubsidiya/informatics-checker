@@ -105,6 +105,7 @@ from checker.control import (  # noqa: E402
     grade_variant,
     new_variant,
     past_grace,
+    progress_is_stale,
     reject_bare_answers,
     resume_variant,
     task_file,
@@ -128,14 +129,16 @@ def _empty_state() -> dict:
 
 def _load() -> dict:
     path = _state_path()
-    if not path.is_file():
-        return _empty_state()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return _empty_state()
-    if not isinstance(data, dict):
-        return _empty_state()
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ControlError("Не удалось прочитать работы. Сохрани файл papers.json и обратись к учителю.") from exc
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(key, {}), dict) for key in ("sessions", "papers", "accounts")
+    ):
+        raise ControlError("Файл работ повреждён. Сохрани papers.json и обратись к учителю.")
     data.setdefault("sessions", {})
     data.setdefault("papers", {})
     data.setdefault("accounts", {})
@@ -189,7 +192,6 @@ def _view(sitting: dict) -> dict:
         stored["token"] = opened["token"]
         stored["now"] = opened["now"]
         stored["deadline"] = opened["deadline"]
-        stored["expired"] = True
         stored["finished"] = True
         stored["progress"] = progress
         return stored
@@ -228,14 +230,16 @@ def _start(state: dict, session: dict, restart: bool) -> dict:
 def _resume(state: dict, session: dict, token: str) -> dict:
     own = state["papers"].get(session["id"])
     if isinstance(own, dict) and own["token"] == token:
+        if not own.get("finished") and not _still_open(own):
+            _finish(state, own, own.get("progress", {}).get("answers") or {}, None)
         return _view(own)
     raise ControlError("Войди в свой аккаунт и открой свой вариант.")
 
 
-def _drafts_for(sitting: dict, submitted: object) -> dict:
+def _drafts_for(sitting: dict, submitted: object, now: float | None = None) -> dict:
     progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
     saved = progress.get("drafts") if isinstance(progress.get("drafts"), dict) else {}
-    if past_grace(float(sitting["deadline"])):
+    if past_grace(float(sitting["deadline"]), now):
         return saved
     incoming = clean_progress({"drafts": submitted if isinstance(submitted, dict) else {}})["drafts"]
     merged = dict(saved)
@@ -316,6 +320,11 @@ def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> d
         result["save_error"] = "Работа проверена, но файл на рабочий стол не записался: " + str(exc)
     _queue_mail(pupil, text)
     sitting["finished"] = True
+    sitting["progress"] = clean_progress({
+        "answers": graded, "drafts": used,
+        "savedAt": int(time.time() * 1000),
+        "current": sitting.get("progress", {}).get("current", 0),
+    })
     sitting["reported"] = True
     sitting["result"] = result
     _save(state)
@@ -332,26 +341,28 @@ def _grade(state: dict, session: dict, token: str, answers: object, drafts: obje
     progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
     if isinstance(progress.get("answers"), dict):
         saved = progress["answers"]
-    graded = answers_on_time(float(sitting["deadline"]), answers, saved)
-    if not isinstance(graded, dict):
-        graded = {}
-    return _finish(state, sitting, graded, _drafts_for(sitting, drafts))
+    now = time.time()
+    graded = answers_on_time(float(sitting["deadline"]), answers, saved, now)
+    return _finish(state, sitting, graded, _drafts_for(sitting, drafts, now))
 
 
 def _progress(state: dict, session: dict, token: str, payload: dict) -> dict:
     sitting = state["papers"].get(session["id"])
     if not isinstance(sitting, dict) or sitting.get("token") != token:
-        return {"ok": False, "expired": False}
+        return {"ok": False, "expired": False, "state": "missing"}
     if sitting.get("finished"):
-        return {"ok": False, "expired": False}
+        return {"ok": False, "expired": False, "state": "finished"}
     if time.time() > float(sitting["deadline"]):
         if past_grace(float(sitting["deadline"])):
             progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
             _finish(state, sitting, progress.get("answers") or {}, progress.get("drafts") or {})
-        return {"ok": False, "expired": True}
-    sitting["progress"] = clean_progress(payload)
+        return {"ok": False, "expired": True, "state": "expired"}
+    incoming = clean_progress(payload)
+    if progress_is_stale(sitting.get("progress"), incoming):
+        return {"ok": False, "expired": False, "state": "stale"}
+    sitting["progress"] = incoming
     _save(state)
-    return {"ok": True, "expired": False}
+    return {"ok": True, "expired": False, "state": "saved"}
 
 
 def _playground(payload: dict, cancel=None) -> dict:
@@ -452,6 +463,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         try:
             self._get()
+        except ControlError as exc:
+            self._json({"detail": str(exc)}, 400)
         except Exception:
             traceback.print_exc()
             self._json({"detail": "Внутренняя ошибка."}, 500)

@@ -72,9 +72,11 @@ def _sending_allowed() -> bool:
 
 
 def _answer_text(task: dict, raw: object) -> str:
+    if task.get("parts") and isinstance(raw, list):
+        raw = {part["key"]: item for part, item in zip(task["parts"], raw)}
     if task.get("parts") and isinstance(raw, dict):
         return "    ".join(f"{part['label']}: {raw.get(part['key'], '')}" for part in task["parts"])
-    return str(raw or "")
+    return "" if raw is None else str(raw)
 
 
 def _mark_text(task: dict, item: dict) -> str:

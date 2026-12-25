@@ -313,14 +313,12 @@ class Handler(SimpleHTTPRequestHandler):
         return result
 
     def _control_progress(self, session: dict, token: str, payload: dict) -> None:
-        sitting = self._control_sitting(session["student_id"], token)
-        if not sitting:
-            self._send_json({"ok": False, "expired": False})
-            return
-        status = save_control_progress(str(sitting["student_id"]), str(sitting["token"]), clean_progress(payload))
-        if status == "expired" and past_grace(float(sitting["deadline"])):
-            self._finalize_expired(session, sitting)
-        self._send_json({"ok": status == "saved", "expired": status == "expired"})
+        status = save_control_progress(session["student_id"], token, clean_progress(payload))
+        if status == "expired":
+            sitting = self._control_sitting(session["student_id"], token)
+            if sitting and past_grace(float(sitting["deadline"])):
+                self._finalize_expired(session, sitting)
+        self._send_json({"ok": status == "saved", "expired": status == "expired", "state": status})
 
     def _control_resume(self, student_id: str, token: str) -> dict:
         result = resume_variant(student_id, token)
