@@ -153,6 +153,20 @@ class DebugTests(unittest.TestCase):
                          ["4", "0", "[]", "False", "True", "False", "'yes'", "True", "False", "False"])
         self.assertEqual(self.command("continue")["stdout"], "4\n")
 
+    def test_sum_of_boolean_comparisons_counts_matching_numbers_in_a_triple(self):
+        source = ("triples = [(10, 20, 30), (1000, 9999, 12), (10000, 999, 9876)]\n"
+                  "for a, b, c in triples:\n"
+                  "    print((1000 <= a < 10000) + (1000 <= b < 10000) + (1000 <= c < 10000))")
+        count = "(1000 <= a < 10000) + (1000 <= b < 10000) + (1000 <= c < 10000)"
+        r = self.start(source, points=[{"line": 3, "condition": count + " == 1 and a + b + c >= 10000"}],
+                       watches=[count, "int(a >= 1000)", "int(b >= 1000)", "True + True", "-(a > 0)",
+                                "(a > b) * c", "True & False", "int(a)", "int(1 << 1024)"])
+        self.assertEqual(r["detail"], "Точка останова")
+        self.assertEqual(r["stdout"], "0\n2\n")
+        self.assertEqual([w["value"] for w in r["frames"][0]["watches"]],
+                         ["1", "1", "0", "2", "-1", "9876", "False", "10000", "недоступно"])
+        self.assertEqual(self.command("continue")["stdout"], "0\n2\n1\n")
+
     def test_watch_binary_padding_and_octets_match_python(self):
         source = ("from ipaddress import ip_network\n"
                   "net = ip_network('10.0.0.0/29')\n"

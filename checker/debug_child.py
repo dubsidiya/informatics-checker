@@ -86,7 +86,9 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.BitAnd: operator.and_, ast.BitOr: operator.or_, ast.BitXor: operator.xor,
        ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.Gt: operator.gt,
        ast.LtE: operator.le, ast.GtE: operator.ge}
-SCALARS = (int, float, bool, str, type(None))
+# Exact built-in bool participates in arithmetic like an int in Python.
+NUMBERS = (int, float, bool)
+SCALARS = NUMBERS + (str, type(None))
 CONTAINERS = (bytes, list, tuple, range, dict, set, frozenset)
 BINARY_FORMATS = {"b"} | {f"0{width}b" for width in range(1, 129)}
 
@@ -185,7 +187,8 @@ def evaluate(text, frame):
                 kind = type(value)
                 if name == "len" and (kind is str or kind in CONTAINERS):
                     return len(value)
-                if name == "int" and (kind in IP_ADDRESSES or (kind is str and len(value) <= 128)):
+                if name == "int" and (kind in IP_ADDRESSES or (kind is str and len(value) <= 128)
+                                      or (kind in (int, bool) and value.bit_length() <= 1024)):
                     return int(value)
                 if name == "str":
                     return ip_text(value)
@@ -216,16 +219,16 @@ def evaluate(text, frame):
             return not truth(read(node.operand))
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
             n = read(node.operand)
-            if type(n) in (int, float):
+            if type(n) in NUMBERS:
                 return -n
         if isinstance(node, ast.BinOp):
             a, b = read(node.left), read(node.right)
             if (type(a) in IP_ADDRESSES and type(b) is int and b.bit_length() <= 128
                     and isinstance(node.op, (ast.Add, ast.Sub))):
                 return OPS[type(node.op)](a, b)
-            if type(a) in (int, float) and type(b) in (int, float):
+            if type(a) in NUMBERS and type(b) in NUMBERS:
                 if all(type(n) is float or n.bit_length() <= 1024 for n in (a, b)):
-                    if type(a) is int and type(b) is int and 0 <= b <= 1024:
+                    if type(a) in (int, bool) and type(b) in (int, bool) and 0 <= b <= 1024:
                         if isinstance(node.op, ast.RShift):
                             return a >> b
                         if isinstance(node.op, ast.LShift) and a.bit_length() + b <= 1024:
