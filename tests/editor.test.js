@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { analyze, complete, callAt } = require("../web/python-tools.js");
+const { analyze, complete, callAt, definitionAt } = require("../web/python-tools.js");
 const storage = require("node:fs").readFileSync(require.resolve("../web/storage.js"), "utf8");
 
 test("temporary storage keeps edits and deletions ahead of an older disk copy, then recovers", () => {
@@ -926,6 +926,60 @@ test("direct calls in published EGE programs complete with the imported function
   for (const name of ["product", "ceil", "permutations", "ip_network", "lru_cache"]) assert.ok(checked.has(name), name);
 });
 
+test("locals, parameters and imports stay in the Python block that defines them", () => {
+  const module = "net = ip_network(s)\n";
+  const helper = "def aggregate(mask_length):\n    from math import ceil as round_up\n    net = []\n    local_count = 0\n";
+  assert.deepEqual(hints(module + helper + "    net.ap"), ["append"]);
+  assert.deepEqual(hints(module + helper + "net.netm"), ["netmask"]);
+  assert.deepEqual(hints(module + helper + "def next_task():\n    net.br"), ["broadcast_address"]);
+  assert.deepEqual(hints(helper + "mask_l"), []);
+  assert.deepEqual(hints(helper + "round_u"), []);
+  assert.deepEqual(hints(helper + "loca"), []);
+  assert.deepEqual(hints("def outer():\n    def nested(): pass\n    nes"), ["nested"]);
+  assert.deepEqual(hints("def outer():\n    def nested(): pass\nnes"), []);
+  assert.deepEqual(hints("if True:\n    local_count = 0\nloca"), ["local_count"]);
+  assert.deepEqual(hints(module + "def inspect(net):\n    net=[]\ncopy = net\ncopy.netm"), ["netmask"]);
+});
+
+test("typed IP parameters, closures, class bodies and inline functions use their own bindings", () => {
+  assert.deepEqual(hints("def mask(net: IPv4Network):\n    return net.pref"), ["prefixlen"]);
+  assert.deepEqual(hints("from ipaddress import IPv4Network as Network\ndef mask(net: Network):\n    return net.netm"), ["netmask"]);
+  assert.deepEqual(hints("import ipaddress as ips\ndef make(s) -> ips.IPv4Network:\n    return ips.ip_network(s)\nmake(x).netm"), ["netmask"]);
+  assert.deepEqual(hints("def mask(net: IPv4Network):\n    def inner():\n        return net.bro"), ["broadcast_address"]);
+  assert.deepEqual(hints("def show(*args, **kwargs):\n    kwargs.ge"), ["get"]);
+  const klass = "net = ip_network(s)\nclass Test:\n    net = []\n";
+  assert.deepEqual(hints(klass + "    net.ap"), ["append"]);
+  assert.deepEqual(hints(klass + "    def mask(self):\n        return net.netm"), ["netmask"]);
+  assert.deepEqual(hints("fn = lambda network: netw"), ["network"]);
+  assert.deepEqual(hints("fn = lambda network: network\nnetw"), []);
+  assert.deepEqual(hints("net = ip_network(s)\nfor net in net.host"), ["hosts", "hostmask"]);
+});
+
+test("manual completion uses the indentation of an empty line after a function", () => {
+  const has = (source, name) => !!complete(analyze(source), source.length, [], true)?.items.some(x => x.name === name);
+  const body = "def outer(param):\n    def inner(local):\n        return local\n";
+  assert(has(body + "        ", "local"));
+  assert(!has(body + "    ", "local"));
+  assert(has(body + "    ", "param"));
+  assert(!has(body, "param"));
+});
+
+test("signature help and go-to-definition resolve the name at the cursor", () => {
+  const src = "def score(x): return x\nscore(1)\ndef score(x, y): return x+y\nscore(1, 2)";
+  assert.equal(callAt(analyze(src), src.indexOf("1)")).params, "x");
+  assert.equal(callAt(analyze(src), src.lastIndexOf("2)")).params, "x, y");
+  const shadow = "def score(x): return x\nscore = []\nscore(";
+  assert.equal(callAt(analyze(shadow), shadow.length), null);
+  const code = "mask = 24\ndef ip(mask):\n    return mask\nprint(mask)\nmask = 8";
+  const parsed = analyze(code);
+  assert.equal(definitionAt(parsed, code.indexOf("mask\n")), code.indexOf("mask):"));
+  assert.equal(definitionAt(parsed, code.indexOf("mask)\n")), 0);
+  const gen = "ip = 4\nsum(ip.is_private for ip in net)";
+  assert.equal(definitionAt(analyze(gen), gen.indexOf("ip.")), gen.indexOf("ip in"));
+  const prop = "netmask = 1\nprint(net.netmask)";
+  assert.equal(definitionAt(analyze(prop), prop.lastIndexOf("netmask")), null);
+});
+
 test("EGE 13 imports names without parentheses, then offers the imported constructors as calls", () => {
   const item = (s, name) => complete(analyze(s), s.length)?.items.find(x => x.name === name);
   assert.equal(item("from ipaddress import ip_n", "ip_network").kind, "импорт");
@@ -974,6 +1028,10 @@ test("editing a previous line or a comprehension keeps the appropriate IP bindin
   assert.deepEqual(atCursor(base + "print(net.netm|)\nnet = []"), ["netmask"]);
   assert.deepEqual(atCursor(base + "for addr in net:\n    addr = addr.pa|"), ["packed"]);
   assert.deepEqual(atCursor(base + "a = [addr.is_pr| for addr in net]"), ["is_private"]);
+  assert.deepEqual(atCursor(base + "a = [addr.pa| for i, addr in enumerate(net)]"), ["packed"]);
+  assert.deepEqual(atCursor(base + "a = sum(i.bit_c| for (i, addr) in enumerate(net))"), ["bit_count"]);
+  assert.deepEqual(atCursor(base + "a = {addr.co|: i for i, addr in enumerate(net.hosts())}"), ["compressed"]);
+  assert.deepEqual(hints(base + "for (i, addr) in enumerate(net):\n    addr.pa"), ["packed"]);
   assert.deepEqual(atCursor(base + "a = []\nsum(a.co| for a in net.hosts())"), ["compressed"]);
   assert.deepEqual(hints(base + "a = []\nsum(a.is_private for a in net.hosts())\na.ap"), ["append"]);
   assert.deepEqual(atCursor("ip_network(s, |)"), ["strict=False", "strict=True"]);

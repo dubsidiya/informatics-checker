@@ -647,9 +647,8 @@ function bindAnalysis(cm, shell, files, settings) {
   function definition() {
     const cursor = cm.getCursor();
     const word = cm.findWordAt(cursor);
-    const name = cm.getRange(word.anchor, word.head);
-    const symbol = inspect().names.get(name);
-    if (symbol) cm.setCursor(cm.posFromIndex(symbol.at));
+    const at = PythonTools.definitionAt(inspect(), cm.indexFromPos(word.anchor));
+    if (at != null) cm.setCursor(cm.posFromIndex(at));
   }
   cm.on("cursorActivity", updateStatus);
   cm.on("blur", () => { tip.hidden = true; });

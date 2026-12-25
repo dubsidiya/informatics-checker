@@ -1815,7 +1815,7 @@ async function checkNetworkCompletion(send) {
   }
   async function key(key, code, modifiers = 0) {
     for (const type of ["keyDown", "keyUp"]) {
-      await pupil.call("Input.dispatchKeyEvent", { type, key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code, modifiers });
+      await pupil.call("Input.dispatchKeyEvent", { type, key, code: key === " " ? "Space" : key === "b" ? "KeyB" : key, windowsVirtualKeyCode: code, modifiers });
     }
   }
   const suggestion = 'document.querySelector(".CodeMirror-hint-active .ide-hint-name")?.firstChild.nodeValue';
@@ -1844,6 +1844,25 @@ async function checkNetworkCompletion(send) {
     assert.equal(await pupil.js("getCode()"), base + line.replace("|", ""));
   }
   console.log("ok  EGE 13 dot completion defers the unfinished member warning and replaces names without duplicating suffixes");
+  const helper = "def size(net):\n    net = []\n    return len(net)\n";
+  await edit(helper + "print(net.netm|)");
+  await key(" ", 32, 2);
+  await pupil.until(suggestion + ' === "netmask"');
+  await key("Tab", 9);
+  assert.equal(await pupil.js("getCode()"), base + helper + "print(net.netmask)");
+  const cursor = "editor.indexFromPos(editor.getCursor())";
+  for (const [snippet, target] of [
+    ["def size(net):\n    return len(ne|t)", base.length + "def size(".length],
+    [helper + "print(ne|t)\nnet = 0", base.indexOf("\nnet =") + 1],
+  ]) {
+    await edit(snippet);
+    await key("b", 66, 2);
+    assert.equal(await pupil.js(cursor), target);
+    assert.equal(await pupil.js("getCode()"), base + snippet.replace("|", ""));
+  }
+  await edit("def score(a, b): return a + b\nscore(1, |)\ndef score(c): return c");
+  await pupil.until('document.querySelector(".ide-tip:not([hidden]) strong")?.textContent === "b"');
+  console.log("ok  Python locals stay in their functions, Ctrl+B and signature help follow the cursor");
 }
 
 async function checkGradingQueue(send) {

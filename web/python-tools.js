@@ -106,6 +106,14 @@ const PythonTools = (() => {
     const binding = known.get(name);
     return binding?.imported || (binding ? "" : name);
   }
+  function annotationType(source, node, known) {
+    if (node?.name !== "TypeDef") return "";
+    const hint = text(source, node).replace(/^(?::|->)\s*/, "").replace(/^['"]/, "");
+    const name = hint.match(/^(?:\w+\.)*(\w+)/)?.[1];
+    if (!name) return "";
+    const type = known.get(name)?.imported || name;
+    return returns.get(type) || type;
+  }
   function infer(source, node, known, depth = 0) {
     if (!node || depth > 20) return "";
     const nested = child => infer(source, child, known, depth + 1);
@@ -125,6 +133,10 @@ const PythonTools = (() => {
       return fields && Object.hasOwn(fields, attr) ? fields[attr] : "";
     }
     if (node.name === "CallExpression") {
+      if (node.firstChild.name === "VariableName") {
+        const result = known.get(text(source, node.firstChild))?.result;
+        if (result) return result;
+      }
       const call = callName(source, node.firstChild, known);
       if (node.firstChild.name === "MemberExpression" && networkMethods.has(call)
           && nested(node.firstChild.firstChild) === "network") return networkMethods.get(call);
@@ -150,13 +162,51 @@ const PythonTools = (() => {
     }
     return [elementType(infer(source, iterable, known))];
   }
+  function loopBindings(source, loop, known) {
+    const vars = [];
+    let part = loop?.nextSibling;
+    for (; part && part.name !== "in"; part = part.nextSibling) {
+      if (part.name === "VariableName") vars.push(part);
+      if (part.name === "TupleExpression") vars.push(...part.getChildren("VariableName"));
+    }
+    const iterable = part?.nextSibling;
+    if (!iterable) return [];
+    const types = loopTypes(source, iterable, known);
+    return vars.map((variable, i) => ({
+      variable, type: vars.length === types.length ? types[i] : "", availableAfter: iterable.to,
+    }));
+  }
+
+  function scopeAt(analysis, node, offset) {
+    const { source, tree, scopes } = analysis;
+    const line = source.lastIndexOf("\n", offset - 1) + 1;
+    const empty = !source.slice(line, offset).trim();
+    if (empty) {
+      // Lezer ends the body before whitespace on the next empty line.
+      // Use the preceding statement and the indentation at Ctrl+Space.
+      let end = offset;
+      while (end && /\s/.test(source[end - 1])) end--;
+      node = tree.resolveInner(end, -1);
+    }
+    for (let p = node; p; p = p.parent) {
+      if (p.name !== "Body" && p.name !== "LambdaExpression") continue;
+      const scope = scopes.get(p.from);
+      if (!scope || offset < scope.start) continue;
+      if (empty && (p.name === "LambdaExpression" || offset - line <= scope.indent)) continue;
+      return scope;
+    }
+    return analysis;
+  }
 
   function namesAt(analysis, node, offset) {
-    // A later reassignment must not change completion on an earlier line.
     const names = new Map();
-    for (let [name, entry] of analysis.names) {
-      while (entry && (entry.availableAfter ?? entry.at) >= offset) entry = entry.previous;
-      if (entry) names.set(name, entry);
+    for (let scope = scopeAt(analysis, node, offset); scope; scope = scope.parent) {
+      for (let [name, entry] of scope.names) {
+        if (names.has(name)) continue;
+        // A later reassignment must not change completion on an earlier line.
+        while (entry && (entry.availableAfter ?? entry.at) >= offset) entry = entry.previous;
+        if (entry) names.set(name, entry);
+      }
     }
     // In a comprehension the variable is usable before its "for". Keep this
     // binding local to the expression, even if an outer variable has the same name.
@@ -166,13 +216,11 @@ const PythonTools = (() => {
     }
     for (const scope of scopes.reverse()) {
       for (const loop of scope.getChildren("for")) {
-        const variable = loop.nextSibling;
-        if (variable?.name !== "VariableName" || variable.nextSibling?.name !== "in") continue;
-        const iterable = variable.nextSibling.nextSibling;
-        if (!iterable || (offset >= loop.from && offset <= iterable.to)) continue;
-        const name = text(analysis.source, variable);
-        const [type] = loopTypes(analysis.source, iterable, names);
-        names.set(name, { name, type, at: variable.from, kind: "переменная" });
+        for (const { variable, type, availableAfter } of loopBindings(analysis.source, loop, names)) {
+          if (offset >= loop.from && offset <= availableAfter) continue;
+          const name = text(analysis.source, variable);
+          names.set(name, { name, type, at: variable.from, kind: "переменная" });
+        }
       }
     }
     return names;
@@ -208,16 +256,48 @@ const PythonTools = (() => {
   function analyze(source) {
     // Limit automatic work on unusually large pasted files. Running remains available.
     const tree = parser.parse(source.length > 80000 ? "" : source);
-    const names = new Map();
+    const scopes = new Map();
+    const root = { names: new Map() };
+    let scope = root;
+    // Infer new assignments using bindings known at this point, without
+    // copying the entire module each time the student defines a function.
+    const known = {
+      get(name) {
+        for (let s = scope; s; s = s.parent) {
+          if (s.names.has(name)) return s.names.get(name);
+        }
+      },
+    };
     const errors = [];
     let lastError = -1;
-    const add = (node, kind, type = "", signature, imported) => {
+    const add = (node, kind, options = {}) => {
       if (node?.name !== "VariableName") return;
+      const { names } = scope;
       const name = text(source, node);
       // On the right of "addr = addr.packed" the old address is still in scope.
       const availableAfter = node.parent.name === "AssignStatement" ? node.parent.to : node.from;
-      names.set(name, { name, kind, type, at: node.from, availableAfter, signature, imported, previous: names.get(name) });
+      names.set(name, { name, kind, type: "", at: node.from, availableAfter, previous: names.get(name), ...options });
     };
+    function enterScope(node) {
+      const lambda = node.name === "LambdaExpression";
+      const owner = lambda ? node : node.parent;
+      if (!lambda && !["FunctionDefinition", "ClassDefinition"].includes(owner.name)) return;
+      // Method bodies can close over an enclosing function, not the class's
+      // namespace. Return to that namespace after leaving the method.
+      const parent = scope.isClass ? scope.parent : scope;
+      const start = node.getChild(":")?.to ?? node.from;
+      const indent = owner.from - source.lastIndexOf("\n", owner.from - 1) - 1;
+      scope = { names: new Map(), parent, enclosing: scope, start, indent, isClass: owner.name === "ClassDefinition" };
+      scopes.set(node.from, scope);
+      const params = owner.getChild("ParamList");
+      for (const param of params?.getChildren("VariableName") || []) {
+        const before = param.prevSibling?.name;
+        if (before && !["(", ",", "*", "**"].includes(before)) continue;
+        const type = before === "*" ? "tuple" : before === "**" ? "dict"
+          : annotationType(source, param.nextSibling, known);
+        add(param, "аргумент", { type });
+      }
+    }
     tree.iterate({ enter(cursor) {
       const kind = cursor.name;
       if (cursor.type.isError) {
@@ -230,35 +310,33 @@ const PythonTools = (() => {
         }
         return false;
       }
-      if (kind === "AssignStatement") {
+      if (kind === "Body" || kind === "LambdaExpression") {
+        enterScope(cursor.node);
+      } else if (kind === "AssignStatement") {
         const node = cursor.node;
         const op = node.getChild("AssignOp");
         const rhs = op?.nextSibling;
-        const annotation = text(source, node.getChild("TypeDef")).match(/:\s*(\w+)/)?.[1];
-        const type = returns.get(annotation) || annotation || infer(source, rhs, names);
+        const type = annotationType(source, node.getChild("TypeDef"), known) || infer(source, rhs, known);
         for (const name of node.getChildren("VariableName")) {
           if (op && name.from >= op.from) break;
-          add(name, "переменная", node.firstChild.nextSibling?.name === "," ? "" : type);
+          add(name, "переменная", { type: node.firstChild.nextSibling?.name === "," ? "" : type });
         }
       } else if (kind === "ForStatement") {
-        const node = cursor.node;
-        const end = node.getChild("in");
-        const types = loopTypes(source, end?.nextSibling, names);
-        const vars = node.getChildren("VariableName").filter(v => !end || v.from < end.from);
-        vars.forEach((v, i) => add(v, "переменная", vars.length === types.length ? types[i] : ""));
+        for (const { variable, type, availableAfter } of loopBindings(source, cursor.node.getChild("for"), known)) {
+          add(variable, "переменная", { type, availableAfter });
+        }
       } else if (kind === "WithStatement") {
         for (let child = cursor.node.firstChild; child; child = child.nextSibling) {
-          if (child.name === "as") add(child.nextSibling, "переменная", infer(source, child.prevSibling, names));
+          if (child.name === "as") add(child.nextSibling, "переменная", { type: infer(source, child.prevSibling, known) });
         }
       } else if (kind === "FunctionDefinition" || kind === "ClassDefinition") {
         const node = cursor.node;
         const params = node.getChild("ParamList");
         const signature = params ? text(source, params).slice(1, -1).replace(/\s+/g, " ") : "";
-        add(node.getChild("VariableName"), kind === "ClassDefinition" ? "класс" : "функция", "", signature);
-        for (const param of params?.getChildren("VariableName") || []) {
-          if (["(", ",", "*", "**"].includes(param.prevSibling?.name)) add(param, "аргумент");
-        }
+        const result = annotationType(source, node.getChild("TypeDef"), known);
+        add(node.getChild("VariableName"), kind === "ClassDefinition" ? "класс" : "функция", { signature, result });
       } else if (kind === "ImportStatement") {
+        const { names } = scope;
         const node = cursor.node;
         const from = text(source, node.getChild("from")?.nextSibling);
         for (let part = node.getChild("import")?.nextSibling; part; part = part.nextSibling) {
@@ -270,12 +348,16 @@ const PythonTools = (() => {
           if (part.name !== "VariableName" || part.prevSibling?.name === "as") continue;
           const name = text(source, part);
           const alias = part.nextSibling?.name === "as" ? part.nextSibling.nextSibling : part;
-          if (from) add(alias, memberKind(from, name), "", signatures.get(name), name);
-          else add(alias, "модуль", name);
+          if (from) add(alias, memberKind(from, name), { signature: signatures.get(name), imported: name });
+          else add(alias, "модуль", { type: name });
         }
       }
+    }, leave(cursor) {
+      if ((cursor.name === "Body" || cursor.name === "LambdaExpression") && scopes.get(cursor.from) === scope) {
+        scope = scope.enclosing;
+      }
     }});
-    return { source, tree, names, errors };
+    return { source, tree, names: root.names, scopes, errors };
   }
 
   function complete(analysis, offset, files = [], manual = false) {
@@ -353,23 +435,32 @@ const PythonTools = (() => {
     return { from, prefix, items: Array.from(items.values()).slice(0, 80) };
   }
 
+  function definitionAt(analysis, offset) {
+    const node = analysis.tree.resolveInner(offset, 1);
+    if (node.name !== "VariableName") return null;
+    const name = text(analysis.source, node);
+    return namesAt(analysis, node, node.to).get(name)?.at ?? null;
+  }
+
   function callAt(analysis, offset) {
-    const { source, tree, names } = analysis;
-    for (let n = tree.resolveInner(offset, -1); n; n = n.parent) {
+    const { source, tree } = analysis;
+    const node = tree.resolveInner(offset, -1);
+    for (let n = node; n; n = n.parent) {
       if (n.name !== "ArgList" || n.lastChild?.name === ")" && offset >= n.to) continue;
       const name = text(source, n.prevSibling).match(wordRE)?.[0];
-      let params = names.get(name)?.signature ?? signatures.get(name);
+      const symbol = n.prevSibling?.name === "VariableName" ? namesAt(analysis, node, offset).get(name) : null;
+      let params = symbol ? symbol.signature : signatures.get(name);
       if (!params) return null;
       let index = 0;
       for (let child = n.firstChild; child && child.from < offset; child = child.nextSibling) {
         if (child.name === ",") index++;
       }
-      if (name === "range" && !index && !n.getChild(",")) params = "stop";
+      if (!symbol && name === "range" && !index && !n.getChild(",")) params = "stop";
       return { name, params, index };
     }
     return null;
   }
 
-  return { analyze, complete, callAt };
+  return { analyze, complete, callAt, definitionAt };
 })();
 if (typeof module === "object") module.exports = PythonTools;
