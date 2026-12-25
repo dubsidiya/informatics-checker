@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from itertools import permutations
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -151,10 +152,10 @@ class BackupTests(unittest.TestCase):
         record_attempt("Класс", "control", "ok", 10, 10, "сдано", review)
         with self.assertRaises(JournalFileError):
             export_backup_json()
-        with sqlite3.connect(db_path()) as conn:
+        with closing(sqlite3.connect(db_path())) as conn, conn:
             conn.execute("INSERT INTO control_files VALUES(?,?,?)", (entry["name"], version, data))
         good = export_backup_json()
-        with sqlite3.connect(db_path()) as conn:
+        with closing(sqlite3.connect(db_path())) as conn, conn:
             conn.execute("UPDATE control_files SET data = ?", (b"99",))
         with self.assertRaises(JournalFileError):
             export_backup_json()
@@ -333,7 +334,7 @@ class BackupTests(unittest.TestCase):
     def test_preexisting_duplicate_password_accounts_never_pick_an_arbitrary_identity(self):
         one = register_student("Оля", "temporary")
         two = create_student_session("Оля")
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute("UPDATE students SET password_hash = ? WHERE id = ?", (hash_pin("temporary"), two["student_id"]))
         with self.assertRaises(StudentAuthError) as error:
             login_student("Оля", "temporary")

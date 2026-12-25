@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from checker import llm_gateway
 from checker.llm_gateway import GatewayHandler
@@ -29,47 +30,37 @@ class _Ollama(BaseHTTPRequestHandler):
         return
 
 
-def _restore(name: str, previous: str | None) -> None:
-    if previous is None:
-        os.environ.pop(name, None)
-    else:
-        os.environ[name] = previous
-
-
-class GatewayTests(unittest.TestCase):
+class _GatewayTestCase(unittest.TestCase):
     def setUp(self):
-        self._old_token = os.environ.get("LLM_TOKEN")
-        self._old_ollama = os.environ.get("OLLAMA_URL")
-        self._old_cloud = os.environ.get("XAI_API_KEY")
-        self._old_cloud_alias = os.environ.get("CLOUD_API_KEY")
-        self._old_cloud_url = os.environ.get("CLOUD_API_URL")
+        env = patch.dict(os.environ, MIMO_MONITOR="0")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def serve(self, handler: type[BaseHTTPRequestHandler]) -> str:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+
+class GatewayTests(_GatewayTestCase):
+    def setUp(self):
+        super().setUp()
         os.environ.pop("XAI_API_KEY", None)
         os.environ.pop("CLOUD_API_KEY", None)
         os.environ.pop("CLOUD_API_URL", None)
-        upstream = ThreadingHTTPServer(("127.0.0.1", 0), _Ollama)
-        self.upstream = upstream
-        self.upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
-        self.upstream_thread.start()
-        os.environ["OLLAMA_URL"] = f"http://127.0.0.1:{upstream.server_address[1]}"
+        os.environ["OLLAMA_URL"] = self.serve(_Ollama)
         os.environ["LLM_TOKEN"] = "test-token"
-        self.gateway = ThreadingHTTPServer(("127.0.0.1", 0), GatewayHandler)
-        self.gateway_thread = threading.Thread(target=self.gateway.serve_forever, daemon=True)
-        self.gateway_thread.start()
-        self.base = f"http://127.0.0.1:{self.gateway.server_address[1]}"
-
-    def tearDown(self):
-        self.gateway.shutdown()
-        self.upstream.shutdown()
-        _restore("LLM_TOKEN", self._old_token)
-        _restore("OLLAMA_URL", self._old_ollama)
-        _restore("XAI_API_KEY", self._old_cloud)
-        _restore("CLOUD_API_KEY", self._old_cloud_alias)
-        _restore("CLOUD_API_URL", self._old_cloud_url)
+        self.base = self.serve(GatewayHandler)
 
     def test_chat_requires_the_token_and_forwards_only_that_route(self):
         body = json.dumps({"model": "mimo-v2.6", "messages": [{"role": "user", "content": "привет"}]}).encode()
         with self.assertRaises(urllib.error.HTTPError) as denied:
             urllib.request.urlopen(urllib.request.Request(self.base + "/api/chat", data=body, method="POST"), timeout=3)
+        self.addCleanup(denied.exception.close)
         self.assertEqual(denied.exception.code, 401)
 
         request = urllib.request.Request(
@@ -91,6 +82,7 @@ class GatewayTests(unittest.TestCase):
         )
         with self.assertRaises(urllib.error.HTTPError) as missing:
             urllib.request.urlopen(blocked, timeout=3)
+        self.addCleanup(missing.exception.close)
         self.assertEqual(missing.exception.code, 404)
 
 
@@ -113,32 +105,16 @@ class _Cloud(BaseHTTPRequestHandler):
         return
 
 
-class CloudGatewayTests(unittest.TestCase):
+class CloudGatewayTests(_GatewayTestCase):
     def setUp(self):
-        self._saved = {
-            name: os.environ.get(name)
-            for name in ("LLM_TOKEN", "XAI_API_KEY", "CLOUD_API_KEY", "CLOUD_API_URL", "CLOUD_MODEL", "CLOUD_REASONING")
-        }
-        upstream = ThreadingHTTPServer(("127.0.0.1", 0), _Cloud)
-        self.upstream = upstream
-        self.upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
-        self.upstream_thread.start()
+        super().setUp()
         os.environ["LLM_TOKEN"] = "test-token"
         os.environ["XAI_API_KEY"] = "cloud-key"
         os.environ.pop("CLOUD_API_KEY", None)
-        os.environ["CLOUD_API_URL"] = f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+        os.environ["CLOUD_API_URL"] = self.serve(_Cloud) + "/v1"
         os.environ["CLOUD_MODEL"] = "grok-4.7"
         os.environ["CLOUD_REASONING"] = "low"
-        self.gateway = ThreadingHTTPServer(("127.0.0.1", 0), GatewayHandler)
-        self.gateway_thread = threading.Thread(target=self.gateway.serve_forever, daemon=True)
-        self.gateway_thread.start()
-        self.base = f"http://127.0.0.1:{self.gateway.server_address[1]}"
-
-    def tearDown(self):
-        self.gateway.shutdown()
-        self.upstream.shutdown()
-        for name, previous in self._saved.items():
-            _restore(name, previous)
+        self.base = self.serve(GatewayHandler)
 
     def test_cloud_key_translates_chat_and_hides_the_key_from_the_checker(self):
         body = json.dumps(

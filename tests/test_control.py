@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -539,7 +540,7 @@ class ControlApiTests(unittest.TestCase):
             token, answers=answers, drafts={k: {"code": "print(1)"} for k in answers},
         ), *pupil)
         self.assertTrue(saved["ok"])
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute("UPDATE control_sittings SET deadline = ? WHERE student_id = ?", (time.time() - 60, sid))
         with patch.dict(BY_ID, {}, clear=True):
             status, _, expired = self._request("POST", "/api/control/resume", token, *pupil)
@@ -548,10 +549,10 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(expired["score"], 10)
         self.assertEqual(expired["tasks"], paper["tasks"])
         self.assertNotIn('"expected"', json.dumps(expired))
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute("UPDATE control_variants SET bank_json = 'broken' WHERE student_id = ?", (sid,))
         self.assertEqual(self._request("POST", "/api/control/resume", token, *pupil)[0], 400)
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute("DELETE FROM control_variants WHERE student_id = ?", (sid,))
         status, _, fallback = self._request("POST", "/api/control/resume", token, *pupil)
         self.assertEqual(status, 200)
@@ -942,7 +943,7 @@ class ControlApiTests(unittest.TestCase):
             csrf,
         )
         self.assertTrue(saved["ok"])
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute(
                 "UPDATE control_sittings SET deadline = ? WHERE token = ?",
                 (time.time() - 5, variant["token"]),
@@ -968,7 +969,7 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         correct = {item["id"]: BY_ID[item["id"]]["answer"] for item in variant["tasks"]}
         drafts = {item["id"]: {"code": "print(1)\n"} for item in variant["tasks"]}
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.execute(
                 "UPDATE control_sittings SET deadline = ? WHERE token = ?",
                 (time.time() - 120, variant["token"]),

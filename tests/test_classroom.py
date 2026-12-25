@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -384,7 +385,7 @@ class StoreClassroomTests(unittest.TestCase):
 
     def test_csv_and_json_export_the_same_complete_history(self):
         create_student_session("Тест")
-        with sqlite3.connect(self.tmp.name) as conn:
+        with closing(sqlite3.connect(self.tmp.name)) as conn, conn:
             conn.executemany(
                 """INSERT INTO attempts(ts, student, problem_id, status, passed, total, message, code)
                    VALUES (1700000000, 'Тест', 'sum-two', 'ok', 5, 5, ?, 'private')""",
