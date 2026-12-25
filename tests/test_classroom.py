@@ -548,6 +548,31 @@ class ClassroomApiTests(unittest.TestCase):
         self.assertNotEqual(action(action="start", topic="ЕГЭ 7")["id"], eid)
         self.assertEqual(self._request("GET", url, cookie=cookie)[2]["exam"]["status"], "left")
 
+    def test_exam_actions_share_a_school_address_without_spending_each_others_starts(self):
+        from checker.http_security import RateLimiter
+        from checker.config import get_config
+        from dataclasses import replace
+
+        def action(s, name, expected=200, **extra):
+            status, _, reply = self._request("POST", "/api/exam", {"action": name, **extra},
+                                             cookie="student=" + s["token"], csrf=s["csrf"])
+            self.assertEqual(status, expected, reply)
+            return reply
+
+        pupils = [create_student_session(f"Сеть класса {n}") for n in range(31)]
+        config = replace(get_config(), exam_limit=30)
+        with patch("app._RATE", RateLimiter()), patch("app.get_config", return_value=config):
+            active = [(s, action(s, "start", topic="ввод-вывод")) for s in pupils[:30]]
+            action(pupils[-1], "start", expected=429, topic="ввод-вывод")
+            for s, exam in active:
+                action(s, "skip", exam_id=exam["id"], problem_id=exam["problem_ids"][0])
+            # A burst from one pupil cannot consume the other pupils' exits.
+            for _ in range(28):
+                action(pupils[0], "progress")
+            action(pupils[0], "progress", expected=429)
+            for s, exam in active[1:]:
+                self.assertEqual(action(s, "leave", exam_id=exam["id"])["status"], "left")
+
     def test_exam_exit_while_grading_never_creates_a_practice_attempt(self):
         cookie, csrf = self._student("Смена зачёта")
 

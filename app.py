@@ -1458,10 +1458,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         if path == "/api/exam":
-            if not _RATE.allow(f"exam:{self._client_ip()}", self._cfg().exam_limit):
-                bump("http_429")
-                self._send_json({"detail": "Слишком много запросов. Подожди минуту."}, 429)
-                return
             session = self._student()
             if not session:
                 self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
@@ -1474,6 +1470,21 @@ class Handler(SimpleHTTPRequestHandler):
                 action = str(payload.get("action", "")).strip()
             except (json.JSONDecodeError, TypeError, UnicodeDecodeError, AttributeError):
                 self._send_json({"detail": "Некорректный запрос"}, 400)
+                return
+            # A class shares one address. Keep the existing start budget, and
+            # leave room for eight skips and an exit for each admitted pupil.
+            limit = self._cfg().exam_limit
+            ip = self._client_ip()
+            budgets = [
+                (f"exam-student:{session['student_id']}", limit),
+                (f"exam-ip:{ip}", 10 * limit),
+                ("exam-all", 400),
+            ]
+            if action == "start":
+                budgets.append((f"exam-start:{ip}", limit))
+            if not _RATE.allow_many(budgets):
+                bump("http_429")
+                self._send_json({"detail": "Слишком много запросов. Подожди минуту."}, 429)
                 return
             if action == "start":
                 topic = payload.get("topic", "")
