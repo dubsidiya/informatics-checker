@@ -416,6 +416,10 @@ async function transferJournal(page, source, target) {
   console.log("ok  CSV and JSON files download and reimport without duplicates");
   await page.js('document.querySelector("[data-view=controls]").click(); document.querySelector("[data-control]").click()');
   await page.until('attemptBox.querySelectorAll(".control-code").length === 10');
+  assert.deepEqual(await page.js(`[...attemptBox.querySelectorAll(".control-question")].map(node => {
+    node.querySelector("summary").click();
+    return node.open && node.innerText.includes("Задание 21") ? "game" : node.querySelector("a") ? "file" : "plain";
+  }).sort()`), ["file", "file", "game", "game", ...Array(6).fill("plain")]);
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>
     block.textContent === ("#" + "я".repeat(29978) + "\\nprint(" + i + ")").padEnd(30000, " "))`));
   console.log("ok  backup upload twice, two attempts, all ten programs identical");

@@ -1091,13 +1091,23 @@ def review_rows(raw: str) -> list[dict]:
 
 
 def annotate_review(raw: str) -> str:
-    """Add the right answer for the teacher. The stored journal itself stays unchanged."""
+    """Attach the current bank question and key to the teacher's copy only."""
     rows = review_rows(raw)
     if not rows:
         return raw if raw else "[]"
     annotated = []
+    games = set()
     for row in rows:
         copy = dict(row)
+        copy.pop("question", None)
+        task = _task_for_review(row)
+        # A modern game has three answer rows but just one statement. Older
+        # imports without a group id are displayed as individual questions.
+        group = row.get("id") if row.get("part") else None
+        if task and (not group or task["id"] not in games):
+            copy["question"] = public_task(task["id"])
+            if group:
+                games.add(task["id"])
         right = expected_answer(copy)
         if right:
             copy["expected"] = right

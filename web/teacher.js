@@ -1103,6 +1103,20 @@ function controlReviewGroups(review) {
   return groups;
 }
 
+function controlQuestionHtml(question) {
+  if (!question?.statement) return "";
+  const prompts = (question.parts || []).map(part =>
+    `<div><strong>${escapeHtml(part.label)}</strong>\n${escapeHtml(part.prompt)}</div>`
+  ).join("");
+  const file = question.file
+    ? `<a href="/api/control/file/${encodeURIComponent(question.file)}" download="${escapeHtml(question.file)}">Скачать ${escapeHtml(question.file)}</a>`
+    : "";
+  return `<details class="control-question">
+    <summary>Условие из банка</summary>
+    <div>${escapeHtml(question.statement)}</div>${prompts}${file}
+  </details>`;
+}
+
 function controlReviewHtml(group) {
   const title = escapeHtml(group.title);
   const code = group.code === undefined ? "" : group.code.trim()
@@ -1118,7 +1132,7 @@ function controlReviewHtml(group) {
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}ответ ученика — ${escapeHtml(answer)}${right} · ${mark}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${lines}${code}
+    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question)}${lines}${code}
   </li>`;
 }
 

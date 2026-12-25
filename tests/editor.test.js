@@ -383,6 +383,22 @@ test("the teacher sees the shared game code for a mistake in question 20", () =>
   assert.match(ctx.controlReviewHtml(groups[1]), /ученика — 0/);
 });
 
+test("the teacher can read one complete statement per game and download the pupil file", () => {
+  const { ctx } = teacherPage();
+  const parts = [19, 20, 21].map(key => ({ label: "Задание " + key, prompt: "S < " + key }));
+  const question = { statement: "Игра <пример>", parts };
+  const [game] = ctx.controlReviewGroups(parts.map((part, i) => ({
+    id: "g1", title: "Игра · " + part.label, part: String(i + 19), question: i ? undefined : question,
+  })));
+  const html = ctx.controlReviewHtml(game);
+  assert.equal(html.split("<details").length, 2);
+  assert.match(html, /Игра &lt;пример&gt;/);
+  for (const key of [19, 20, 21]) assert.ok(html.includes("S &lt; " + key));
+  assert.equal(ctx.controlQuestionHtml(undefined), "");
+  const file = ctx.controlQuestionHtml({ statement: "Найди пару", file: "1_3.txt" });
+  assert.match(file, /href="\/api\/control\/file\/1_3.txt" download="1_3.txt"/);
+});
+
 test("table starter and reading help use the same delimiter, file and cell type", () => {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };

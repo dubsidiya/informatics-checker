@@ -753,11 +753,15 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
                 return
             session = self._student()
-            if not session:
+            if session:
+                reader = session["student_id"]
+            elif teacher := self._teacher():
+                reader = "teacher:" + teacher["session_id"]
+            else:
                 self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
                 return
             if not _RATE.allow_many([
-                (f"control-file:{session['student_id']}", 60),
+                (f"control-file:{reader}", 60),
                 (f"control-file-ip:{self._client_ip()}", 400),
             ]):
                 self._send_json({"detail": "Слишком много запросов. Подожди минуту."}, 429, head=method == "HEAD")

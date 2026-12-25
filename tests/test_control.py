@@ -17,12 +17,14 @@ os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 
 from checker.control import (
     BY_ID,
+    annotate_review,
     clean_progress,
     expected_answer,
     grade_variant,
     new_variant,
     normalize_answer,
     papers_text,
+    public_task,
     reject_bare_answers,
     tasks,
     validate_submission,
@@ -40,7 +42,7 @@ class ControlBankTests(unittest.TestCase):
     def test_every_statement_is_readable(self):
         import re
 
-        from checker.control import clarify_statement, public_task
+        from checker.control import clarify_statement
 
         for item in tasks():
             shown = clarify_statement(item["statement"])
@@ -79,6 +81,17 @@ class ControlBankTests(unittest.TestCase):
         self.assertIn("7¹⁷⁰", power)
         self.assertIn("в степени 170", power)
         self.assertIn("основание уже 17", mixed)
+
+    def test_review_uses_current_bank_statements_for_legacy_rows(self):
+        task = BY_ID["17-1-3"]
+        rows = [
+            {"title": task["title"], "question": {"statement": "stale"}},
+            {"title": "Из другого банка", "question": {"statement": "stale"}},
+        ]
+        existing, unknown = json.loads(annotate_review(json.dumps(rows)))
+        self.assertEqual(existing["question"], public_task(task["id"]))
+        self.assertNotIn("question", unknown)
+        self.assertNotIn("expected", unknown)
 
     def test_variant_is_ten_balanced_tasks_without_answers(self):
         variant = new_variant("student-1")
@@ -383,6 +396,9 @@ class ControlApiTests(unittest.TestCase):
         review = json.loads(attempt["code"])
         self.assertTrue(any(item.get("code") == "print(42)\n" for item in review))
         self.assertTrue(review)
+        self.assertEqual([row["question"] for row in review if "question" in row], variant["tasks"])
+        self.assertNotIn("question", json.dumps(saved))
+        self.assertNotIn("expected", json.dumps(saved))
         for item in review:
             task = BY_ID[item["id"]]
             if item.get("part"):
@@ -394,6 +410,7 @@ class ControlApiTests(unittest.TestCase):
                 self.assertTrue(str(item.get("answer") or "").strip())
         for item in graded["results"]:
             self.assertNotIn("expected", item)
+            self.assertNotIn("question", item)
         status, _, denied = self._request("POST", "/api/teacher/controls.txt")
         self.assertEqual(status, 401)
         status, _, exported = self._request("POST", "/api/teacher/controls.txt", cookie=teacher, csrf=login["csrf"])
@@ -413,7 +430,12 @@ class ControlApiTests(unittest.TestCase):
         file_name = next(item["file"] for item in variant["tasks"] if item["file"]) if any(item["file"] for item in variant["tasks"]) else "1_1.txt"
         status, _, body = self._request("GET", f"/api/control/file/{file_name}", cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertTrue(str(body).split()[0].lstrip("-").isdigit() or isinstance(body, str))
+        self.assertTrue(str(body).split()[0].lstrip("-").isdigit())
+        status, _, teacher_copy = self._request("GET", f"/api/control/file/{file_name}", cookie=teacher)
+        self.assertEqual(status, 200)
+        self.assertEqual(teacher_copy, body)
+        self.assertEqual(self._request("GET", f"/api/control/file/{file_name}")[0], 401)
+        self.assertEqual(self._request("GET", "/api/control/file/unknown.txt", cookie=teacher)[0], 404)
 
     def test_parallel_tabs_and_journal_failure_do_not_lose_a_paper(self):
         from checker.store import get_control_sitting, list_attempts
