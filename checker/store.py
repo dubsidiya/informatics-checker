@@ -525,10 +525,12 @@ def list_solution_views(limit: int = 200) -> list[dict[str, Any]]:
 
 def export_attempts(limit: int | None = None, include_code: bool = False) -> list[dict[str, Any]]:
     init_store()
-    fields = "id, ts, student, problem_id, status, passed, total, message"
+    fields = ("a.id, a.ts, a.student, a.problem_id, a.status, a.passed, a.total, a.message, "
+              "a.student_id, s.created_at AS student_created_at")
     if include_code:
-        fields += ", code"
-    sql = f"SELECT {fields} FROM attempts ORDER BY ts DESC, id DESC"
+        fields += ", a.code"
+    sql = (f"SELECT {fields} FROM attempts a LEFT JOIN students s ON s.id = a.student_id "
+           "ORDER BY a.ts DESC, a.id DESC")
     args: list[object] = []
     if limit is not None:
         sql += " LIMIT ?"
@@ -544,7 +546,10 @@ def export_csv(limit: int | None = None) -> str:
     buf = io.StringIO()
     buf.write("\ufeff")
     writer = csv.writer(buf, delimiter=";", lineterminator="\n")
-    writer.writerow(["время", "ученик", "задача", "статус", "пройдено", "всего", "сообщение"])
+    # Keep the original display columns first. Local time rounded to seconds
+    # and display names alone cannot identify a submission on another computer.
+    writer.writerow(["время", "ученик", "задача", "статус", "пройдено", "всего", "сообщение",
+                     "student_id", "student_created_at", "ts"])
     for row in rows:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["ts"]))
         writer.writerow(
@@ -556,6 +561,9 @@ def export_csv(limit: int | None = None) -> str:
                 row["passed"],
                 row["total"],
                 row["message"],
+                row["student_id"],
+                row["student_created_at"],
+                row["ts"],
             ]
         )
     return buf.getvalue()
@@ -1220,9 +1228,19 @@ def login_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
     init_store()
     with _LOCK:
         conn = _connect()
-        row = _student_row(conn, clean)
-        if not row:
+        # A merge may bring a second account with the same login, even with
+        # the same password. Never authenticate against an arbitrary first row.
+        rows = conn.execute(
+            """SELECT id, display_name, password_hash FROM students
+               WHERE normalized_name = ?
+               ORDER BY (COALESCE(password_hash, '') != '') DESC LIMIT 2""",
+            (_normalise_name(clean)[1],),
+        ).fetchall()
+        if not rows:
             raise StudentAuthError("missing", "Нет такого аккаунта. Сначала зарегистрируйся.")
+        if len(rows) > 1 and rows[1]["password_hash"]:
+            raise StudentAuthError("teacher", "Есть тёзки с паролями. Попроси учителя задать отдельное имя для входа.")
+        row = rows[0]
         encoded = row["password_hash"] or ""
         if not encoded:
             raise StudentAuthError("teacher", "У этого имени ещё нет пароля. Попроси учителя задать пароль.")
@@ -1241,6 +1259,16 @@ def claim_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
         "teacher",
         "Пароль для этого имени задаёт учитель. Попроси учителя выдать пароль.",
     )
+
+
+def _update_student_login(conn: sqlite3.Connection, sid: str, display: str, encoded: str) -> None:
+    conn.execute(
+        "UPDATE students SET display_name = ?, normalized_name = ?, password_hash = ? WHERE id = ?",
+        (display, _normalise_name(display)[1], encoded, sid),
+    )
+    # Older journal clients use the stored display name.
+    for table in ("attempts", "exams", "solution_views"):
+        conn.execute(f"UPDATE {table} SET student = ? WHERE student_id = ? AND student != ?", (display, sid, display))
 
 
 def save_student_account(
@@ -1288,14 +1316,7 @@ def save_student_account(
                 "SELECT 1 FROM students WHERE normalized_name = ? AND id != ?", (login, sid)
             ).fetchone():
                 raise StudentAuthError("taken", "Это имя уже занято. Укажите другое имя для входа.")
-            conn.execute(
-                "UPDATE students SET display_name = ?, normalized_name = ?, password_hash = ? WHERE id = ?",
-                (display, login, encoded, sid),
-            )
-            if display != row["display_name"]:
-                # CSV and older journal clients use the stored display name.
-                for table in ("attempts", "exams", "solution_views"):
-                    conn.execute(f"UPDATE {table} SET student = ? WHERE student_id = ?", (display, sid))
+            _update_student_login(conn, sid, display, encoded)
             conn.execute(
                 "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
                 (now, sid),
@@ -1497,6 +1518,46 @@ def _backup_stamp(value: object) -> float:
     return stamp
 
 
+class AmbiguousJournalStudent(ValueError):
+    """An old journal without IDs cannot safely assign work to a namesake."""
+
+
+class JournalLoginConflict(ValueError):
+    """Keep both password-protected accounts reachable after merging classes."""
+
+    def __init__(self, conflicts: list[dict[str, str]]):
+        super().__init__("duplicate student login")
+        self.conflicts = conflicts
+
+
+def _journal_owner(conn: sqlite3.Connection, item: dict, student: str, *, flat: bool = False) -> tuple[str, str]:
+    sid = item.get("student_id")
+    if sid is None or sid == "":
+        _, normalized = _normalise_name(student)
+        rows = conn.execute(
+            "SELECT id, display_name FROM students WHERE normalized_name = ? LIMIT 2", (normalized,)
+        ).fetchall()
+        if len(rows) > 1:
+            raise AmbiguousJournalStudent()
+        if rows:
+            return rows[0]["id"], rows[0]["display_name"]
+        return _insert_student(conn, student, normalized), student
+    if not isinstance(sid, str) or not sid.strip() or sid.strip() != sid or len(sid) > 128:
+        raise ValueError("invalid student id")
+    row = conn.execute("SELECT display_name FROM students WHERE id = ?", (sid,)).fetchone()
+    if row:
+        # Re-importing an old file must not undo the teacher's local rename.
+        return sid, row["display_name"]
+    if not flat:
+        raise ValueError("unknown backup student")
+    created = _backup_stamp(item.get("student_created_at") or time.time())
+    conn.execute(
+        "INSERT INTO students (id, display_name, normalized_name, created_at) VALUES (?, ?, ?, ?)",
+        (sid, student, _normalise_name(student)[1], created),
+    )
+    return sid, student
+
+
 def _restore_exams(conn: sqlite3.Connection, exams: list) -> tuple[dict[tuple[str, int], int], int]:
     # Source row IDs can already belong to a different exam on this machine.
     links: dict[tuple[str, int], int] = {}
@@ -1507,7 +1568,7 @@ def _restore_exams(conn: sqlite3.Connection, exams: list) -> tuple[dict[tuple[st
         student = clean_student_name(item.get("student") or "")
         if student == "без имени":
             raise ValueError("missing exam owner")
-        sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
+        sid, student = _journal_owner(conn, item, student)
         stamp = _backup_stamp(item.get("ts"))
         topic = str(item.get("topic") or "")[:80]
         seed = str(item.get("exam_seed") or item.get("seed") or "")
@@ -1565,70 +1626,87 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("bad backup")
     init_store()
     inserted = 0
+    enriched = 0
     skipped = 0
     seen = Counter()
     with _LOCK, _connect() as conn:
+        conflicts = []
+        student_ids = set()
         for item in students:
             if not isinstance(item, dict):
-                skipped += 1
-                continue
+                raise ValueError("invalid backup student")
             sid = str(item.get("id") or "")
             display = clean_student_name(item.get("display_name") or item.get("name") or "")
-            if not sid or display == "без имени":
-                skipped += 1
-                continue
+            if not sid or sid in student_ids or display == "без имени":
+                raise ValueError("missing backup student")
+            student_ids.add(sid)
             _, normalised = _normalise_name(display)
             created = _backup_stamp(item.get("created_at") or item.get("created") or time.time())
             legacy = int(item.get("legacy") or 0)
             password_hash = item.get("password_hash")
             if password_hash is not None:
                 password_hash = str(password_hash).strip() or None
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (sid, display, normalised, created, 1 if legacy else 0, password_hash),
-            )
-            if password_hash:
+            local = conn.execute("SELECT password_hash FROM students WHERE id = ?", (sid,)).fetchone()
+            if local and (local["password_hash"] or not password_hash):
+                continue
+            if password_hash and conn.execute(
+                """SELECT 1 FROM students WHERE normalized_name = ? AND id != ?
+                   AND COALESCE(password_hash, '') != '' LIMIT 1""", (normalised, sid),
+            ).fetchone():
+                conflicts.append({"id": sid, "name": display})
+                continue
+            if local:
+                # A previous CSV/JSON upload may have created this passwordless identity.
+                _update_student_login(conn, sid, display, password_hash)
+            else:
                 conn.execute(
-                    """
-                    UPDATE students SET password_hash = ?
-                    WHERE id = ? AND (password_hash IS NULL OR password_hash = '')
-                    """,
-                    (password_hash, sid),
+                    """INSERT INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (sid, display, normalised, created, 1 if legacy else 0, password_hash),
                 )
+        if conflicts:
+            raise JournalLoginConflict(conflicts)
         exam_links, exams_added = _restore_exams(conn, exams)
         for item in attempts:
             if not isinstance(item, dict):
-                skipped += 1
-                continue
+                raise ValueError("invalid backup attempt")
             student = clean_student_name(item.get("student") or "")
             problem_id = str(item.get("problem_id") or "").strip()[:80]
             status = str(item.get("status") or "").strip()[:20]
             if student == "без имени" or not problem_id or status not in {"ok", "fail", "syntax"}:
-                skipped += 1
-                continue
+                raise ValueError("incomplete backup attempt")
             stamp = _backup_stamp(item.get("ts"))
-            try:
-                passed = int(item.get("passed") or 0)
-                total = int(item.get("total") or 0)
-            except (TypeError, ValueError):
-                skipped += 1
-                continue
-            sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
-            # Keep closely spaced retries and pupils with the same display name.
-            # Count exact repeats so a second import is idempotent even on ties.
-            key = (sid, problem_id, status, stamp)
+            passed = int(item.get("passed") or 0)
+            total = int(item.get("total") or 0)
+            sid, student = _journal_owner(conn, item, student)
+            code = str(item.get("code") or "")
+            explanation = _dump_explanation(item.get("explanation_json") or item.get("explanation"))
+            exam_id = exam_links.get((sid, int(item["exam_id"]))) if item.get("exam_id") is not None else None
+            # A flat export has no code, exam links or explanations. Fill those
+            # slots once when its full backup arrives. Prefer exact code matches
+            # and never replace a program already present on this computer.
+            key = (sid, problem_id, status, stamp, passed, total, code)
             seen[key] += 1
             existing = conn.execute(
-                "SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ? AND status = ? AND ts = ?",
-                key,
-            ).fetchone()[0]
-            if existing >= seen[key]:
-                skipped += 1
+                """SELECT id, code = '' AS empty, exam_id, explanation_json IS NULL AS unexplained
+                   FROM attempts WHERE student_id = ? AND problem_id = ? AND status = ? AND ts = ?
+                   AND passed = ? AND total = ? AND (code = ? OR code = '')
+                   ORDER BY (code = ''), id LIMIT 1 OFFSET ?""",
+                (*key, seen[key] - 1),
+            ).fetchone()
+            if existing:
+                if ((existing["empty"] and code) or (existing["unexplained"] and explanation)
+                        or (existing["exam_id"] is None and exam_id is not None)):
+                    conn.execute(
+                        """UPDATE attempts SET code = CASE WHEN code = '' THEN ? ELSE code END,
+                           explanation_json = COALESCE(explanation_json, ?), exam_id = COALESCE(exam_id, ?)
+                           WHERE id = ?""",
+                        (code, explanation, exam_id, existing["id"]),
+                    )
+                    enriched += 1
+                else:
+                    skipped += 1
                 continue
-            exam_id = exam_links.get((sid, int(item["exam_id"]))) if item.get("exam_id") is not None else None
             row = conn.execute(
                 "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
                 (sid, problem_id),
@@ -1650,25 +1728,23 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                     passed,
                     total,
                     str(item.get("message") or status)[:400],
-                    str(item.get("code") or ""),
+                    code,
                     sid,
                     attempt_no,
-                    _dump_explanation(item.get("explanation_json") or item.get("explanation")),
+                    explanation,
                     exam_id,
                 ),
             )
             inserted += 1
         for item in solution_views:
             if not isinstance(item, dict):
-                skipped += 1
-                continue
+                raise ValueError("invalid backup view")
             student = clean_student_name(item.get("student") or "")
             problem_id = str(item.get("problem_id") or "").strip()[:80]
             if student == "без имени" or not problem_id:
-                skipped += 1
-                continue
+                raise ValueError("incomplete backup view")
             stamp = _backup_stamp(item.get("ts"))
-            sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
+            sid, student = _journal_owner(conn, item, student)
             view_key = (sid, problem_id, stamp)
             seen[view_key] += 1
             existing = conn.execute(
@@ -1691,7 +1767,8 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
         now = time.time()
         conn.execute("UPDATE teacher_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
         conn.execute("UPDATE student_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
-    return {"inserted": inserted, "skipped": skipped, "exams_added": exams_added, "restored": True}
+    return {"inserted": inserted, "enriched": enriched, "skipped": skipped,
+            "exams_added": exams_added, "restored": True}
 
 
 def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
@@ -1728,6 +1805,10 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
     skipped = 0
     init_store()
     seen = Counter()
+    # Our flat exports are newest first. Restore chronological order, also
+    # preserving submission order when two timestamps are identical.
+    if rows and "student_created_at" in rows[0]:
+        rows.reverse()
     with _LOCK, _connect() as conn:
         for item in rows:
             student = clean_student_name(item.get("student") or item.get("ученик") or "")
@@ -1748,50 +1829,29 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
             if stamp is None or not 0 < stamp < 253402300800:
                 skipped += 1
                 continue
-            # CSV timestamps are rounded down to seconds. JSON preserves
-            # fractional timestamps. Retain the number of rows in either case.
-            key = (student, problem_id, status, stamp)
+            sid, student = _journal_owner(conn, item, student, flat=True)
+            # Old CSV files have only the local wall clock, rounded to seconds.
+            # New CSV and JSON files retain the exact timestamp and owner.
+            rounded = mode == "csv" and not item.get("ts")
+            key = (sid, problem_id, status, passed, total, stamp)
             seen[key] += 1
-            if mode == "csv":
+            if rounded:
                 existing = conn.execute(
-                    """SELECT COUNT(*) FROM attempts WHERE student = ? AND problem_id = ?
-                       AND status = ? AND ts >= ? AND ts < ?""", (*key, stamp + 1),
+                    """SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ?
+                       AND status = ? AND passed = ? AND total = ? AND ts >= ? AND ts < ?""", (*key, stamp + 1),
                 ).fetchone()[0]
             else:
                 existing = conn.execute(
-                    "SELECT COUNT(*) FROM attempts WHERE student = ? AND problem_id = ? AND status = ? AND ts = ?",
+                    """SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ?
+                       AND status = ? AND passed = ? AND total = ? AND ts = ?""",
                     key,
                 ).fetchone()[0]
             if existing >= seen[key]:
                 skipped += 1
                 continue
-            sid = _get_or_create_student(conn, student)
-            row = conn.execute(
-                "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
-                (sid, problem_id),
-            ).fetchone()
-            attempt_no = int(row["n"] if row else 0) + 1
-            conn.execute(
-                """
-                INSERT INTO attempts (
-                    ts, student, problem_id, status, passed, total, message, code,
-                    student_id, attempt_no, explanation_json
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    stamp,
-                    student,
-                    problem_id,
-                    status,
-                    passed,
-                    total,
-                    message,
-                    code,
-                    sid,
-                    attempt_no,
-                    _dump_explanation(item.get("explanation_json") or item.get("explanation")),
-                ),
+            _insert_attempt(
+                conn, student, problem_id, status, passed, total, message, code, ts=stamp, student_id=sid,
+                explanation=item.get("explanation_json") or item.get("explanation"),
             )
             inserted += 1
     return {"inserted": inserted, "skipped": skipped}

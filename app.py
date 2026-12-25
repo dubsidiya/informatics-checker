@@ -56,6 +56,8 @@ def content_disposition(disposition: str, filename: str) -> str:
 from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
+    AmbiguousJournalStudent,
+    JournalLoginConflict,
     StudentAuthError,
     active_assessment,
     claim_student,
@@ -1230,6 +1232,15 @@ class Handler(SimpleHTTPRequestHandler):
                     result = import_journal(text.lstrip("\ufeff"), kind)
                     if result.get("detail"):
                         raise ValueError("invalid journal")
+            except JournalLoginConflict as error:
+                self._send_json({
+                    "detail": "Эти имена для входа уже заняты. Укажите другие имена для учеников из копии. Журнал не изменён.",
+                    "conflicts": error.conflicts,
+                }, 409)
+                return
+            except AmbiguousJournalStudent:
+                self._send_json({"detail": "В файле нет ID ученика, а в журнале есть тёзки. Загрузите копию с решениями или новый экспорт. Журнал не изменён."}, 400)
+                return
             except (TypeError, ValueError, OverflowError, RecursionError, csv.Error, sqlite3.IntegrityError):
                 self._send_json({"detail": "Не удалось прочитать журнал. Проверь формат и содержимое файла."}, 400)
                 return

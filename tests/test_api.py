@@ -378,6 +378,28 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result["inserted"], 0)
         self.assertEqual(upload("backup.json", {})[0], 401)
 
+    def test_backup_login_conflict_rolls_back_without_signing_users_out(self):
+        from checker.store import export_backup_json, get_student_session, register_student
+
+        existing = register_student("Тест переноса", "teacher-test")
+        _, headers, login = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        teacher = self._cookie(headers, "teacher")
+        before = export_backup_json()
+        incoming = next(row.copy() for row in before["students"] if row["id"] == existing["student_id"])
+        incoming["id"] = "incoming-student"
+        payload = {"format": "informatics-checker-backup", "students": [
+            {"id": "extra-student", "display_name": "Новая запись"}, incoming,
+        ]}
+        path = "/api/teacher/restore.json"
+        self.assertEqual(self._request("POST", path, payload)[0], 401)
+        status, _, info = self._request("POST", path, payload, cookie=teacher, csrf=login["csrf"])
+        self.assertEqual(status, 409)
+        self.assertEqual(info["conflicts"], [{"id": "incoming-student", "name": "Тест переноса"}])
+        self.assertNotIn(incoming["password_hash"], str(info))
+        self.assertEqual(export_backup_json(), before)
+        self.assertIsNotNone(get_student_session(existing["token"]))
+        self.assertEqual(self._request("GET", "/api/teacher/summary", cookie=teacher)[0], 200)
+
     def test_upload_journal_files_without_double_encoding(self):
         _, headers, auth = self._request("POST", "/api/teacher/login", {"pin": self.pin})
         cookie = self._cookie(headers, "teacher")

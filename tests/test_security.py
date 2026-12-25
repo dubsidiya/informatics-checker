@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from itertools import permutations
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -24,12 +25,21 @@ from checker.judge0 import Judge0Runner
 from checker.problems import all_problems
 from checker.runner import ExecutionRequest, RunnerError, set_runner
 from checker.store import (
+    AmbiguousJournalStudent,
+    JournalLoginConflict,
+    StudentAuthError,
     create_student_session,
+    export_attempts,
     export_backup_json,
+    export_csv,
     get_student_session,
+    import_journal,
     init_store,
     list_attempts,
+    list_student_accounts,
+    login_student,
     record_attempt,
+    register_student,
     reset_ready,
     restore_backup_json,
     revoke_restored_sessions,
@@ -147,6 +157,96 @@ class BackupTests(unittest.TestCase):
         record_attempt("Ученица", "sum-two", "ok", 2, 2, "ok", "print(3)")
         reset_ready()
         self.assertEqual([r["display_name"] for r in export_backup_json()["students"]], ["Ученица"])
+
+    def test_journal_formats_can_be_merged_in_any_order_without_losing_namesakes_or_code(self):
+        from checker.store import start_exam
+
+        one, two = [create_student_session("Тёзка")["student_id"] for _ in range(2)]
+        exam = start_exam("Тёзка", "ЕГЭ 17", student_id=two)
+        task = exam["problem_ids"][0]
+        for i, owner in enumerate((two, two, one, two)):
+            record_attempt("Тёзка", task, "fail", 0, 1, "Ошибка", f"print({i})",
+                           ts=1770100000.125 if i < 3 else 1770100000.375, student_id=owner,
+                           expected_exam_id=exam["id"] if owner == two else None,
+                           explanation={"hint": str(i)})
+        labels = {a["student_id"]: a["label"] for a in list_student_accounts()}
+        files = {
+            "csv": (export_csv(), "csv"),
+            "json": (json.dumps(export_attempts()), "json"),
+            "full": (json.dumps(export_backup_json()), "json"),
+        }
+        for fmt in ("csv", "json"):
+            self.assertNotIn("print(", files[fmt][0])
+            self.assertNotIn("password_hash", files[fmt][0])
+        for order in permutations(files):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as target:
+                reset_ready()
+                os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
+                for index, key in enumerate(order):
+                    result = import_journal(*files[key])
+                    self.assertEqual(result["inserted"], 4 if not index else 0)
+                    if key == "full":
+                        self.assertEqual(result["enriched"], 4 if index else 0)
+                    self.assertEqual({a["student_id"]: a["label"] for a in list_student_accounts()}, labels)
+                self.assertEqual(import_journal(*files["full"])["enriched"], 0)
+                after = export_backup_json()
+                attempts = after["attempts"]
+                self.assertEqual([r["student_id"] for r in attempts], [two, two, one, two])
+                self.assertEqual([r["code"] for r in attempts], [f"print({i})" for i in range(4)])
+                self.assertEqual([json.loads(r["explanation_json"])["hint"] for r in attempts], list("0123"))
+                self.assertEqual([r["attempt_no"] for r in attempts], [1, 2, 1, 3])
+                for row in attempts:
+                    self.assertEqual(row["exam_id"], after["exams"][0]["id"] if row["student_id"] == two else None)
+                reset_ready()
+
+    def test_old_ambiguous_upload_and_corrupt_backup_are_atomic(self):
+        first = create_student_session("Тёзка")
+        create_student_session("Тёзка")
+        old = "время;ученик;задача;статус\n2026-01-02 12:00:00;Новый;sum-two;ok\n2026-01-02 12:00:00;Тёзка;sum-two;ok\n"
+        with self.assertRaises(AmbiguousJournalStudent):
+            import_journal(old, "csv")
+        backup = export_backup_json()
+        backup["students"].append({"id": "person", "display_name": "Новый"})
+        backup["solution_views"].append({"ts": 100, "student": "Новый"})
+        with self.assertRaises(ValueError):
+            restore_backup_json(backup)
+        self.assertEqual(len(list_student_accounts()), 2)
+        self.assertEqual(export_attempts(), [])
+        self.assertIsNotNone(get_student_session(first["token"]))
+
+    def test_protected_namesakes_require_distinct_logins_when_merging_classrooms(self):
+        incoming = register_student("Ира", "pass-incoming")
+        record_attempt("Ира", "sum-two", "ok", 1, 1, "ok", "print(1)", student_id=incoming["student_id"])
+        flat, backup = export_csv(), export_backup_json()
+        with tempfile.TemporaryDirectory() as target:
+            reset_ready()
+            os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
+            local = register_student("ИРА", "pass-local")
+            import_journal(flat)
+            self.assertEqual(login_student("Ира", "pass-local")["student_id"], local["student_id"])
+            with self.assertRaises(JournalLoginConflict) as conflict:
+                restore_backup_json(backup)
+            self.assertEqual(conflict.exception.conflicts, [{"id": incoming["student_id"], "name": "Ира"}])
+            self.assertEqual(export_backup_json()["attempts"][0]["code"], "")
+            backup["students"][0]["display_name"] = "Ира Б"
+            self.assertEqual(restore_backup_json(backup)["enriched"], 1)
+            self.assertEqual(login_student("Ира", "pass-local")["student_id"], local["student_id"])
+            self.assertEqual(login_student("Ира Б", "pass-incoming")["student_id"], incoming["student_id"])
+            backup["students"][0]["display_name"] = "Ира"
+            self.assertEqual(restore_backup_json(backup)["inserted"], 0)
+            self.assertEqual(export_attempts()[0]["student"], "Ира Б")
+            reset_ready()
+
+    def test_preexisting_duplicate_password_accounts_never_pick_an_arbitrary_identity(self):
+        one = register_student("Оля", "temporary")
+        two = create_student_session("Оля")
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.execute("UPDATE students SET password_hash = ? WHERE id = ?", (hash_pin("temporary"), two["student_id"]))
+        with self.assertRaises(StudentAuthError) as error:
+            login_student("Оля", "temporary")
+        self.assertEqual(error.exception.code, "teacher")
+        self.assertIsNotNone(get_student_session(one["token"]))
+        self.assertIsNotNone(get_student_session(two["token"]))
 
     def test_sqlite_backup_roundtrip(self):
         record_attempt("Oleg", "sum-two", "fail", 0, 2, "no", "print(0)")
