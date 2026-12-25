@@ -78,6 +78,7 @@ from checker.store import (
     latest_attempt,
     latest_control_records,
     list_attempts,
+    control_editor_open,
     finish_control_sitting,
     get_control_sitting,
     list_expired_control_sittings,
@@ -485,6 +486,20 @@ class Handler(SimpleHTTPRequestHandler):
         result["expired"] = received >= deadline
         return self._store_finish(session, sitting, result, graded, kept_drafts)
 
+    def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
+        # Both pages use the same runner. The control editor must belong to an
+        # active paper, and cannot use its access to request practice files.
+        if token:
+            if session and not practice_file and control_editor_open(session["student_id"], token):
+                return True
+            message = "Проверь, что контрольная ещё идёт и открыт твой вариант."
+        elif not self._practice_closed():
+            return True
+        else:
+            message = "Сейчас открыта только контрольная."
+        self._send_json({"ok": False, "detail": message}, 403)
+        return False
+
     def _debug(self, raw: bytes) -> None:
         try:
             payload = json.loads(raw)
@@ -504,20 +519,23 @@ class Handler(SimpleHTTPRequestHandler):
             bump("http_429")
             self._send_json({"detail": "Слишком много запусков. Подожди минуту."}, 429)
             return
+        scope = self.headers.get("X-Control-Token", "")
+        practice_file = start and bool(payload.get("problem_id"))
+        if payload.get("action") != "stop" and not self._editor_allowed(session, scope, practice_file=practice_file):
+            return
         files = ()
-        if start and payload.get("problem_id"):
-            if self._practice_closed("/api/problems"):
-                self._send_json({"detail": "Практика закрыта."}, 403)
-                return
+        if practice_file:
             try:
                 files = get_problem(str(payload["problem_id"])).files or ()
             except KeyError:
                 self._send_json({"detail": "Задача не найдена."}, 404)
                 return
-        self._send_json(debug_pool.handle(payload, owner, files))
+        self._send_json(debug_pool.handle(payload, owner, files, scope=scope))
 
     def _playground(self, raw: bytes) -> None:
         session = self._student()
+        if not self._editor_allowed(session, self.headers.get("X-Control-Token", "")):
+            return
         who = session["student_id"] if session else self._client_ip()
         # One class often shares a single address, so the personal cap is what
         # stops a single student. The shared caps still keep thirty people
@@ -594,12 +612,11 @@ class Handler(SimpleHTTPRequestHandler):
     def _student(self) -> dict | None:
         return get_student_session(self._cookies().get("student", ""))
 
-    def _practice_closed(self, path: str) -> bool:
-        if practice_open() or self._teacher():
-            return False
-        if path in {"/api/topics", "/api/progress"}:
-            return True
-        return path == "/api/problems" or path.startswith("/api/problems/")
+    def _practice_closed(self) -> bool:
+        return not practice_open() and not self._teacher()
+
+    def _help_restricted(self, session: dict) -> bool:
+        return self._practice_closed() or bool(active_assessment(session["student_id"]))
 
     def _redirect(self, location: str) -> None:
         self.send_response(302)
@@ -680,7 +697,12 @@ class Handler(SimpleHTTPRequestHandler):
         query = parse_qs(parsed.query)
 
         if path == "/api/site":
-            self._send_json({"practice": practice_open()}, head=method == "HEAD")
+            state = {"practice": practice_open()}
+            if state["practice"] and query.get("assist") == ["1"]:
+                session = self._student()
+                if session:
+                    state["practice_assist"] = not active_assessment(session["student_id"])
+            self._send_json(state, head=method == "HEAD")
             return
         if path in {"/", "/playground"} and not practice_open():
             self._redirect("/control")
@@ -742,7 +764,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/version":
             self._send_json(version_info(), head=method == "HEAD")
             return
-        if self._practice_closed(path):
+        practice_data = path in {"/api/topics", "/api/progress", "/api/problems"} or path.startswith("/api/problems/")
+        if practice_data and self._practice_closed():
             self._send_json({"detail": "Сейчас открыта только контрольная."}, 403, head=method == "HEAD")
             return
         if path == "/api/problems":
@@ -1366,7 +1389,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "practice": practice_open()})
             return
 
-        if path in {"/api/check", "/api/exam", "/api/solution/view", "/api/tutor/ask"} and not practice_open() and not self._teacher():
+        if path in {"/api/check", "/api/exam", "/api/solution/view", "/api/tutor/ask"} and self._practice_closed():
             self._send_json({"detail": "Сейчас открыта только контрольная.", "practice_assist": False}, 403)
             return
 
@@ -1532,8 +1555,9 @@ class Handler(SimpleHTTPRequestHandler):
             finally:
                 gate.release()
             deepen_explanation(problem, result, tries)
-            # A different tab can start an assessment while the runner is busy.
-            restricted = restricted or bool(active_assessment(session["student_id"]))
+            # The teacher can close practice or a pupil can start an assessment
+            # while grading is in progress.
+            restricted = restricted or self._help_restricted(session)
             if not restricted:
                 add_mentor(problem, result, code)
         except KeyError:
@@ -1579,7 +1603,7 @@ class Handler(SimpleHTTPRequestHandler):
         payload_out["student"] = session["student"]
         if attempt_id is not None:
             payload_out["attempt_id"] = attempt_id
-        restricted = restricted or bool(active_assessment(session["student_id"]))
+        restricted = restricted or self._help_restricted(session)
         payload_out["practice_assist"] = not restricted
         if restricted:
             # Keep grading and the teacher's journal intact. Only the student's
@@ -1617,7 +1641,7 @@ class Handler(SimpleHTTPRequestHandler):
         self._send_json(payload_out)
 
     def _tutor_blocked(self, session: dict | None) -> str:
-        if not practice_open() and not self._teacher():
+        if self._practice_closed():
             return "Сейчас открыта только контрольная."
         referer = (self.headers.get("Referer") or "") + " " + (self.headers.get("Origin") or "")
         if "/control" in referer:

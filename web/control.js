@@ -320,6 +320,7 @@ function ensureEditor() {
     return;
   }
   editor = PythonEditor.create(document.getElementById("code"), {
+    executionHeaders: () => ({ "X-Control-Token": token }),
     debugInput: async () => ({ stdin: els.stdin.value, ...await taskFile(tasks[current]) }),
     files: () => [tasks[current]?.file],
   });

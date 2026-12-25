@@ -57,8 +57,9 @@ def _command(payload):
 
 
 class _Session:
-    def __init__(self, owner):
+    def __init__(self, owner, scope):
         self.owner = owner
+        self.scope = scope
         self.created = time.monotonic()
         self.busy = True
         self.stopped = False
@@ -143,14 +144,14 @@ class DebugPool:
         for token, session in active:
             self.stop(token, session.owner)
 
-    def handle(self, payload, owner, files=()):
+    def handle(self, payload, owner, files=(), *, scope=""):
         """files is supplied exclusively by the server's task catalogue."""
         try:
-            return self._handle(payload, owner, files)
+            return self._handle(payload, owner, files, scope)
         except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
             return _error("Проверь код, ввод, точки останова и выражения.")
 
-    def _handle(self, payload, owner, files):
+    def _handle(self, payload, owner, files, scope):
         action = payload["action"]
         token = _text(payload.get("session", ""), 64)
         if action == "stop":
@@ -159,7 +160,7 @@ class DebugPool:
         if action == "pause":
             with self.lock:
                 s = self.sessions.get(token)
-                if s and s.owner == owner and s.busy and s.work:
+                if s and s.owner == owner and s.scope == scope and s.busy and s.work:
                     (Path(s.work.name) / ".pause").touch()
                     return {"ok": True}
             return _error(_EXPIRED)
@@ -181,10 +182,10 @@ class DebugPool:
                 owned = sum(s.owner == owner for s in self.sessions.values())
                 if len(self.sessions) >= self.capacity or owned >= (4 if owner.startswith("guest:") else 2):
                     return _error("Слишком много сеансов. Закрой другую отладку или попробуй позже.")
-                session = self.sessions[token] = _Session(owner)
+                session = self.sessions[token] = _Session(owner, scope)
             else:
                 session = self.sessions.get(token)
-                if not session or session.owner != owner:
+                if not session or session.owner != owner or session.scope != scope:
                     return _error(_EXPIRED)
                 if session.busy:
                     return _error("Шаг ещё выполняется.")

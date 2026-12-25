@@ -20,9 +20,12 @@ from checker.store import record_attempt, reset_ready
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        cls.tmp.close()
-        os.environ["CHECKER_DB"] = cls.tmp.name
+        # A classroom also owns its practice flag next to the database.
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        env = patch.dict(os.environ, CHECKER_DB=str(Path(cls.tmp.name) / "test.db"))
+        env.start()
+        cls.addClassCleanup(env.stop)
         reset_ready()
         from app import Handler, _teacher_pin
         from checker.http_security import RateLimiter
@@ -43,10 +46,6 @@ class ApiTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
         reset_ready()
-        os.environ.pop("CHECKER_DB", None)
-        Path(cls.tmp.name).unlink(missing_ok=True)
-        for extra in (cls.tmp.name + "-wal", cls.tmp.name + "-shm"):
-            Path(extra).unlink(missing_ok=True)
 
     def _request(self, method, path, body=None, headers=None, cookie="", csrf=""):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=30)
@@ -288,6 +287,8 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 pid = work["problem_ids"][0]
             p = get_problem(pid)
+            self.assertEqual(self._request("GET", "/api/site?assist=1", cookie=cookie)[2],
+                             {"practice": True, "practice_assist": False})
             for _ in range(10):
                 record_attempt(name, pid, "fail", 0, 1, "Ошибка", "print(-1)", student_id=sid)
             _, _, card = self._request("GET", "/api/problems/" + pid, cookie=cookie)
@@ -436,6 +437,56 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertIn("Export User", body)
+
+    def test_closing_practice_while_grading_withholds_assistance(self):
+        from checker.access import set_practice_open
+
+        cookie, csrf = self._student("Closing during grading")
+        self.addCleanup(set_practice_open, True)
+        with patch("app.deepen_explanation", side_effect=lambda *args: set_practice_open(False)), \
+                patch("app.ans_review.queue_attempt") as queue, patch("app.add_mentor") as mentor:
+            status, _, reply = self._request(
+                "POST", "/api/check", {"problem_id": "sum-two", "code": "print(-1)"}, cookie=cookie, csrf=csrf
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(reply["attempt_id"])
+        self.assertFalse(reply["practice_assist"] or reply["hints"] or reply["trace"] or reply["solution_available"])
+        self.assertEqual(reply["explanation"]["kind"], "assessment")
+        queue.assert_not_called()
+        mentor.assert_not_called()
+
+    def test_closed_practice_requires_a_live_personal_control_for_execution(self):
+        from checker.access import set_practice_open
+
+        cookie, csrf = self._student("Editor student")
+        code = {"code": "print(42)"}
+        start = {**code, "action": "start"}
+        debug, run = "/api/debug", "/api/playground"
+        _, _, paused = self._request("POST", debug, start, cookie=cookie)
+        resume = {"action": "continue", "session": paused["session"]}
+        self.addCleanup(set_practice_open, True)
+        set_practice_open(False)
+        for who in ("", cookie):
+            self.assertEqual(self._request("POST", run, code, cookie=who)[0], 403)
+            self.assertEqual(self._request("POST", debug, start, cookie=who)[0], 403)
+        status, _, work = self._request("POST", "/api/control/start", {}, cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        header = {"X-Control-Token": work["token"]}
+        self.assertEqual(self._request("POST", run, code, cookie=cookie)[0], 403)
+        self.assertEqual(self._request("POST", run, code, header)[0], 403)
+        self.assertEqual(self._request("POST", run, code, {"X-Control-Token": "other"}, cookie)[0], 403)
+        self.assertEqual(self._request("POST", run, code, header, cookie)[2]["stdout"].strip(), "42")
+        self.assertEqual(self._request("POST", debug, {**start, "problem_id": "sum-two"}, header, cookie)[0], 403)
+        self.assertEqual(self._request("POST", debug, resume, cookie=cookie)[0], 403)
+        self.assertFalse(self._request("POST", debug, resume, header, cookie)[2]["ok"])
+        self.assertTrue(self._request("POST", debug, {**resume, "action": "stop"}, cookie=cookie)[2]["ok"])
+        _, _, step = self._request("POST", debug, start, header, cookie)
+        resume["session"] = step["session"]
+        self.assertEqual(self._request("POST", debug, resume, header, cookie)[2]["stdout"].strip(), "42")
+        self.assertEqual(self._request("POST", "/api/control/grade", {"token": work["token"]},
+                                       cookie=cookie, csrf=csrf)[0], 200)
+        self.assertEqual(self._request("POST", run, code, header, cookie)[0], 403)
+        self.assertEqual(self._request("POST", debug, start, header, cookie)[0], 403)
 
     def test_closed_practice_leaves_only_the_control(self):
         from checker.access import practice_flag_path, set_practice_open

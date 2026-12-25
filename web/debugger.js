@@ -33,9 +33,9 @@ window.PythonDebugger = (() => {
     return el;
   }
 
-  async function post(data, keepalive = false) {
+  async function request(headers, data, keepalive) {
     const response = await fetch("/api/debug", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(data), keepalive,
       signal: keepalive ? undefined : window.AbortSignal?.timeout?.(15000),
     });
@@ -48,6 +48,7 @@ window.PythonDebugger = (() => {
   }
 
   function install(cm, shell, debugInput) {
+    const post = (data, keepalive = false) => request(cm.executionHeaders?.(), data, keepalive);
     const start = button("start", "Отладка", "Shift+F9", "Отладка");
     shell.querySelector(".ide-file").after(start);
     const panel = node("section", "dbg");

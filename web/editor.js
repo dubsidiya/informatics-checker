@@ -825,7 +825,7 @@ function bindDrafts(cm) {
   };
 }
 
-function create(textarea, { files, debugInput }) {
+function create(textarea, { files, debugInput, executionHeaders }) {
   const settings = { size: 15, light: false, guides: true, wrap: true, automatic: true };
   try {
     const saved = JSON.parse(localStorage.getItem("editor.preferences"));
@@ -859,6 +859,7 @@ function create(textarea, { files, debugInput }) {
   const tools = bindAnalysis(cm, shell, files, settings);
   const full = bindDisplay(cm, shell, settings, find);
   bindDrafts(cm);
+  cm.executionHeaders = executionHeaders;
   if (debugInput && window.PythonDebugger) cm.debugger = PythonDebugger.install(cm, shell, debugInput);
   const run = document.getElementById("run");
   const edit = fn => instance => {
@@ -945,7 +946,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
       if (active !== job) return;
       const response = await fetch("/api/playground", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...cm.executionHeaders?.() },
         signal: job.controller.signal,
         body: JSON.stringify({ code: source, stdin: input, ...file }),
       });

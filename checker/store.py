@@ -1876,6 +1876,17 @@ def active_assessment(student_id: str) -> str:
     return row[0]
 
 
+def control_editor_open(student_id: str, token: str) -> bool:
+    """Authorize a run or debugger step without loading the student's drafts."""
+    init_store()
+    with _LOCK:
+        return _connect().execute(
+            """SELECT 1 FROM control_sittings
+               WHERE student_id = ? AND token = ? AND finished_at IS NULL AND deadline > ?""",
+            (student_id, token, time.time()),
+        ).fetchone() is not None
+
+
 def get_control_sitting(student_id: str) -> dict[str, Any] | None:
     init_store()
     with _LOCK:
