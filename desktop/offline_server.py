@@ -336,11 +336,16 @@ def _grade(state: dict, session: dict, token: str, payload: dict) -> dict:
     sitting = state["papers"].get(session["id"])
     if not isinstance(sitting, dict) or sitting.get("token") != token:
         raise ControlError("Эта контрольная уже другая. Обнови страницу.")
-    if sitting.get("finished") and isinstance(sitting.get("result"), dict):
-        return dict(sitting["result"])
-    progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
-    graded, drafts = submission_for_grade(progress, payload, float(sitting["deadline"]), time.time())
-    return _finish(state, sitting, graded, drafts)
+    replay = sitting.get("finished") and isinstance(sitting.get("result"), dict)
+    if replay:
+        result = dict(sitting["result"])
+    else:
+        progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
+        graded, drafts = submission_for_grade(progress, payload, float(sitting["deadline"]), time.time())
+        result = _finish(state, sitting, graded, drafts)
+    if payload.get("sync_submission") is True and (replay or result["expired"]):
+        return {**result, "progress": sitting.get("progress", {})}
+    return result
 
 
 def _progress(state: dict, session: dict, token: str, payload: dict) -> dict:

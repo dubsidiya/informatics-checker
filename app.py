@@ -401,7 +401,13 @@ class Handler(SimpleHTTPRequestHandler):
             })
         return review
 
-    def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict) -> dict:
+    def _finished_paper(self, sitting: dict, sync: bool) -> dict:
+        result = json.loads(sitting["result_json"])
+        result["finished"] = True
+        return self._with_progress(result, sitting) if sync else result
+
+    def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict,
+                      *, sync: bool = False) -> dict:
         student_id = sitting["student_id"]
         if session and session.get("student_id") == student_id:
             name = session["student"]
@@ -422,9 +428,10 @@ class Handler(SimpleHTTPRequestHandler):
             expected_progress_json=sitting["progress_json"],
         )
         if previous is not None:
-            previous["finished"] = True
-            return previous
+            return self._finished_paper(previous, sync)
         self._mail_control(name, result, given, drafts)
+        if sync and result["expired"]:
+            return {**result, "progress": progress}
         return result
 
     def _mail_control(self, name: str, result: dict, given: dict, drafts: dict) -> None:
@@ -458,7 +465,7 @@ class Handler(SimpleHTTPRequestHandler):
         result = reject_bare_answers(grade_variant(str(fresh["student_id"]), str(fresh["token"]), saved), saved, drafts)
         result["finished"] = True
         result["expired"] = True
-        result = self._store_finish(session, fresh, result, saved, drafts)
+        result = self._store_finish(session, fresh, result, saved, drafts, sync=True)
         result["expired"] = True
         try:
             view = resume_variant(str(fresh["student_id"]), str(fresh["token"]))
@@ -469,7 +476,7 @@ class Handler(SimpleHTTPRequestHandler):
             result["token"] = view["token"]
         result["now"] = view.get("now", int(time.time() * 1000))
         result["deadline"] = view.get("deadline", int(float(fresh["deadline"]) * 1000))
-        return self._with_progress(result, fresh)
+        return result
 
     def _control_grade(self, session: dict, token: str, payload: dict) -> dict:
         received = time.time()
@@ -487,16 +494,15 @@ class Handler(SimpleHTTPRequestHandler):
         sitting = self._control_sitting(student_id, token)
         if not sitting:
             raise ControlError("Эта контрольная уже другая. Обнови страницу.")
+        sync = payload.get("sync_submission") is True
         if sitting["finished_at"] and sitting["result_json"]:
-            stored = json.loads(sitting["result_json"])
-            stored["finished"] = True
-            return stored
+            return self._finished_paper(sitting, sync)
         deadline = float(sitting["deadline"])
         graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received)
         result = reject_bare_answers(grade_variant(student_id, token, graded), graded, kept_drafts)
         result["finished"] = True
         result["expired"] = received >= deadline
-        return self._store_finish(session, sitting, result, graded, kept_drafts)
+        return self._store_finish(session, sitting, result, graded, kept_drafts, sync=sync)
 
     def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
         # Both pages use the same runner. The control editor must belong to an

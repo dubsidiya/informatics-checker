@@ -430,7 +430,11 @@ class ControlApiTests(unittest.TestCase):
         self.assertIsNone(get_control_sitting(sid)["finished_at"])
         self.assertFalse(list_attempts(student_id=sid))
         with patch("app.schedule_control_mail") as mail:
-            results = simultaneous("grade", payload, grade_variant)
+            results = simultaneous("grade", dict(payload, sync_submission=True), grade_variant)
+            self.assertEqual(sum("progress" in result for result in results), 1)
+            for result in results:
+                if "progress" in result:
+                    self.assertEqual(result.pop("progress")["answers"], {})
             self.assertEqual(results[0], results[1])
             mail.assert_called_once()
         self.assertTrue(get_control_sitting(sid)["finished_at"])
@@ -617,6 +621,11 @@ class ControlApiTests(unittest.TestCase):
         self.assertNotIn("progress", final)
         self.assertFalse(send("progress", old)["ok"])
         self.assertEqual(send("grade", old), final)
+        replay = send("grade", dict(old, sync_submission=True))
+        accepted = replay.pop("progress")
+        self.assertEqual(replay, final)
+        self.assertEqual(accepted["drafts"][pid], drafts[pid])
+        self.assertEqual(accepted["answers"][pid], "0")
         resumed = send("resume", {"token": token})
         self.assertEqual(resumed["progress"]["answers"][pid], "0")
         self.assertEqual(resumed["progress"]["answers"][game], {"19": "0", "20": "1 2", "21": "3"})
@@ -743,12 +752,13 @@ class ControlApiTests(unittest.TestCase):
         status, _, graded = self._request(
             "POST",
             "/api/control/grade",
-            {"token": variant["token"], "answers": correct, "drafts": drafts},
+            {"token": variant["token"], "answers": correct, "drafts": drafts, "sync_submission": True},
             bound,
             csrf,
         )
         self.assertEqual(status, 200)
         self.assertEqual(graded["score"], 10)
+        self.assertEqual(graded["progress"]["drafts"][task_id]["code"], "print(1)\n")
         # A new paper starts with no answers. The first paper now retains
         # its submitted answers even if the autosave had different contents.
         status, _, variant = self._request("POST", "/api/control/start", {"restart": True}, bound, csrf)

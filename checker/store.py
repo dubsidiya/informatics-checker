@@ -1999,7 +1999,7 @@ def finish_control_sitting(
     name: str, session_id: str | None, review: str, progress: dict[str, Any],
     expected_progress_json: str | None,
 ) -> dict[str, Any] | None:
-    """Commit the graded draft, mark and journal entry together, once per paper."""
+    """Commit once, or return the already graded sitting with its matching draft."""
     from checker.control import ControlDraftChanged, ControlError
 
     init_store()
@@ -2024,11 +2024,11 @@ def finish_control_sitting(
             )
             return None
         row = conn.execute(
-            "SELECT finished_at, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
+            "SELECT finished_at, result_json, progress_json FROM control_sittings WHERE student_id = ? AND token = ?",
             (student_id, token),
         ).fetchone()
         if row and row["result_json"]:
-            return json.loads(row["result_json"])
+            return dict(row)
         if row and row["finished_at"] is None:
             raise ControlDraftChanged("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
         raise ControlError("Эта контрольная уже другая. Обнови страницу.")

@@ -879,6 +879,53 @@ async function checkPractice(send, site) {
   console.log("ok  out-of-tab assessment locks help without a tutor request and preserves edits");
 }
 
+async function checkConcurrentHandIn(send, site) {
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const first = await openTab(send, profile);
+  await first.visit(site + "/control");
+  await first.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Два черновика";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await first.until('tokenKey && !els.start.disabled');
+  await first.js('els.start.click()');
+  await first.until('examLive() && tasks.length === 10');
+  const second = await openTab(send, profile);
+  await second.visit(site + "/control");
+  await second.until('examLive() && tasks.length === 10');
+  const index = await first.js("tasks.findIndex(t => !t.parts?.length)");
+  const edit = (page, value) => page.js(`
+    showTask(${index});
+    editor.setValue("print(${value})");
+    els.stdin.value = "input ${value}";
+    els.stdin.dispatchEvent(new Event("input"));
+    const field = els.taskView.querySelector("input[name]");
+    field.value = "${value}";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    window.confirm = () => true;
+    els.handIn.click();
+  `);
+  await first.js(`
+    window.realFetch = fetch;
+    window.fetch = async (url, opts) => {
+      if (url === "/api/control/grade") await new Promise(resolve => window.finishSend = resolve);
+      return realFetch(url, opts);
+    };
+  `);
+  await edit(first, 13);
+  await first.until('typeof finishSend === "function"');
+  await edit(second, 37);
+  await second.until('finished && locked && !finishing');
+  await first.js('finishSend()');
+  await first.until('finished && locked && !finishing');
+  const shown = '[editor.getValue(), els.stdin.value, els.taskView.querySelector("input[name]").value]';
+  assert.deepEqual(await second.js(shown), ["print(37)", "input 37", "37"]);
+  assert.deepEqual(await first.js(shown), await second.js(shown));
+  console.log("ok  a late hand-in displays the accepted code, input and answer on both tabs");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -901,6 +948,7 @@ async function run() {
   await mergeClassrooms(teacher, accounts, merged, id);
   await checkRevocation(send, merged);
   await checkPractice(send, merged);
+  await checkConcurrentHandIn(send, source);
 }
 
 let timer;

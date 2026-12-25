@@ -645,7 +645,9 @@ async function submitGrade() {
     const response = await fetch("/api/control/grade", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ token, answers: collectAnswers(), drafts: progress.drafts, savedAt: progress.savedAt }),
+      body: JSON.stringify({
+        token, answers: collectAnswers(), drafts: progress.drafts, savedAt: progress.savedAt, sync_submission: true,
+      }),
       signal: window.AbortSignal?.timeout?.(30000),
     });
     const data = await response.json().catch(() => ({}));
@@ -656,22 +658,28 @@ async function submitGrade() {
       draftStatus(message, true);
       return false;
     }
-    finished = true;
-    resetProgress();
-    assessmentChannel?.postMessage(window.studentAccount.session().student_id);
-    stopClock();
-    renderClock();
-    paint(data.results || []);
-    showScore(data);
+    if (data.progress) {
+      // Another tab or the deadline may have submitted a different revision.
+      // Display marks only alongside the actual program the teacher received.
+      showVariant({ ...data, token, tasks });
+    } else {
+      finished = true;
+      resetProgress();
+      assessmentChannel?.postMessage(window.studentAccount.session().student_id);
+      stopClock();
+      renderClock();
+      paint(data.results);
+      showScore(data);
+    }
     if (data.saved_to) {
       setStatus((data.expired ? "Время вышло. " : "") + "Работа сохранена: " + data.saved_to);
     } else if (data.save_error) {
       setStatus(data.save_error);
     } else {
-      setStatus(data.expired ? "Время вышло." : "");
+      setStatus(data.expired ? "Время вышло." : data.progress ? "Открыта уже сданная работа." : "");
     }
     els.result.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    if (data.expired) await loadVariant(false, false);
+    if (data.expired && !data.progress) await loadVariant(false, false);
     return true;
   } catch (error) {
     setStatus("Нет подтверждения сдачи. Проверь связь и повтори отправку.");
