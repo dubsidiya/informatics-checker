@@ -35,7 +35,7 @@ from checker.control import (
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
-from checker.mailer import ingest_report, report_text, schedule_control_mail
+from checker.mailer import REPORT_BODY_LIMIT, ingest_report, report_text, schedule_control_mail
 from checker import ans_review
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.tutor_live import read_tutor_request, save_tutor_reply
@@ -992,7 +992,7 @@ class Handler(SimpleHTTPRequestHandler):
         if length is None:
             self._bad_request()
             return
-        if length > 400_000:
+        if length > REPORT_BODY_LIMIT:
             self._send_json({"detail": "Слишком большой запрос"}, 413)
             return
         raw = self.rfile.read(length) if length else b""
@@ -1090,7 +1090,6 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/control/resume": 8_192,
             "/api/control/grade": 400_000,
             "/api/control/progress": 300_000,
-            "/api/control/report": 400_000,
             "/api/solution/view": 8_192,
             "/api/tutor/ask": 96_000,
             "/api/teacher/practice": 8_192,

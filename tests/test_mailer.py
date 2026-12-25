@@ -7,6 +7,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -153,6 +154,18 @@ class SendTests(unittest.TestCase):
 
 
 class OutboxTests(unittest.TestCase):
+    def test_explicit_rejections_keep_a_recoverable_copy_and_do_not_loop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for status in (400, 413):
+                path = enqueue_report(folder, "Тест", "print(42)")
+                before = path.read_bytes()
+                with patch("checker.mailer.post_report", return_value=status) as send:
+                    self.assertEqual(flush_outbox(folder, "unused", "test"), 0)
+                    self.assertEqual(flush_outbox(folder, "unused", "test"), 0)
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(path.with_suffix(".rejected").read_bytes(), before)
+
     def test_flush_removes_a_sent_paper_and_keeps_one_that_could_not_leave(self):
         seen = []
 
@@ -161,7 +174,7 @@ class OutboxTests(unittest.TestCase):
                 length = int(self.headers.get("Content-Length") or "0")
                 raw = self.rfile.read(length)
                 seen.append((self.headers.get("X-Report-Token"), json.loads(raw.decode())))
-                body = b"{}"
+                body = b'{"ok":true}' if self.headers.get("X-Report-Token") == "tok" else b"<html>Login</html>"
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -185,6 +198,8 @@ class OutboxTests(unittest.TestCase):
             self.assertEqual(names, {"Пётр", "Иванов"})
             self.assertTrue(all(item[0] == "tok" for item in seen))
             again = enqueue_report(folder, "Мария", "ждёт сеть")
+            self.assertEqual(flush_outbox(folder, f"http://127.0.0.1:{port}/api/control/report", "bad"), 0)
+            self.assertTrue(again.is_file())
             flush_outbox(folder, "http://127.0.0.1:9/api/control/report", "tok", timeout=0.5)
             self.assertTrue(again.is_file())
         finally:
@@ -269,6 +284,19 @@ class ReportRouteTests(unittest.TestCase):
         self.assertEqual(sent, [("Иванов", "print(1)\n")])
         status, _ = self._post({"name": "Иванов", "text": "print(1)\n"}, "nope")
         self.assertEqual(status, 403)
+
+    def test_utf8_report_includes_room_for_headings_and_russian_code(self):
+        from checker.mailer import post_report
+
+        os.environ["CONTROL_REPORT_TOKEN"] = "route-token"
+        # A near-limit submission can gain several KB of headings in the report.
+        text = "Контрольная\n" + ("# " + "я" * 199 + "\n") * 1000
+        self.assertGreater(len(text.encode("utf-8")), 400_000)
+        self.assertLess(len(json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")), 404_000)
+        with patch("checker.mailer._sending_allowed", return_value=True), patch("checker.mailer.send_control_mail") as mail:
+            code = post_report(f"http://127.0.0.1:{self.port}/api/control/report", "route-token", "Тест", text)
+        self.assertEqual(code, 200)
+        mail.assert_called_once_with("Тест", text)
 
 
 if __name__ == "__main__":

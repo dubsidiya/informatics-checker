@@ -266,14 +266,19 @@ def _outbox_loop() -> None:
         time.sleep(20)
 
 
-def _queue_mail(name: str, text: str) -> None:
-    if not _report_token() or not _report_url():
-        return
+def _mail_enabled() -> bool:
+    return bool(_report_url() and _report_token())
+
+
+def _queue_mail(name: str, text: str) -> str:
+    if not _mail_enabled():
+        return "disabled"
     try:
         enqueue_report(app_home() / "outbox", name, text)
     except OSError:
-        return
+        return "failed"
     threading.Thread(target=_flush_safe, daemon=True).start()
+    return "queued"
 
 
 def _safe_filename(name: str) -> str:
@@ -284,9 +289,15 @@ def _safe_filename(name: str) -> str:
 def save_report(name: str, text: str) -> Path:
     folder = desktop_dir()
     stamp = time.strftime("%Y-%m-%d %H%M%S")
-    path = folder / f"Контрольная {_safe_filename(name)} {stamp}.txt"
-    path.write_text(text, encoding="utf-8")
-    return path
+    title = f"Контрольная {_safe_filename(name)} {stamp}"
+    path = folder / f"{title}.txt"
+    while True:
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+            return path
+        except FileExistsError:
+            path = folder / f"{title} {secrets.token_hex(3)}.txt"
 
 
 def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> dict:
@@ -307,14 +318,14 @@ def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> d
         result["saved_to"] = str(path)
     except OSError as exc:
         result["save_error"] = "Работа проверена, но файл на рабочий стол не записался: " + str(exc)
-    _queue_mail(pupil, text)
+    result["report_status"] = _queue_mail(pupil, text)
     sitting["finished"] = True
     sitting["progress"] = clean_progress({
         "answers": graded, "drafts": used,
         "savedAt": int(time.time() * 1000),
         "current": sitting.get("progress", {}).get("current", 0),
     })
-    sitting["reported"] = True
+    sitting["reported"] = result["report_status"] == "queued"
     sitting["result"] = result
     _save(state)
     return result
@@ -469,11 +480,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in {"/", "/control"}:
             html = (WEB / "control.html").read_text(encoding="utf-8")
-            html = html.replace(
-                "<!--OFFLINE_NOTE-->",
-                "<p>После сдачи код сохранится текстовым файлом на рабочий стол. "
-                "Когда появится интернет, копия работы уйдёт учителю.</p>",
+            delivery = (
+                "Копия встанет в очередь на отправку учителю."
+                if _mail_enabled() else "Передай файл учителю самостоятельно."
             )
+            html = html.replace("<!--OFFLINE_NOTE-->", f"<p>После сдачи на рабочем столе появится файл работы. {delivery}</p>")
             self._bytes(html.encode("utf-8"), "text/html; charset=utf-8")
             return
         if path == "/api/site":
@@ -618,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    if _report_token():
+    if _mail_enabled():
         threading.Thread(target=_outbox_loop, name="control-outbox", daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     print(f"PORT {server.server_address[1]}", flush=True)

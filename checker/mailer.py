@@ -23,6 +23,8 @@ from checker.control import BY_ID
 
 _FLUSH = threading.Lock()
 REPORT_LIMIT = 400_000
+# A 400 KB paper gains headings, line breaks and the teacher's copy of each mark.
+REPORT_BODY_LIMIT = 416_384
 
 
 def _one_line(value: str) -> str:
@@ -230,10 +232,14 @@ def post_report(url: str, token: str, name: str, text: str, timeout: float = 30.
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return int(response.status)
+            if response.status != 200:
+                return int(response.status)
+            # A school network can return a login page with status 200.
+            receipt = json.loads(response.read(4096))
+            return 200 if isinstance(receipt, dict) and receipt.get("ok") is True else 0
     except urllib.error.HTTPError as exc:
         return int(exc.code)
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return 0
 
 
@@ -248,7 +254,7 @@ def flush_outbox(folder: Path, url: str, token: str, timeout: float = 30.0) -> i
         for path in sorted(folder.glob("*.json")):
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 continue
             if not isinstance(payload, dict):
                 continue
@@ -259,10 +265,13 @@ def flush_outbox(folder: Path, url: str, token: str, timeout: float = 30.0) -> i
                 str(payload.get("text") or ""),
                 timeout,
             )
-            if status == 200 or status in {400, 413}:
-                path.unlink(missing_ok=True)
             if status == 200:
+                path.unlink(missing_ok=True)
                 sent += 1
+            elif status in {400, 413}:
+                # Preserve the teacher's copy for manual recovery without
+                # resubmitting a permanently invalid payload every 20 seconds.
+                path.rename(path.with_suffix(".rejected"))
         return sent
     finally:
         _FLUSH.release()

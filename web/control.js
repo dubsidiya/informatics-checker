@@ -438,6 +438,17 @@ function showScore(data) {
         <p><span>Верных задач</span><strong>${data.percent}%</strong></p>
       </div>
       <p class="muted">${data.expired ? "Время вышло, работа проверена." : "Зачёт ставится от 80%. Для каждого ответа нужен код без синтаксических ошибок."}</p>`;
+  if (data.report_status) {
+    const note = document.createElement("p");
+    const queued = data.report_status === "queued";
+    note.className = queued && data.saved_to ? "muted" : "banner warn";
+    const copy = data.saved_to ? "Файл работы на рабочем столе. " : "Не удалось записать файл на рабочий стол. ";
+    const delivery = queued ? "Копия поставлена в очередь на отправку. Уточни у учителя, получил ли он её."
+      : data.saved_to ? "Автоматической отправки не будет. Передай файл учителю."
+      : "Покажи учителю результат и код до начала новой работы.";
+    note.textContent = copy + delivery;
+    els.result.appendChild(note);
+  }
 }
 
 function showVariant(data) {

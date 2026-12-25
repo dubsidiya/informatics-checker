@@ -50,6 +50,8 @@ class OfflineControlTests(unittest.TestCase):
             return json.load(response)
 
     def test_autosaves_and_final_copy_use_the_right_version(self):
+        with self.client.open(self.base.replace("/api/", "/control"), timeout=5) as response:
+            self.assertIn("Передай файл учителю", response.read().decode())
         paper = self.post("control/start", {})
         key = next(t["id"] for t in paper["tasks"] if not t.get("parts"))
         base = {"token": paper["token"]}
@@ -65,6 +67,7 @@ class OfflineControlTests(unittest.TestCase):
             self.assertIn("свежий черновик", json.load(response)["detail"])
         final = dict(base, answers={key: 0}, drafts={key: {"code": "print(0)"}})
         result = self.post("control/grade", final)
+        self.assertEqual(result["report_status"], "disabled")
         self.assertEqual(self.post("control/grade", edit), result)
         restored = self.post("control/resume", base)
         self.assertTrue(restored["finished"])
