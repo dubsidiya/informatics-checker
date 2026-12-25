@@ -111,3 +111,36 @@ class OfflineControlTests(unittest.TestCase):
                 self.assertEqual(response.code, 400)
                 self.assertIn("papers.json", json.load(response)["detail"])
             self.assertEqual(path.read_bytes(), damaged)
+
+    def test_completed_offline_paper_keeps_only_public_questions_and_exact_files(self):
+        paper = self.post("control/start", {})
+        token = {"token": paper["token"]}
+        self.post("control/grade", token)
+        path = self.home / "papers.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        stored = next(iter(state["papers"].values()))
+        questions = stored["questions"]
+        self.assertEqual(len(questions), 10)
+        for field in ("answer", "expected", "grading", "bank_json"):
+            self.assertNotIn(f'"{field}":', json.dumps(state))
+        # A previous edition may have different text. Do not fetch a fresh
+        # prompt or compute a new deadline when reopening the saved result.
+        first = paper["tasks"][0]["id"]
+        questions[first]["statement"] = "Условие предыдущей редакции"
+        stored["deadline"] -= 30
+        path.write_text(json.dumps(state), encoding="utf-8")
+        restored = self.post("control/resume", token)
+        self.assertEqual(restored["deadline"], paper["deadline"] - 30_000)
+        self.assertEqual(restored["tasks"][0], questions[first])
+        files = [q for q in restored["tasks"] if q["file"]]
+        self.assertEqual(len(files), 2)
+        for task in files:
+            name, version = task["file"], task["file_version"]
+            original = (self.home / "paper_files" / f"{version}-{name}").read_bytes()
+            url = self.base + "control/file/" + name + "?v=" + version
+            with self.client.open(url, timeout=5) as response:
+                self.assertEqual(response.read(), original)
+            with self.assertRaises(urllib.error.HTTPError) as rejected:
+                self.client.open(url.replace(version, "0" * 64), timeout=5)
+            self.assertEqual(rejected.exception.code, 404)
+            rejected.exception.close()

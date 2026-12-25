@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -186,7 +187,8 @@ def _open_session(state: dict, name: str) -> tuple[str, str]:
 
 
 def _view(sitting: dict) -> dict:
-    opened = resume_variant(sitting["student_id"], sitting["token"])
+    questions = sitting.get("questions") if sitting.get("finished") else None
+    opened = resume_variant(sitting["student_id"], sitting["token"], questions, float(sitting["deadline"]))
     progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
     if sitting.get("finished") and isinstance(sitting.get("result"), dict):
         stored = dict(sitting["result"])
@@ -199,6 +201,34 @@ def _view(sitting: dict) -> dict:
         return stored
     opened["progress"] = progress
     return opened
+
+
+def _keep_questions(sitting: dict) -> dict:
+    """Keep only displayed text and public input files in the local profile."""
+    paper = resume_variant(sitting["student_id"], sitting["token"])
+    questions = {}
+    for task in paper["tasks"]:
+        questions[task["id"]] = task
+        if not task.get("file"):
+            continue
+        source = task_file(task["file"])
+        if source is None:
+            continue
+        try:
+            data = source.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            version = hashlib.sha256(data).hexdigest()
+            task["file_version"] = version
+            folder = app_home() / "paper_files"
+            folder.mkdir(exist_ok=True)
+            path = folder / (version + "-" + task["file"])
+            if not path.is_file():
+                tmp = path.with_suffix(".tmp")
+                tmp.write_bytes(data)
+                tmp.replace(path)
+        except OSError:
+            # Losing a cache copy must not prevent hand-in or writing the report.
+            continue
+    return questions
 
 
 def _still_open(sitting: dict | None) -> bool:
@@ -313,6 +343,8 @@ def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> d
         used,
     )
     result["finished"] = True
+    result["deadline"] = round(sitting["deadline"] * 1000)
+    result["expired"] = result["now"] >= result["deadline"]
     pupil = sitting.get("name") or "ученик"
     text = report_text(pupil, result, graded, used)
     try:
@@ -322,6 +354,7 @@ def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> d
         result["save_error"] = "Работа проверена, но файл на рабочий стол не записался: " + str(exc)
     result["report_status"] = _queue_mail(pupil, text)
     sitting["finished"] = True
+    sitting["questions"] = _keep_questions(sitting)
     sitting["progress"] = clean_progress({
         "answers": graded, "drafts": used,
         "savedAt": int(time.time() * 1000),
@@ -524,12 +557,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if path.startswith("/api/control/file/"):
             name = unquote(path.removeprefix("/api/control/file/")).strip("/")
-            file_path = task_file(name)
+            version = (parse_qs(urlparse(self.path).query).get("v") or [""])[0]
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+\.txt", name) or (version and not re.fullmatch("[0-9a-f]{64}", version)):
+                self._json({"detail": "Файл не найден"}, 404)
+                return
+            cached = app_home() / "paper_files" / (version + "-" + name)
+            file_path = cached if version and cached.is_file() else task_file(name)
             if file_path is None:
                 self._json({"detail": "Файл не найден"}, 404)
                 return
             data = file_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            self._bytes(data, "text/plain; charset=utf-8", file_path.name)
+            if version and hashlib.sha256(data).hexdigest() != version:
+                self._json({"detail": "Эта версия файла недоступна."}, 404)
+                return
+            self._bytes(data, "text/plain; charset=utf-8", name)
             return
         if path.startswith("/static/"):
             self._static(WEB, path.removeprefix("/static/"))
