@@ -22,8 +22,11 @@ from checker.problems import canonical_id, distinct_problems, get_problem, list_
 from checker.solutions import solution_source
 from checker.migrations import CURRENT_SCHEMA_VERSION, _MIGRATIONS, migrate, schema_version
 from checker.store import (
+    DuplicateSubmission,
+    checked_submission,
     create_student_session,
     export_attempts,
+    export_backup_json,
     export_csv,
     get_attempt,
     get_student_session,
@@ -136,6 +139,37 @@ class StoreClassroomTests(unittest.TestCase):
         Path(self.tmp.name).unlink(missing_ok=True)
         for extra in (self.tmp.name + "-wal", self.tmp.name + "-shm"):
             Path(extra).unlink(missing_ok=True)
+
+    def test_submission_receipt_rolls_back_duplicate_and_outlives_bounded_detail_cache(self):
+        sid = create_student_session("Отправка")["student_id"]
+        details = {"status": "fail", "tests": [{"index": 0}], "marker": "public details"}
+
+        def record(i, extra=details):
+            return record_attempt("Отправка", "sum-two", "fail", 0, 5, "Ошибка", "print(0)",
+                                  student_id=sid, submission_id=f"{i:032x}", public_result=extra,
+                                  explanation={"headline": "Ошибка в выражении"})
+
+        def replay(i):
+            return checked_submission(sid, f"{i:032x}", "sum-two", "print(0)", None)
+
+        first = record(0)
+        with self.assertRaises(DuplicateSubmission):
+            record(0)
+        self.assertEqual(student_progress("Отправка", student_id=sid)["attempts"], 1)
+        self.assertEqual(replay(0)["tests"], details["tests"])
+        for i in range(1, 257):
+            record(i)
+        old = replay(0)
+        self.assertEqual(old["attempt_id"], first)
+        self.assertEqual(old["tests"], [])
+        self.assertEqual(old["explanation"]["headline"], "Ошибка в выражении")
+        self.assertEqual(replay(1)["tests"], details["tests"])
+        record(257, dict(details, marker="я" * 32768))
+        self.assertEqual(replay(257)["tests"], [])
+        self.assertEqual(student_progress("Отправка", student_id=sid)["attempts"], 258)
+        backup = json.dumps(export_backup_json())
+        self.assertNotIn("submission_id", backup)
+        self.assertNotIn("public details", backup)
 
     def test_progress_counts_fails(self):
         record_attempt("Masha", "sum-two", "fail", 0, 2, "no", "print(1)")
@@ -454,11 +488,17 @@ class ClassroomApiTests(unittest.TestCase):
         ids = exam["problem_ids"]
         self.assertEqual(len(ids), 8)
         for index, pid in enumerate(ids, 1):
-            submission = {"exam_id": exam["id"], "problem_id": pid, "code": solution_source(pid)}
+            submission = {"exam_id": exam["id"], "problem_id": pid, "code": solution_source(pid),
+                          "submission_id": f"{index:032x}"}
             result = post("/api/check", submission)
             self.assertEqual(result["status"], "ok", pid)
             self.assertEqual(result["exam"]["solved_ids"], ids[:index])
             self.assertEqual(result["exam"]["status"], "live" if index < 8 else "done")
+            replay = post("/api/check", submission)
+            self.assertTrue(replay["replayed"])
+            self.assertFalse(replay["practice_assist"])
+            self.assertEqual(replay["attempt_id"], result["attempt_id"])
+            self.assertEqual(replay["exam"], result["exam"])
             _, _, me = self._request("GET", "/api/student/me", cookie=cookie)
             self.assertTrue(me["student_id"])
             self.assertEqual(me["exam"], result["exam"] if index < 8 else None)

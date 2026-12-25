@@ -63,10 +63,12 @@ from checker.runner import RunnerError
 from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution_source
 from checker.store import (
     AmbiguousJournalStudent,
+    DuplicateSubmission,
     JournalFileError,
     JournalLoginConflict,
     StudentAuthError,
     active_assessment,
+    checked_submission,
     claim_student,
     create_teacher_session,
     list_student_accounts,
@@ -116,6 +118,8 @@ WEB = ROOT / "web"
 _RATE = RateLimiter()
 _GRADE_GATE: threading.BoundedSemaphore | None = None
 _GRADE_GATE_LOCK = threading.Lock()
+_SUBMISSION_LOCK = threading.Lock()
+_SUBMISSIONS_RUNNING: set[tuple[str, str]] = set()
 _PLAY_SLOTS = 3
 _PLAY_GATE = threading.BoundedSemaphore(_PLAY_SLOTS)
 _PLAY_TIMEOUT = 8.0
@@ -1587,11 +1591,45 @@ class Handler(SimpleHTTPRequestHandler):
             code = payload.get("code", "")
             if not isinstance(code, str) or len(code) > 80_000:
                 raise ValueError("bad code")
+            submission = payload.get("submission_id")
+            if "submission_id" in payload and (
+                not isinstance(submission, str) or len(submission) != 32
+                or any(c not in "0123456789abcdef" for c in submission)
+            ):
+                raise ValueError("bad submission id")
+            if payload.get("exam_id") is not None and type(payload["exam_id"]) is not int:
+                raise ValueError("bad exam id")
+        except (KeyError, TypeError, ValueError):
+            self._send_json({"detail": "Некорректный запрос"}, 400)
+            return
+        if not submission:
+            self._check_submission(session, problem_id, code, payload, None)
+            return
+        key = (session["student_id"], submission)
+        with _SUBMISSION_LOCK:
+            busy = key in _SUBMISSIONS_RUNNING
+            if not busy:
+                _SUBMISSIONS_RUNNING.add(key)
+        if busy:
+            self._send_json({"detail": "Проверка ещё идёт. Повтори запрос через несколько секунд."}, 409)
+            return
+        try:
+            self._check_submission(session, problem_id, code, payload, submission)
+        finally:
+            with _SUBMISSION_LOCK:
+                _SUBMISSIONS_RUNNING.discard(key)
+
+    def _check_submission(self, session, problem_id, code, payload, submission):
+        try:
             problem = get_problem(problem_id)
             exam = live_exam(session["student_id"])
             restricted = bool(exam or active_assessment(session["student_id"]))
             exam_id = exam["id"] if exam else None
-            if payload.get("exam_id", exam_id) != exam_id:
+            requested_exam = payload.get("exam_id", exam_id)
+            if submission and (not exam or requested_exam == exam_id):
+                if self._replay_check(session, submission, problem_id, code, requested_exam):
+                    return
+            if requested_exam != exam_id:
                 self._send_json({"detail": "Зачёт изменился. Обнови страницу."}, 409)
                 return
             tries = problem_attempt_count(session["student"], problem_id, student_id=session["student_id"]) + 1
@@ -1637,13 +1675,18 @@ class Handler(SimpleHTTPRequestHandler):
                 status=result.status,
                 passed=result.passed,
                 total=result.total,
-                message=result.message,
+                message=payload_out["message"],
                 code=code,
                 student_id=session["student_id"],
                 student_session_id=session["session_id"],
                 explanation=payload_out.get("explanation"),
                 expected_exam_id=exam_id,
+                submission_id=submission, public_result=payload_out, restricted=restricted,
             )
+        except DuplicateSubmission:
+            if not self._replay_check(session, submission, problem_id, code, exam_id):
+                self._send_json({"detail": "Повтори запрос через несколько секунд."}, 409)
+            return
         except Exception:
             traceback.print_exc()
             bump("store_fail")
@@ -1652,9 +1695,35 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Решение проверено, но журнал не записался. Попробуй ещё раз."}, 503)
             return
         bump("grade_ok" if result.status == "ok" else "grade_fail")
-        payload_out["student"] = session["student"]
         if attempt_id is not None:
             payload_out["attempt_id"] = attempt_id
+        if exam and result.status == "ok":
+            payload_out["exam"] = update_exam(
+                session["student"], student_id=session["student_id"], status="live", exam_id=exam_id,
+            )
+        self._send_check_result(session, problem, code, payload_out, restricted, submission)
+
+    def _replay_check(self, session, submission, problem_id, code, exam_id):
+        try:
+            saved = checked_submission(session["student_id"], submission, problem_id, code, exam_id)
+        except ValueError:
+            self._send_json({"detail": "Отправка уже относится к другой работе. Обнови страницу.",
+                             "submission_conflict": True}, 409)
+            return True
+        if saved is None:
+            return False
+        saved["tries"] = problem_attempt_count(session["student"], problem_id, student_id=session["student_id"])
+        self._send_check_result(session, get_problem(problem_id), code, saved, not saved["practice_assist"], submission)
+        return True
+
+    def _send_check_result(self, session, problem, code, payload_out, restricted, submission):
+        problem_id = problem.id
+        tries = payload_out["tries"]
+        success = payload_out["status"] == "ok"
+        attempt_id = payload_out.get("attempt_id")
+        payload_out["student"] = session["student"]
+        if submission:
+            payload_out["submission_id"] = submission
         restricted = restricted or self._help_restricted(session)
         payload_out["practice_assist"] = not restricted
         if restricted:
@@ -1663,13 +1732,13 @@ class Handler(SimpleHTTPRequestHandler):
             payload_out["hints"] = []
             payload_out["trace"] = []
             payload_out["explanation"] = {
-                "kind": "ok" if result.status == "ok" else "assessment",
+                "kind": "ok" if success else "assessment",
                 "headline": payload_out["message"],
-                "how": "" if result.status == "ok" else "Проверь свою программу и формат вывода по условию.",
+                "how": "" if success else "Проверь свою программу и формат вывода по условию.",
                 "thought": "",
-                "retry": "Эта задача уже проверялась." if tries > 1 and result.status != "ok" else "",
+                "retry": "Эта задача уже проверялась." if tries > 1 and not success else "",
             }
-        elif attempt_id is not None:
+        elif attempt_id is not None and not payload_out.get("replayed"):
             try:
                 ans_review.queue_attempt(
                     attempt_id, session["student_id"], problem, code, payload_out, tries
@@ -1681,15 +1750,9 @@ class Handler(SimpleHTTPRequestHandler):
         )
         payload_out["failed_attempts"] = failed_count
         payload_out["solution_available"] = bool(
-            not restricted and result.status != "ok" and failed_count >= SOLUTION_UNLOCK_FAILURES and solution_source(problem_id)
+            not restricted and not success and failed_count >= SOLUTION_UNLOCK_FAILURES and solution_source(problem_id)
         )
         payload_out["solution_unlock_after"] = SOLUTION_UNLOCK_FAILURES
-        if exam:
-            payload_out["solution_available"] = False
-            if result.status == "ok":
-                payload_out["exam"] = update_exam(
-                    session["student"], student_id=session["student_id"], status="live", exam_id=exam_id,
-                )
         self._send_json(payload_out)
 
     def _tutor_blocked(self, session: dict | None) -> str:

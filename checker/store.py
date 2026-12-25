@@ -69,7 +69,7 @@ def init_store() -> None:
             return
         conn = _connect()
         migrate(conn)
-        # Optional archives extend v9 without changing any existing table. A
+        # Optional tables extend v9 without changing any existing table. A
         # rollback can still serve the same journal. A later upgrade must
         # match both owner and token before using a pre-rollback snapshot.
         with conn:
@@ -84,6 +84,18 @@ def init_store() -> None:
                     name TEXT NOT NULL, version TEXT NOT NULL, data BLOB NOT NULL,
                     PRIMARY KEY (name, version)
                 )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS check_submissions (
+                    attempt_id INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+                    student_id TEXT NOT NULL, submission_id TEXT NOT NULL,
+                    restricted INTEGER NOT NULL, result_json TEXT,
+                    UNIQUE(student_id, submission_id)
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_recent_check_results
+                ON check_submissions(attempt_id) WHERE result_json IS NOT NULL
             """)
         _READY_FOR = marker
 
@@ -239,6 +251,42 @@ def _student_display_labels(conn: sqlite3.Connection) -> dict[str, str]:
     return labels
 
 
+class DuplicateSubmission(Exception):
+    """Another writer has already committed the attempt for this submission."""
+
+
+def checked_submission(student_id: str, submission_id: str, problem_id: str, code: str,
+                       exam_id: int | None) -> dict[str, Any] | None:
+    """Return only this pupil's recorded public verdict. Never re-run their code."""
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("""
+            SELECT s.attempt_id, s.restricted, s.result_json, a.problem_id, a.code, a.exam_id,
+                   a.status, a.passed, a.total, a.message, a.explanation_json
+            FROM check_submissions s JOIN attempts a ON a.id=s.attempt_id AND a.student_id=s.student_id
+            WHERE s.student_id=? AND s.submission_id=?
+        """, (student_id, submission_id)).fetchone()
+        if not row:
+            return None
+        if (row["problem_id"], row["code"], row["exam_id"]) != (problem_id, code, exam_id):
+            raise ValueError("submission mismatch")
+        # Once the bounded detail cache expires, the journal is still authoritative.
+        result = json.loads(row["result_json"]) if row["result_json"] else {
+            "status": row["status"], "passed": row["passed"], "total": row["total"],
+            "message": row["message"], "explanation": _load_explanation(row["explanation_json"]),
+            "tests": [], "hints": [], "trace": [], "first_fail_index": None, "syntax": None,
+        }
+        result.update(attempt_id=row["attempt_id"], practice_assist=not row["restricted"], replayed=True)
+        if exam_id is not None:
+            exam = conn.execute("SELECT * FROM exams WHERE id=? AND student_id=?", (exam_id, student_id)).fetchone()
+            if not exam or exam["status"] not in {"live", "done"}:
+                raise ValueError("exam changed")
+            if result["status"] == "ok":
+                result["exam"] = _exam_progress(conn, exam)
+        return result
+
+
 def record_attempt(
     student: str,
     problem_id: str,
@@ -252,14 +300,35 @@ def record_attempt(
     student_session_id: str | None = None,
     explanation: dict[str, Any] | str | None = None,
     expected_exam_id: int | None = None,
+    submission_id: str | None = None,
+    public_result: dict[str, Any] | None = None,
+    restricted: bool = False,
 ) -> int:
     init_store()
+    details = None
+    if submission_id and public_result:
+        text = json.dumps(public_result, ensure_ascii=False, separators=(",", ":"))
+        if len(text.encode("utf-8")) <= 65536:
+            details = text
     with _LOCK, _connect() as conn:
-        return _insert_attempt(
+        attempt_id = _insert_attempt(
             conn, student, problem_id, status, passed, total, message, code, ts=ts,
             student_id=student_id, student_session_id=student_session_id, explanation=explanation,
             expected_exam_id=expected_exam_id,
         )
+        if submission_id:
+            inserted = conn.execute("""
+                INSERT INTO check_submissions(attempt_id, student_id, submission_id, restricted, result_json)
+                VALUES(?,?,?,?,?) ON CONFLICT(student_id, submission_id) DO NOTHING
+            """, (attempt_id, student_id, submission_id, int(restricted), details))
+            if not inserted.rowcount:
+                # Roll back the attempt itself if a second process won the race.
+                raise DuplicateSubmission
+            conn.execute("""
+                UPDATE check_submissions SET result_json=NULL
+                WHERE result_json IS NOT NULL AND attempt_id <= ?
+            """, (attempt_id - 256,))
+        return attempt_id
 
 
 def _insert_attempt(

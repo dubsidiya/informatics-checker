@@ -138,6 +138,97 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertIn("аккаунт", data["detail"].lower())
 
+    def test_check_retry_reuses_one_attempt_and_one_review_even_after_reopening_db(self):
+        cookie, csrf = self._student("Check retry")
+        body = {"problem_id": "sum-two", "code": "print(99)", "submission_id": "ab" * 16}
+
+        def check(data):
+            status, _, reply = self._request("POST", "/api/check", data, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, 200, reply)
+            return reply
+
+        with patch("app.ans_review.queue_attempt") as queue:
+            original = check(body)
+            self.assertEqual(original["submission_id"], body["submission_id"])
+            self.assertFalse(original.get("replayed"))
+            reset_ready()
+            with patch("app.grade_solution") as grade, patch("app.add_mentor") as mentor:
+                replay = check(body)
+                self.assertTrue(replay.pop("replayed"))
+                self.assertEqual(replay, original)
+                grade.assert_not_called()
+                mentor.assert_not_called()
+            queue.assert_called_once()
+            fresh = check(dict(body, submission_id="c" * 32))
+            self.assertNotEqual(fresh["attempt_id"], original["attempt_id"])
+            self.assertEqual(fresh["failed_attempts"], 2)
+            self.assertEqual(check(body)["tries"], 2)
+            self.assertEqual(queue.call_count, 2)
+
+    def test_check_token_validates_owner_task_code_and_current_help_policy(self):
+        cookie, csrf = self._student("Check owner")
+        other, other_csrf = self._student("Check neighbour")
+        body = {"problem_id": "sum-two", "code": "print(99)", "submission_id": "a" * 32}
+
+        def check(data, expected):
+            status, _, result = self._request("POST", "/api/check", data, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, expected, result)
+            return result
+
+        for key in ["", "xyz", "z" * 32, ["a"], None]:
+            check(dict(body, submission_id=key), 400)
+        original = check(body, 200)
+        self.assertTrue(original["practice_assist"])
+        for changes in ({"problem_id": "sum-1-n"}, {"code": "print(98)"}, {"exam_id": 1}):
+            self.assertTrue(check(dict(body, **changes), 409)["submission_conflict"])
+        status, _, own = self._request("POST", "/api/check", body, cookie=other, csrf=other_csrf)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(own["attempt_id"], original["attempt_id"])
+        self.assertEqual(own["failed_attempts"], 1)
+        status, _, work = self._request("POST", "/api/control/start", {}, cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200, work)
+        denied = check(body, 200)
+        self.assertTrue(denied["replayed"])
+        self.assertFalse(denied["practice_assist"] or denied["hints"] or denied["trace"] or denied["solution_available"])
+        self.assertEqual(denied["explanation"]["kind"], "assessment")
+        self.assertEqual(denied["failed_attempts"], 1)
+        locked = dict(body, submission_id="b" * 32)
+        check(locked, 200)
+        self._request("POST", "/api/control/grade", {"token": work["token"]}, cookie=cookie, csrf=csrf)
+        self.assertTrue(check(body, 200)["practice_assist"])
+        self.assertFalse(check(locked, 200)["practice_assist"])
+
+    def test_parallel_retries_grade_once_and_allow_recovery_after_runner_failure(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from checker.grade import grade_solution
+        from checker.runner import RunnerError
+        cookie, csrf = self._student("Parallel check")
+        body = {"problem_id": "sum-two", "code": "print(99)", "submission_id": "3" * 32}
+        entered, release = threading.Event(), threading.Event()
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return grade_solution(*args, **kwargs)
+
+        def send():
+            return self._request("POST", "/api/check", body, cookie=cookie, csrf=csrf)
+
+        with patch("app.grade_solution", side_effect=RunnerError("unavailable")):
+            self.assertEqual(send()[0], 503)
+        with patch("app.grade_solution", side_effect=delayed) as grade, ThreadPoolExecutor(1) as pool:
+            first = pool.submit(send)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(send()[0], 409)
+            finally:
+                release.set()
+            status, _, result = first.result(timeout=10)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(send()[2]["attempt_id"], result["attempt_id"])
+            grade.assert_called_once()
+        self.assertEqual(result["failed_attempts"], 1)
+
     def test_check_accepts_correct_sum(self):
         cookie, csrf = self._student("Api User")
         status, _, data = self._request(
@@ -327,10 +418,16 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         wrong = {"problem_id": "sum-two", "code": "print(0)"}
         last = None
-        for _ in range(9):
-            status, _, last = self._request("POST", "/api/check", wrong, cookie=cookie, csrf=csrf)
+        for n in range(9):
+            submission = dict(wrong, submission_id=f"{n:032x}")
+            status, _, last = self._request("POST", "/api/check", submission, cookie=cookie, csrf=csrf)
             self.assertEqual(status, 200)
             self.assertFalse(last.get("solution_available"))
+        status, _, repeat = self._request("POST", "/api/check", submission, cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        self.assertEqual(repeat["attempt_id"], last["attempt_id"])
+        self.assertEqual(repeat["failed_attempts"], 9)
+        self.assertFalse(repeat["solution_available"])
         status, _, last = self._request("POST", "/api/check", wrong, cookie=cookie, csrf=csrf)
         self.assertEqual(status, 200)
         self.assertTrue(last.get("solution_available"))
