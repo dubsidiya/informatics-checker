@@ -13,15 +13,20 @@
   const hint = document.getElementById("account-hint");
   const dialog = document.getElementById("account-dialog");
   const openButton = document.getElementById("account-open");
+  const closeButton = document.getElementById("account-close");
   const title = document.getElementById("account-title");
 
   function showLogin() {
-    if (!dialog || session.ok || closing) return;
+    if (!dialog || session.ok || closing || reloading || checking?.open) return;
     if (!dialog.open) dialog.showModal();
     nameInput.focus();
   }
   openButton?.addEventListener("click", showLogin);
-  document.getElementById("account-close")?.addEventListener("click", () => dialog.close());
+  closeButton?.addEventListener("click", () => dialog.close());
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && (signingIn || checking?.open)) event.preventDefault();
+  });
+  dialog?.addEventListener("cancel", event => { if (signingIn) event.preventDefault(); });
   dialog?.addEventListener("close", () => {
     passwordInput.value = "";
     repeatInput.value = "";
@@ -35,6 +40,8 @@
   const originalCsrf = readCookie("student_csrf");
   const exitWarning = "Выход не подтверждён. Проверь связь и повтори выход, прежде чем передать компьютер другому ученику.";
   let closing = false;
+  let signingIn = false;
+  let checking;
   let sending = false;
   let reloading = false;
   let message, retry;
@@ -49,7 +56,7 @@
     if (reloading || sending) return;
     if (sharedLogoutPending(pendingKey)) {
       lockPage();
-    } else if (originalCsrf && readCookie("student_csrf") !== originalCsrf) {
+    } else if (!signingIn && originalCsrf && readCookie("student_csrf") !== originalCsrf) {
       resetPage();
     }
   }
@@ -124,40 +131,91 @@
     }
   }
 
-  async function lookup() {
-    /* Account existence is not exposed anonymously. */
+  function identified(data) {
+    return data?.ok === true && typeof data.student === "string" && data.student.trim() &&
+      typeof data.student_id === "string" && data.student_id.length > 0;
+  }
+
+  // Only an explicit signed-out response can invalidate an existing session.
+  async function readSession() {
+    try {
+      const response = await fetch("/api/student/me", {
+        cache: "no-store", signal: window.AbortSignal?.timeout?.(8000),
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (data?.ok === false || (identified(data) && readCookie("student_csrf"))) return data;
+    } catch { /* The browser may still have the previous pupil's cookies. */ }
+    return null;
+  }
+
+  async function confirmSession(hasSession) {
+    let data = await readSession();
+    if (data || closing || reloading || !hasSession) return data;
+    checking = document.createElement("dialog");
+    checking.id = "session-check";
+    checking.className = "account-dialog";
+    checking.setAttribute("closedby", "none");
+    checking.setAttribute("aria-labelledby", "session-check-title");
+    checking.innerHTML = `<section class="panel account-panel">
+      <h2 id="session-check-title">Не удалось проверить вход</h2>
+      <p role="status">Сеанс мог остаться открытым. Проверь подключение. Если передаёшь компьютер другому ученику, нажми «Выйти».</p>
+      <div class="practice-actions">
+        <button type="button" class="primary" id="session-retry">Проверить ещё раз</button>
+        <button type="button" class="ghost-link" id="session-exit">Выйти</button>
+      </div>
+    </section>`;
+    checking.addEventListener("cancel", event => event.preventDefault());
+    checking.querySelector("#session-exit").onclick = logout;
+    const again = checking.querySelector("#session-retry");
+    const status = checking.querySelector('[role="status"]');
+    document.body.append(checking);
+    checking.showModal();
+    while (!closing && !reloading && !data) {
+      await new Promise(resolve => {
+        again.onclick = resolve;
+        checking.onclose = resolve;
+      });
+      if (closing || reloading) break;
+      again.disabled = true;
+      status.textContent = "Проверяю вход…";
+      data = await readSession();
+      again.disabled = false;
+      if (!data) {
+        status.textContent = "Ответ не получен. Проверь связь и повтори попытку или выйди из аккаунта.";
+        again.focus();
+      }
+    }
+    checking.close();
+    checking.remove();
+    checking = null;
+    return data;
   }
 
   async function restore() {
     if (closing) return session;
-    try {
-      const response = await fetch("/api/student/me");
-      const data = await response.json().catch(() => ({}));
-      syncSession();
-      if (closing || reloading) return session;
-      if (response.ok && data.ok && data.student) {
-        session = {
-          ok: true,
-          student: data.student,
-          student_id: data.student_id,
-          csrf: readCookie("student_csrf"),
-          progress: data.progress || {},
-          exam: data.exam || null,
-        };
-      } else {
-        session = { ok: false, student: "", csrf: "" };
-        if (nameInput) nameInput.value = "";
-      }
-    } catch {
-      session = { ok: false, student: "", csrf: "" };
+    if (openButton && originalCsrf) openButton.disabled = true;
+    const data = await confirmSession(originalCsrf);
+    syncSession();
+    if (closing || reloading) return session;
+    if (openButton) openButton.disabled = false;
+    if (identified(data)) {
+      session = {
+        ok: true,
+        student: data.student,
+        student_id: data.student_id,
+        csrf: readCookie("student_csrf"),
+        progress: data.progress || {},
+        exam: data.exam || null,
+      };
     }
     paint();
-    if (!session.ok) await lookup();
     return session;
   }
 
   async function submitForm(event) {
     event.preventDefault();
+    if (signingIn || closing || reloading || session.ok || checking?.open) return;
     const name = (nameInput.value || "").trim();
     const password = passwordInput.value || "";
     if (!name) {
@@ -176,29 +234,56 @@
       return;
     }
     const path = mode === "register" ? "/api/student/register" : "/api/student/login";
-    submit.disabled = true;
+    signingIn = true;
+    dialog.setAttribute("closedby", "none");
+    const controls = [nameInput, passwordInput, repeatInput, submit, switchBtn, closeButton].filter(Boolean);
+    controls.forEach(control => { control.disabled = true; });
+    const label = submit.textContent;
+    submit.textContent = "Подожди…";
+    setError("");
     try {
       const response = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ student: name, password }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (closing) return;
-      if (!response.ok || !data.ok || !data.student_id) {
-        if (data.code === "taken" && mode === "register") setMode("login");
-        if (data.code === "missing") setMode("register");
-        setError(data.detail || "Не удалось войти.");
+        signal: window.AbortSignal?.timeout?.(12000),
+      }).catch(() => null);
+      let data = await response?.json().catch(() => null);
+      if (closing || reloading) return;
+      const csrf = readCookie("student_csrf");
+      if (!response?.ok || !identified(data) || !csrf || data.csrf !== csrf) {
+        if (!csrf || csrf === originalCsrf) {
+          if (data?.code === "taken" && mode === "register") setMode("login");
+          if (data?.code === "missing") setMode("register");
+          setError(data?.detail || "Не удалось подтвердить вход. Проверь связь и разрешение на сохранение cookie.");
+          return;
+        }
+        // A cookie can arrive even if the body of the login response is lost.
+        // Resolve the session with a read, never by resubmitting credentials.
+        data = await confirmSession(csrf);
+        if (closing || reloading) return;
+        if (!identified(data)) {
+          setError("Вход не подтверждён. Попробуй ещё раз.");
+          return;
+        }
+      }
+      if (readCookie("student_csrf") !== csrf) {
+        resetPage();
         return;
       }
       if (channel) channel.postMessage("login");
       else localCache.setItem("checker-student-login", Date.now());
-      window.dispatchEvent(new CustomEvent("studentlogin", { detail: data.student_id }));
+      if (name.replace(/\s+/g, " ").toLowerCase() === data.student.toLowerCase()) {
+        window.dispatchEvent(new CustomEvent("studentlogin", { detail: data.student_id }));
+      }
       resetPage();
     } catch {
       setError("Сервер недоступен. Обнови страницу.");
     } finally {
-      submit.disabled = false;
+      signingIn = false;
+      dialog.removeAttribute("closedby");
+      controls.forEach(control => { control.disabled = false; });
+      if (submit.textContent === "Подожди…") submit.textContent = label;
     }
   }
 
@@ -206,6 +291,7 @@
     if (closing) return;
     closing = true;
     session = { ok: false, student: "", csrf: "" };
+    checking?.close();
     if (dialog?.open) dialog.close();
     window.dispatchEvent(new Event("accountreset"));
     document.body.classList.remove("editor-full");
@@ -270,8 +356,6 @@
   }
 
   form?.addEventListener("submit", submitForm);
-  nameInput?.addEventListener("change", lookup);
-  nameInput?.addEventListener("blur", lookup);
   if (switchBtn) {
     switchBtn.addEventListener("click", () => {
       setMode(mode === "login" ? "register" : "login");

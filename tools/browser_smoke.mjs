@@ -635,6 +635,67 @@ async function protectDrafts(first, second, site) {
   console.log("ok  practice and playground conflicts survive reload, switch without overwriting");
 }
 
+async function checkUnconfirmedSignIn(send) {
+  const site = await startServer("session");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#sum-two");
+  await pupil.until('currentProblem?.id === "sum-two"');
+  await pupil.js(`
+    document.getElementById("account-open").click();
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Перемена";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-signin";
+    window.sends = 0;
+    window.network = fetch;
+    window.fetch = async (url, opts) => {
+      if (url !== "/api/student/register") return network(url, opts);
+      sends++;
+      if (sends > 1) throw Error("duplicate");
+      const reply = await network(url, opts);
+      if (!reply.ok) return reply;
+      await new Promise(resolve => { window.release = resolve; });
+      return new Response("<html/>");
+    };
+    document.getElementById("account-form").requestSubmit();
+    document.getElementById("account-form").requestSubmit();
+    document.getElementById("account-close").click();
+  `);
+  await pupil.until("window.release");
+  await pupil.call("Input.dispatchKeyEvent", {type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
+  assert.deepEqual(await pupil.js('[sends, document.getElementById("account-dialog").open, document.getElementById("account-switch").disabled]'), [1, true, true]);
+  await pupil.js("window.release()");
+  await pupil.until('studentAccount.loggedIn() && studentId && currentProblem?.id === "sum-two"');
+  await pupil.js('editor.setValue("print(471902)")');
+  const owner = await pupil.js("studentId");
+  await pupil.call("Page.enable");
+  const script = await pupil.call("Page.addScriptToEvaluateOnNewDocument", {source: `
+    window.network = fetch;
+    window.fetch = (url, opts) => url === "/api/student/me" ? Promise.resolve(new Response("<html>error</html>")) : network(url, opts);
+  `});
+  await pupil.reload();
+  const locked = 'document.getElementById("session-check")?.open';
+  await pupil.until(locked);
+  assert(await pupil.js('!studentAccount.loggedIn() && !document.body.innerText.includes("471902")'));
+  await pupil.js(`
+    window.fetch = (url, opts) => url === "/api/student/me" ? Promise.resolve(Response.json({ok:true,student:"Перемена"})) : network(url, opts);
+    document.getElementById("session-retry").click();
+  `);
+  await pupil.until('document.querySelector("#session-check p")?.textContent.includes("Ответ не получен")');
+  await pupil.js('window.fetch = network; document.getElementById("session-retry").click()');
+  await pupil.until('studentAccount.loggedIn() && editor.getValue()==="print(471902)" && !document.getElementById("session-check")');
+  assert.equal(await pupil.js("studentId"), owner);
+  console.log("ok  one registration after double submit, lost response and retry without losing the owner's draft");
+  await pupil.visit(site + "/playground");
+  await pupil.until(locked);
+  await pupil.call("Page.removeScriptToEvaluateOnNewDocument", {identifier:script.identifier});
+  await pupil.js('document.getElementById("session-exit").click()');
+  await pupil.until('!window.network && document.readyState === "complete" && !studentAccount.closing() && !studentAccount.loggedIn()');
+  assert(await pupil.js('fetch("/api/student/me").then(r=>r.json()).then(data => data.ok === false)'));
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+  console.log("ok  sign out of a shared playground after an invalid session response");
+}
+
 async function checkDraftOwnership(send, site) {
   const profile = (await send("Target.createBrowserContext")).browserContextId;
   const pupil = await openTab(send, profile);
@@ -1624,6 +1685,7 @@ async function run() {
   await protectDrafts(first, second, source);
   await checkStudentExit(first, second, source);
   await checkDraftOwnership(send, source);
+  await checkUnconfirmedSignIn(send);
   await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);
