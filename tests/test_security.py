@@ -199,6 +199,31 @@ class BackupTests(unittest.TestCase):
                     self.assertEqual(row["exam_id"], after["exams"][0]["id"] if row["student_id"] == two else None)
                 reset_ready()
 
+    def test_restore_keeps_blank_and_repeated_programs_at_exactly_the_same_time(self):
+        from checker.store import record_solution_view
+
+        sid = create_student_session("Вера")["student_id"]
+        programs = ["", "print(1)", "print(1)", "print(2)"]
+        for code in programs:
+            record_attempt("Вера", "sum-two", "fail", 0, 2, "Ошибка", code, student_id=sid, ts=1770100000.1)
+            record_solution_view("Вера", "sum-two", student_id=sid, ts=1770100000.1)
+        csv_text, backup = export_csv(), export_backup_json()
+        for flat_first in (True, False):
+            with self.subTest(flat_first=flat_first), tempfile.TemporaryDirectory() as target:
+                reset_ready()
+                os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
+                if flat_first:
+                    self.assertEqual(import_journal(csv_text, "csv")["inserted"], 4)
+                for index in range(2):
+                    result = restore_backup_json(backup)
+                    if index:
+                        self.assertEqual((result["inserted"], result["enriched"]), (0, 0))
+                    rows = export_backup_json()
+                    self.assertEqual([r["code"] for r in rows["attempts"]], programs)
+                    self.assertEqual(len(rows["solution_views"]), 4)
+                    self.assertEqual(import_journal(csv_text, "csv")["inserted"], 0)
+                reset_ready()
+
     def test_old_ambiguous_upload_and_corrupt_backup_are_atomic(self):
         first = create_student_session("Тёзка")
         create_student_session("Тёзка")

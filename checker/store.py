@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any
 
@@ -1628,7 +1628,8 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
     inserted = 0
     enriched = 0
     skipped = 0
-    seen = Counter()
+    candidates: dict[tuple, dict[str, deque]] = {}
+    remaining_views: dict[tuple, int] = {}
     with _LOCK, _connect() as conn:
         conflicts = []
         student_ids = set()
@@ -1685,17 +1686,21 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             # A flat export has no code, exam links or explanations. Fill those
             # slots once when its full backup arrives. Prefer exact code matches
             # and never replace a program already present on this computer.
-            key = (sid, problem_id, status, stamp, passed, total, code)
-            seen[key] += 1
-            existing = conn.execute(
-                """SELECT id, code = '' AS empty, exam_id, explanation_json IS NULL AS unexplained
-                   FROM attempts WHERE student_id = ? AND problem_id = ? AND status = ? AND ts = ?
-                   AND passed = ? AND total = ? AND (code = ? OR code = '')
-                   ORDER BY (code = ''), id LIMIT 1 OFFSET ?""",
-                (*key, seen[key] - 1),
-            ).fetchone()
-            if existing:
-                if ((existing["empty"] and code) or (existing["unexplained"] and explanation)
+            # Only rows present before this import are eligible, and each can
+            # be used once. An empty program can itself be a real submission.
+            key = (sid, problem_id, status, stamp, passed, total)
+            if key not in candidates:
+                candidates[key] = {}
+                for row in conn.execute(
+                    """SELECT id, code, exam_id, explanation_json IS NULL AS unexplained
+                       FROM attempts WHERE student_id = ? AND problem_id = ? AND status = ? AND ts = ?
+                       AND passed = ? AND total = ? ORDER BY id""", key,
+                ):
+                    candidates[key].setdefault(row["code"], deque()).append(row)
+            matches = candidates[key].get(code) or candidates[key].get("")
+            if matches:
+                existing = matches.popleft()
+                if ((not existing["code"] and code) or (existing["unexplained"] and explanation)
                         or (existing["exam_id"] is None and exam_id is not None)):
                     conn.execute(
                         """UPDATE attempts SET code = CASE WHEN code = '' THEN ? ELSE code END,
@@ -1746,12 +1751,13 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             stamp = _backup_stamp(item.get("ts"))
             sid, student = _journal_owner(conn, item, student)
             view_key = (sid, problem_id, stamp)
-            seen[view_key] += 1
-            existing = conn.execute(
-                "SELECT COUNT(*) FROM solution_views WHERE student_id = ? AND problem_id = ? AND ts = ?",
-                view_key,
-            ).fetchone()[0]
-            if existing >= seen[view_key]:
+            if view_key not in remaining_views:
+                remaining_views[view_key] = conn.execute(
+                    "SELECT COUNT(*) FROM solution_views WHERE student_id = ? AND problem_id = ? AND ts = ?",
+                    view_key,
+                ).fetchone()[0]
+            if remaining_views[view_key]:
+                remaining_views[view_key] -= 1
                 skipped += 1
                 continue
             conn.execute(
@@ -1804,7 +1810,7 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
     inserted = 0
     skipped = 0
     init_store()
-    seen = Counter()
+    remaining: dict[tuple, int] = {}
     # Our flat exports are newest first. Restore chronological order, also
     # preserving submission order when two timestamps are identical.
     if rows and "student_created_at" in rows[0]:
@@ -1833,20 +1839,17 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
             # Old CSV files have only the local wall clock, rounded to seconds.
             # New CSV and JSON files retain the exact timestamp and owner.
             rounded = mode == "csv" and not item.get("ts")
-            key = (sid, problem_id, status, passed, total, stamp)
-            seen[key] += 1
-            if rounded:
-                existing = conn.execute(
-                    """SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ?
-                       AND status = ? AND passed = ? AND total = ? AND ts >= ? AND ts < ?""", (*key, stamp + 1),
+            fields = (sid, problem_id, status, passed, total, stamp)
+            key = (*fields, rounded)
+            if key not in remaining:
+                where = "ts >= ? AND ts < ?" if rounded else "ts = ?"
+                remaining[key] = conn.execute(
+                    f"""SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ?
+                        AND status = ? AND passed = ? AND total = ? AND {where}""",
+                    (*fields, stamp + 1) if rounded else fields,
                 ).fetchone()[0]
-            else:
-                existing = conn.execute(
-                    """SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ?
-                       AND status = ? AND passed = ? AND total = ? AND ts = ?""",
-                    key,
-                ).fetchone()[0]
-            if existing >= seen[key]:
+            if remaining[key]:
+                remaining[key] -= 1
                 skipped += 1
                 continue
             _insert_attempt(
