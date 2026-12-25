@@ -120,6 +120,7 @@ let sendingProgress = null;
 let lastEditAt = 0;
 let editedAt = {};
 const myEdits = new Set();
+const unsent = new Set();
 const alternatives = new Map();
 let draftLocation = "";
 let gradeUnconfirmed = false;
@@ -138,6 +139,7 @@ function resetProgress() {
   lastEditAt = 0;
   editedAt = {};
   myEdits.clear();
+  unsent.clear();
   alternatives.clear();
   showChoice();
   draftLocation = "";
@@ -225,12 +227,33 @@ function savedChoices() {
   catch { return {}; }
 }
 
+// A suspended tab may miss the storage event announcing a competing edit.
+// Only compare this tab's unconfirmed changes, never an old shared snapshot.
+function unsentSolutions() {
+  const tab = readProgress(sessionCache);
+  const result = {};
+  if (tab?.ownEdits !== true) return result;
+  for (const [id, stamp] of Object.entries(questionTimes(tab))) {
+    result[id] = { answer: tab.answers?.[id], draft: tab.drafts?.[id], editedAt: stamp };
+  }
+  return result;
+}
+
 function restoreChoices() {
   const saved = savedChoices();
+  const pending = unsentSolutions();
   for (const task of tasks) {
     const id = task.id;
-    if (!Array.isArray(saved[id])) continue;
-    const [mine, other] = saved[id];
+    let [mine, other] = Array.isArray(saved[id]) ? saved[id] : [];
+    if (pending[id] && (!mine || pending[id].editedAt > mine.editedAt)) {
+      mine = pending[id];
+      other = mySolution(id);
+      if (pendingProgress && mine.editedAt === other.editedAt) {
+        unsent.add(id);
+        myEdits.add(id);
+      }
+    }
+    if (!mine) continue;
     if (![mine, other].every(item => Number.isSafeInteger(item?.editedAt)
         && item.editedAt >= 0 && item.editedAt <= Date.now() + clockOffset + 60000)) continue;
     const latest = (editedAt[id] ?? -1) >= other.editedAt ? mySolution(id) : other;
@@ -242,7 +265,13 @@ function restoreChoices() {
     myEdits.add(id);
     alternatives.set(id, latest);
   }
-  if (alternatives.size) showChoice();
+  if (alternatives.size) {
+    showChoice();
+    rememberChoices();
+  } else if (!pendingProgress) {
+    sessionCache.removeItem(progressStorageKey());
+    sessionCache.removeItem("control-choices:" + token);
+  }
 }
 
 function showChoice() {
@@ -362,11 +391,18 @@ function saveLocalProgress(progress) {
   // A tab can write before its queued storage event has been delivered.
   const shared = readProgress(localCache);
   const value = JSON.stringify(shared?.editedAt ? combineProgress(progress, shared) : progress);
-  if (localCache.setItem(key, value)) {
-    sessionCache.removeItem(key);
-    return "browser";
+  const inBrowser = localCache.setItem(key, value);
+  // Another tab can overwrite the shared key before our request reaches
+  // the server. Keep just the questions edited here until acknowledgement.
+  const tab = { ownEdits: true, answers: {}, drafts: {}, editedAt: {},
+    current: progress.current, savedAt: progress.savedAt };
+  for (const id of unsent) {
+    tab.answers[id] = progress.answers[id];
+    tab.drafts[id] = progress.drafts[id];
+    tab.editedAt[id] = progress.editedAt[id];
   }
-  return sessionCache.setItem(key, value) ? "tab" : "";
+  const inTab = sessionCache.setItem(key, JSON.stringify(tab));
+  return inBrowser ? "browser" : inTab ? "tab" : "";
 }
 
 function warnUnsaved() {
@@ -430,6 +466,7 @@ async function sendProgress(keepalive = false) {
     if (response.ok && data.ok === true && data.state === "saved" && data.expired === false) {
       const changed = receiveChanges(data.updates, true);
       pendingProgress = null;
+      unsent.clear();
       sessionCache.removeItem(progressStorageKey());
       if (alternatives.size) draftStatus("Выбери одно из двух решений.", true);
       else if (gradeUnconfirmed) draftStatus("Черновик сохранён. Чтобы сдать работу, повтори отправку.", true);
@@ -469,6 +506,7 @@ function persistProgress() {
   lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
   editedAt[tasks[current].id] = lastEditAt;
   myEdits.add(tasks[current].id);
+  unsent.add(tasks[current].id);
   pendingProgress = snapshotProgress();
   draftLocation = saveLocalProgress(pendingProgress);
   if (els.retrySave.hidden) draftStatus("Сохраняю…");
@@ -492,7 +530,9 @@ function pickProgress(remote) {
   lastEditAt = Math.max(remoteAt, Math.min(merged.savedAt, serverNow));
   editedAt = { ...merged.editedAt };
   if (Object.keys(editedAt).some(id => editedAt[id] > (previous[id] ?? -1))) {
-    pendingProgress = { ...merged, savedAt: lastEditAt };
+    // restoreChoices may show an older personal edit in the live editor.
+    // Keep each queued solution paired with its own timestamp.
+    pendingProgress = { ...merged, answers: { ...merged.answers }, drafts: { ...merged.drafts }, savedAt: lastEditAt };
     draftLocation = location;
     draftStatus("Отправляю черновик из браузера…");
     scheduleProgress(2000);
@@ -845,8 +885,9 @@ function draftDifferences(questions, local, accepted) {
   }
   const rows = [];
   const choices = savedChoices();
+  const pending = unsentSolutions();
   questions.forEach((task, index) => {
-    const prior = choices[task.id]?.[0];
+    const prior = choices[task.id]?.[0] ?? pending[task.id];
     const mine = fields(task, prior ? {
       answers: { [task.id]: prior.answer }, drafts: { [task.id]: prior.draft },
     } : local);

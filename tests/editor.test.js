@@ -466,6 +466,50 @@ test("a control tab preserves its backup until the current edit has a complete a
   assert.match(next.status.textContent, /Черновик сохранён/);
 });
 
+test("a control tab backs up only its own unconfirmed edits when shared storage works", async () => {
+  const tab = new Map(), page = draftPage(tab);
+  const key = "control-progress:example";
+  require("node:vm").runInContext('tasks.push({id:"r"}); answers.r="peer"; editedAt.r=20', page.ctx);
+  page.edit("410");
+  assert.equal(JSON.parse(page.entries.get(key)).answers.r, "peer");
+  assert.deepEqual(JSON.parse(tab.get(key)).answers, { q: "410" });
+  const saving = page.sendProgress();
+  assert.equal("ownEdits" in page.requests[0].body, false);
+  assert.equal("ownEdits" in JSON.parse(page.entries.get(key)), false);
+  page.edit("411");
+  page.requests[0].reply({ ok: true, state: "saved", expired: false });
+  await saving;
+  assert.equal(JSON.parse(tab.get(key)).answers.q, "411");
+  const current = page.sendProgress();
+  page.requests[1].reply({ ok: true, state: "saved", expired: false });
+  await current;
+  assert.equal(tab.has(key), false);
+});
+
+test("showing a competing draft does not change the version queued for delivery", async () => {
+  const key = "control-progress:example";
+  const paper = (answer, stamp) => ({
+    answers: {q:answer}, drafts: {q:{code:"print(" + answer + ")",stdin:answer}},
+    editedAt:{q:stamp}, savedAt:stamp,
+  });
+  const tab = new Map([[key, JSON.stringify({...paper("410", 100), ownEdits:true})]]);
+  const page = draftPage(tab);
+  page.entries.set(key, JSON.stringify(paper("735", 200)));
+  const vm = require("node:vm");
+  page.ctx.selected = page.pickProgress(paper("10", 50));
+  vm.runInContext("answers=selected.answers; drafts=selected.drafts; restoreChoices()",page.ctx);
+  assert.equal(page.ctx.mySolution("q").answer, "410");
+  assert.equal(page.ctx.savedChoices().q[1].answer,"735");
+  const sending = page.sendProgress();
+  const body = page.requests[0].body;
+  assert.deepEqual([body.answers.q,body.drafts.q.code,body.drafts.q.stdin,body.editedAt.q],
+    ["735","print(735)","735",200]);
+  page.requests[0].reply({ok:true,state:"saved",expired:false});
+  await sending;
+  assert.equal(page.ctx.savedChoices().q[0].answer,"410");
+  assert.equal(tab.has(key),false);
+});
+
 test("a control tab backup never supplants newer shared or server work", () => {
   const key = "control-progress:example";
   const copy = (q, savedAt) => JSON.stringify({ answers: { q }, savedAt });

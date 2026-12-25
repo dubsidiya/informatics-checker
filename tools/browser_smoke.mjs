@@ -1870,6 +1870,55 @@ async function checkPaperTabs(send) {
   await inspect(remote, last, 811);
   assert(await remote.js('els.choice.hidden && document.getElementById("local-draft").textContent.includes("print(712)")'));
   console.log("ok  conflict discovered on hand-in resumes the timer, expiry shows the accepted revision and keeps the alternative");
+
+  // An offline tab can be suspended before the other tab's storage event.
+  await second.js("allowLeave = true");
+  await second.reload();
+  await second.until("finished && locked");
+  await first.call("Page.enable");
+  await first.call("Page.addScriptToEvaluateOnNewDocument", {source:
+    'window.addEventListener("storage", event => event.stopImmediatePropagation(), true)'});
+  for (const resumeBeforeHandIn of [true, false]) {
+    await second.js("els.start.click()");
+    await second.until("examLive() && tasks.length === 10");
+    const [target, extra] = await second.js('tasks.map((t,i) => !t.parts?.length ? i : -1).filter(i => i >= 0)');
+    await first.js("allowLeave = true");
+    await first.reload();
+    await first.until("examLive() && tasks.length === 10");
+    assert.equal(await first.js("token"), await second.js("token"));
+    await first.js(`
+      window.actualFetch = fetch;
+      window.fetch = (url, opts) => url === "/api/control/progress"
+        ? Promise.reject(new TypeError("disconnected")) : actualFetch(url, opts);
+    `);
+    await edit(first, target, 410, false);
+    await first.js("sendProgress()");
+    await first.until('!els.retrySave.hidden');
+    await second.until("filledCount() === 1");
+    await edit(second, target, 735);
+    await inspect(first, target, 410);
+    assert(await first.js("els.choice.hidden"));
+    if (resumeBeforeHandIn) {
+      await first.js("allowLeave = true");
+      await first.reload();
+      await first.until('examLive() && !els.choice.hidden && document.getElementById("choice-other").textContent.includes("print(735)")');
+      await inspect(first, target, 410);
+      await edit(first, extra, 246);
+      await second.until("filledCount() === 2");
+      await inspect(second, target, 735);
+      await inspect(second, extra, 246);
+    }
+    await second.js('window.confirm = () => true; els.handIn.click()');
+    await second.until('finished && locked');
+    await first.js("allowLeave = true");
+    await first.reload();
+    await first.until("finished && locked");
+    await inspect(first, target, 735);
+    const draft = await first.js('document.getElementById("local-draft")?.textContent');
+    assert(draft.includes("print(410)") && draft.includes("input-410") && !draft.includes("print(735)"));
+    if (resumeBeforeHandIn) await inspect(first, extra, 246);
+  }
+  console.log("ok  after missed storage events an offline solution survives reload both before and after peer hand-in");
   await send("Target.disposeBrowserContext", { browserContextId: profile });
 }
 
