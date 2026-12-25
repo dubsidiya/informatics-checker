@@ -2,6 +2,7 @@
 import json
 import os
 import unittest
+from pathlib import Path
 
 os.environ.setdefault("CHECKER_ENV", "test")
 os.environ.setdefault("CHECKER_RUNNER", "local")
@@ -9,10 +10,9 @@ os.environ.setdefault("CHECKER_RUNNER", "local")
 from checker.grade import grade_solution
 from checker.problems import get_problem
 
-MANIFEST = {
-    item["id"]: item["source"]
-    for item in json.load(open("data/solution_manifest.json", encoding="utf-8"))
-}
+MANIFEST_PATH = Path(__file__).resolve().parent.parent / "data" / "solution_manifest.json"
+with MANIFEST_PATH.open(encoding="utf-8") as manifest:
+    MANIFEST = {item["id"]: item["source"] for item in json.load(manifest)}
 
 # Same answers as the tests, another algorithm than the one on the board.
 OTHER_WAYS = {
@@ -34,11 +34,10 @@ OTHER_WAYS = {
 
 class LectureMethodTests(unittest.TestCase):
     def test_lecture_source_is_accepted(self):
-        for problem_id, source in MANIFEST.items():
-            if problem_id not in OTHER_WAYS:
-                continue
+        for problem_id in OTHER_WAYS:
             with self.subTest(problem_id=problem_id):
-                result = grade_solution(get_problem(problem_id), source)
+                self.assertTrue(MANIFEST.get(problem_id), f"Missing lecture solution for {problem_id}")
+                result = grade_solution(get_problem(problem_id), MANIFEST[problem_id])
                 self.assertEqual(result.status, "ok", result.message)
                 self.assertNotIn("не из лекции", (result.message or "").lower())
 
