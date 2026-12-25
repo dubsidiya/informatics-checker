@@ -2,6 +2,38 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { analyze, complete, callAt } = require("../web/python-tools.js");
 
+test("submitting a large control paper sends all drafts without the keepalive limit", async () => {
+  const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
+  const requests = [];
+  const dom = {
+    cookie: "", addEventListener() {}, getElementById() { return this; },
+    querySelectorAll() { return []; }, scrollIntoView() {}, classList: { remove() {} },
+    studentAccount: { ready: Promise.resolve(null), loggedIn: () => true, csrf: () => "test" },
+  };
+  const ctx = {
+    document: dom, window: dom, clearTimeout, clearInterval,
+    fetch: async (url, opts) => {
+      if (opts) requests.push([url, opts]);
+      return { ok: true, json: async () => ({}) };
+    },
+  };
+  const graded = await require("node:vm").runInNewContext(control + `
+    function renderTask() {}
+    function showScore() {}
+    token = "test";
+    tasks = Array.from({length: 10}, (_, i) => ({id: String(i)}));
+    for (const task of tasks) drafts[task.id] = {code: "#".repeat(8000)};
+    submitGrade();
+  `, ctx);
+  assert.equal(graded, true);
+  assert.deepEqual(requests.map(([url]) => url), ["/api/control/progress", "/api/control/grade"]);
+  for (const [, opts] of requests) {
+    assert.ok(Buffer.byteLength(opts.body) > 65536);
+    assert.ok(!opts.keepalive);
+    assert.equal(Object.keys(JSON.parse(opts.body).drafts).length, 10);
+  }
+});
+
 test("table starter and reading help use the same delimiter, file and cell type", () => {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };

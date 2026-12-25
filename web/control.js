@@ -492,6 +492,7 @@ async function submitGrade() {
   if (finished) return true;
   if (runAbort) runAbort.abort();
   finishing = true;
+  clearTimeout(progressTimer);
   const progress = snapshotProgress();
   locked = true;
   stopClock();
@@ -506,12 +507,13 @@ async function submitGrade() {
       if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
       return false;
     }
+    // Keepalive has a small shared byte budget in browsers. Reserve it for
+    // pagehide, since the combined drafts can easily exceed that budget.
     try {
       await fetch("/api/control/progress", {
         method: "POST",
         headers: headers(),
         body: JSON.stringify(Object.assign({ token }, progress)),
-        keepalive: true,
       });
     } catch (error) {
       /* grade still sends the code that was in the editor */
@@ -520,7 +522,6 @@ async function submitGrade() {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ token, answers: collectAnswers(), drafts: progress.drafts }),
-      keepalive: true,
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
