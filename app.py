@@ -526,17 +526,19 @@ class Handler(SimpleHTTPRequestHandler):
         result["expired"] = received >= deadline
         return self._store_finish(session, sitting, result, graded, kept_drafts, bank, sync=sync, combined=combined)
 
-    def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
+    def _editor_denial(self, session: dict | None, token: str, *, practice_file=False) -> str:
         # Both pages use the same runner. The control editor must belong to an
         # active paper, and cannot use its access to request practice files.
         if token:
             if session and not practice_file and control_editor_open(session["student_id"], token):
-                return True
-            message = "Проверь, что контрольная ещё идёт и открыт твой вариант."
-        elif not self._practice_closed():
+                return ""
+            return "Проверь, что контрольная ещё идёт и открыт твой вариант."
+        return "Сейчас открыта только контрольная." if self._practice_closed() else ""
+
+    def _editor_allowed(self, session: dict | None, token: str, *, practice_file=False) -> bool:
+        message = self._editor_denial(session, token, practice_file=practice_file)
+        if not message:
             return True
-        else:
-            message = "Сейчас открыта только контрольная."
         self._send_json({"ok": False, "detail": message}, 403)
         return False
 
@@ -571,7 +573,20 @@ class Handler(SimpleHTTPRequestHandler):
             except KeyError:
                 self._send_json({"detail": "Задача не найдена."}, 404)
                 return
-        self._send_json(debug_pool.handle(payload, owner, files, scope=scope))
+
+        def queued_denial():
+            # The pupil may have signed out or the lesson may have ended
+            # while this command waited for an execution slot.
+            if peer_closed(self.connection):
+                return "Соединение прервалось."
+            current = self._student()
+            if session and (not current or current["student_id"] != session["student_id"]):
+                return "Войди в аккаунт ещё раз."
+            return self._editor_denial(current, scope, practice_file=practice_file)
+
+        result = debug_pool.handle(payload, owner, files, scope=scope, queued_denial=queued_denial)
+        status = 403 if result.pop("access_denied", False) else 200
+        self._send_json(result, status)
 
     def _playground(self, raw: bytes) -> None:
         session = self._student()

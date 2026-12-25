@@ -288,6 +288,46 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["stdout"].strip(), "hello")
 
+    def test_debugger_rechecks_access_after_waiting_for_a_slot(self):
+        from app import Handler
+        from checker.debugger import DebugPool
+
+        cookie, _ = self._student("Ожидание отладки")
+        start = {"action": "start", "code": "print(7)", "prepare": True}
+        pool = DebugPool()
+        self.addCleanup(pool.close)
+        with patch("app.debug_pool", pool):
+            for token, test in (("", "app.practice_open"), ("test-paper", "app.control_editor_open")):
+                with patch.object(pool, "slots") as slots, patch("checker.debugger._Session.launch") as launch:
+                    slots.acquire.side_effect = [False, True]
+                    with patch(test, side_effect=[True, False]):
+                        status, _, reply = self._request("POST", "/api/debug", start,
+                            headers={"X-Control-Token": token}, cookie=cookie)
+                    self.assertEqual(status, 403, reply)
+                    launch.assert_not_called()
+                    slots.release.assert_called_once_with()
+                    self.assertFalse(pool.sessions)
+            with patch.object(pool, "slots") as slots, patch("checker.debugger._Session.launch") as launch:
+                slots.acquire.side_effect = [False, True]
+                with patch.object(Handler, "_student", side_effect=[{"student_id": "logged-out"}, None]):
+                    status, _, reply = self._request("POST", "/api/debug", start, cookie=cookie)
+                self.assertEqual(status, 403, reply)
+                self.assertIn("Войди", reply["detail"])
+                launch.assert_not_called()
+                slots.release.assert_called_once_with()
+                self.assertFalse(pool.sessions)
+            status, _, ready = self._request("POST", "/api/debug", start, cookie=cookie)
+            self.assertEqual(ready["status"], "ready", ready)
+            with patch.object(pool, "slots") as slots, patch("checker.debugger._Session.exchange") as send:
+                slots.acquire.side_effect = [False, True]
+                with patch("app.practice_open", side_effect=[True, False]):
+                    status, _, reply = self._request("POST", "/api/debug",
+                        {"action": "continue", "session": ready["session"]}, cookie=cookie)
+                self.assertEqual(status, 403, reply)
+                send.assert_not_called()
+                slots.release.assert_called_once_with()
+                self.assertFalse(pool.sessions)
+
     def test_playground_rechecks_access_and_deadline_after_queueing(self):
         cookie, _ = self._student("Ожидание запуска")
         for token, test in (("", "app.practice_open"), ("test-paper", "app.control_editor_open")):

@@ -248,6 +248,24 @@ class DebugTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertFalse(self.pool.sessions)
 
+    def test_class_start_can_wait_for_a_short_burst_without_adding_workers(self):
+        payload = {"action": "start", "code": "print(1)", "prepare": True}
+        with patch.object(self.pool, "slots") as slots:
+            slots.acquire.side_effect = [False, True]
+            started = self.pool.handle(payload, "student:one")
+            self.assertEqual(started.get("status"), "ready", started)
+            self.assertEqual(slots.acquire.call_args.kwargs["timeout"], 1.5)
+            slots.release.assert_called_once_with()
+        for owner, request in [("guest:local", payload),
+                               ("student:one", {"action": "continue", "session": started["session"]})]:
+            with patch.object(self.pool, "slots") as slots:
+                slots.acquire.return_value = False
+                busy = self.pool.handle(request, owner)
+                self.assertTrue(busy["not_started"])
+                self.assertEqual(slots.acquire.call_args.kwargs["timeout"], 0.8)
+                slots.release.assert_not_called()
+        self.assertEqual(list(self.pool.sessions), [started["session"]])
+
     def test_timeout_idle_and_capacity(self):
         self.pool.capacity = 1
         self.pool.idle = 0.15

@@ -144,14 +144,14 @@ class DebugPool:
         for token, session in active:
             self.stop(token, session.owner)
 
-    def handle(self, payload, owner, files=(), *, scope=""):
-        """files is supplied exclusively by the server's task catalogue."""
+    def handle(self, payload, owner, files=(), *, scope="", queued_denial=None):
+        """Files and the optional access check come from the server, never the request."""
         try:
-            return self._handle(payload, owner, files, scope)
+            return self._handle(payload, owner, files, scope, queued_denial)
         except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
             return _error("Проверь код, ввод, точки останова и выражения.")
 
-    def _handle(self, payload, owner, files, scope):
+    def _handle(self, payload, owner, files, scope, queued_denial):
         action = payload["action"]
         token = _text(payload.get("session", ""), 64)
         if action == "stop":
@@ -200,7 +200,13 @@ class DebugPool:
         keep = False
         acquired = False
         try:
-            acquired = self.slots.acquire(timeout=0.8)
+            # A class may start together. Keep the four-worker bound and
+            # the shorter wait for single steps, input and guest sessions.
+            class_start = action == "start" and owner.startswith("student:")
+            acquired = self.slots.acquire(timeout=0)
+            queued = not acquired
+            if queued and not session.stopped:
+                acquired = self.slots.acquire(timeout=1.5 if class_start else 0.8)
             if not acquired:
                 if session.stopped:
                     return _error(_EXPIRED)
@@ -208,6 +214,12 @@ class DebugPool:
                 # waiting for exactly the same command, including input().
                 keep = action != "start"
                 return _error("Сервер занят. Попробуй через несколько секунд.", not_started=True)
+            if queued and queued_denial:
+                reason = queued_denial()
+                if reason:
+                    return _error(reason, access_denied=True)
+            if session.stopped:
+                return _error(_EXPIRED)
             if action == "start":
                 session.launch(source, files, filename, content)
             if session.stopped:
