@@ -264,7 +264,6 @@ class ApiTests(unittest.TestCase):
 
     def test_practice_help_is_suspended_for_both_assessments(self):
         from checker.problems import get_problem
-        from checker.store import finish_control_sitting
 
         for mode in ("control", "exam"):
             name = "Synthetic " + mode
@@ -302,7 +301,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(status, 403)
             self.assertNotIn("code", denied)
             if mode == "control":
-                finish_control_sitting(sid, work["token"], {"finished": True})
+                self.assertEqual(post("/api/control/grade", {"token": work["token"]})[0], 200)
             else:
                 self.assertEqual(post("/api/exam", {"action": "leave", "exam_id": work["id"]})[0], 200)
             status, _, solution = post("/api/solution/view", {"problem_id": pid})

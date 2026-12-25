@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import threading
 import time
 import traceback
@@ -265,6 +266,11 @@ class Handler(SimpleHTTPRequestHandler):
         except ControlError as exc:
             self._send_json({"detail": str(exc)}, 400)
             return
+        except sqlite3.Error:
+            bump("store_fail")
+            log_event("control_store_fail", request_id=self.request_id)
+            self._send_json({"detail": "Не удалось сохранить работу. Попробуй ещё раз."}, 503)
+            return
         self._send_json(result)
 
     def _control_sitting(self, student_id: str, token: str) -> dict | None:
@@ -294,7 +300,16 @@ class Handler(SimpleHTTPRequestHandler):
         if own and (not restart or not own.get("finished_at")):
             return self._control_open(session, own["token"])
         result = new_variant(student_id)
-        save_control_sitting(student_id, result["token"], result["started"], result["deadline"] / 1000)
+        saved = save_control_sitting(
+            student_id, result["token"], result["started"], result["deadline"] / 1000,
+            previous_token=own["token"] if own else None,
+        )
+        if not saved:
+            # A second tab obtained the same pupil's paper first.
+            current = get_control_sitting(student_id)
+            if not current:
+                raise ControlError("Вариант изменился. Обнови страницу.")
+            return self._control_open(session, current["token"])
         return result
 
     def _control_progress(self, session: dict, token: str, payload: dict) -> None:
@@ -399,7 +414,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "id": item["id"],
                 "topic": task.get("topic", ""),
                 "title": task.get("title", item["id"]),
-                "answer": str(raw if isinstance(raw, str) else "")[:200],
+                "answer": str(raw if type(raw) in (str, int) else "")[:200],
                 "ok": bool(item["ok"]),
                 "code": code,
                 **({"needs_code": True, "code_issue": item.get("code_issue")} if item.get("needs_code") else {}),
@@ -417,27 +432,19 @@ class Handler(SimpleHTTPRequestHandler):
         return json.dumps(review, ensure_ascii=False)[:400_000]
 
     def _store_finish(self, session: dict | None, student_id: str, token: str, result: dict, given: dict, drafts: dict | None = None) -> dict:
-        previous = finish_control_sitting(student_id, token, result)
-        if previous:
-            previous["finished"] = True
-            return previous
         if session and session.get("student_id") == student_id:
             name = session["student"]
             session_id = session.get("session_id")
         else:
             name = student_display_name(student_id) or "ученик"
             session_id = None
-        record_attempt(
-            name,
-            "control",
-            "ok" if result["passed"] else "fail",
-            result["score"],
-            result["total"],
-            f"{'Сдал' if result['passed'] else 'Не сдал'}: {result['score']} из {result['total']}, {result['percent']}%",
-            self._review_json(self._control_review(result, given, drafts or {})),
-            student_id=student_id,
-            student_session_id=session_id,
+        previous = finish_control_sitting(
+            student_id, token, result, name=name, session_id=session_id,
+            review=self._review_json(self._control_review(result, given, drafts or {})),
         )
+        if previous is not None:
+            previous["finished"] = True
+            return previous
         self._mail_control(name, result, given, drafts or {})
         return result
 
@@ -448,7 +455,9 @@ class Handler(SimpleHTTPRequestHandler):
             log_event("mail_fail", error="schedule")
 
     def _finalize_expired(self, session: dict | None, sitting: dict) -> dict:
-        fresh = get_control_sitting(str(sitting["student_id"])) or sitting
+        fresh = get_control_sitting(str(sitting["student_id"]))
+        if not fresh or fresh["token"] != sitting["token"]:
+            raise ControlError("Вариант изменился. Обнови страницу.")
         if fresh.get("finished_at") and fresh.get("result_json"):
             stored = json.loads(fresh["result_json"])
             if not isinstance(stored, dict):

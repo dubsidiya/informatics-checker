@@ -236,50 +236,72 @@ def record_attempt(
     expected_exam_id: int | None = None,
 ) -> int:
     init_store()
+    with _LOCK, _connect() as conn:
+        return _insert_attempt(
+            conn, student, problem_id, status, passed, total, message, code, ts=ts,
+            student_id=student_id, student_session_id=student_session_id, explanation=explanation,
+            expected_exam_id=expected_exam_id,
+        )
+
+
+def _insert_attempt(
+    conn: sqlite3.Connection,
+    student: str,
+    problem_id: str,
+    status: str,
+    passed: int,
+    total: int,
+    message: str,
+    code: str,
+    *,
+    ts: float | None = None,
+    student_id: str | None = None,
+    student_session_id: str | None = None,
+    explanation: dict[str, Any] | str | None = None,
+    expected_exam_id: int | None = None,
+) -> int:
+    """Insert into the caller's transaction while the store lock is held."""
     stamp = float(ts) if ts else time.time()
     name = clean_student_name(student)
-    with _LOCK:
-        conn = _connect()
-        sid = student_id or _get_or_create_student(conn, name)
-        exam_id = None
-        if sid and expected_exam_id is not None:
-            exam = conn.execute(
-                "SELECT id FROM exams WHERE student_id = ? AND status = 'live' ORDER BY updated DESC LIMIT 1",
-                (sid,),
-            ).fetchone()
-            if exam and expected_exam_id == exam["id"]:
-                exam_id = int(exam["id"])
-        row = conn.execute(
-            "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
-            (sid, problem_id),
+    sid = student_id or _get_or_create_student(conn, name)
+    exam_id = None
+    if sid and expected_exam_id is not None:
+        exam = conn.execute(
+            "SELECT id FROM exams WHERE student_id = ? AND status = 'live' ORDER BY updated DESC LIMIT 1",
+            (sid,),
         ).fetchone()
-        attempt_no = int(row["n"] if row else 0) + 1
-        cursor = conn.execute(
-            """
-            INSERT INTO attempts (
-                ts, student, problem_id, status, passed, total, message, code,
-                student_id, student_session_id, attempt_no, exam_id, explanation_json
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                stamp,
-                name,
-                problem_id,
-                status,
-                passed,
-                total,
-                message,
-                code,
-                sid,
-                student_session_id,
-                attempt_no,
-                exam_id,
-                _dump_explanation(explanation),
-            ),
+        if exam and expected_exam_id == exam["id"]:
+            exam_id = int(exam["id"])
+    row = conn.execute(
+        "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
+        (sid, problem_id),
+    ).fetchone()
+    attempt_no = int(row["n"] if row else 0) + 1
+    cursor = conn.execute(
+        """
+        INSERT INTO attempts (
+            ts, student, problem_id, status, passed, total, message, code,
+            student_id, student_session_id, attempt_no, exam_id, explanation_json
         )
-        conn.commit()
-        return int(cursor.lastrowid)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            stamp,
+            name,
+            problem_id,
+            status,
+            passed,
+            total,
+            message,
+            code,
+            sid,
+            student_session_id,
+            attempt_no,
+            exam_id,
+            _dump_explanation(explanation),
+        ),
+    )
+    return int(cursor.lastrowid)
 
 
 def _attempt_exists(conn: sqlite3.Connection, student: str, problem_id: str, status: str, ts: float) -> bool:
@@ -1736,11 +1758,14 @@ def list_expired_control_sittings(grace_seconds: float) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def save_control_sitting(student_id: str, token: str, started: float, deadline: float, client_key: str = "") -> None:
+def save_control_sitting(
+    student_id: str, token: str, started: float, deadline: float, client_key: str = "",
+    *, previous_token: str | None = None,
+) -> bool:
+    """Replace only the finished paper that was current when restart was requested."""
     init_store()
-    with _LOCK:
-        conn = _connect()
-        conn.execute(
+    with _LOCK, _connect() as conn:
+        cursor = conn.execute(
             """
             INSERT INTO control_sittings (
                 student_id, token, started, deadline, finished_at, result_json, progress_json, client_key
@@ -1754,10 +1779,11 @@ def save_control_sitting(student_id: str, token: str, started: float, deadline: 
                 result_json = NULL,
                 progress_json = NULL,
                 client_key = excluded.client_key
+            WHERE control_sittings.finished_at IS NOT NULL AND control_sittings.token = ?
             """,
-            (student_id, token, float(started), float(deadline), client_key),
+            (student_id, token, float(started), float(deadline), client_key, previous_token),
         )
-        conn.commit()
+        return bool(cursor.rowcount)
 
 
 def save_control_progress(student_id: str, token: str, progress: dict[str, Any]) -> str:
@@ -1788,31 +1814,40 @@ def save_control_progress(student_id: str, token: str, progress: dict[str, Any])
     return "expired"
 
 
-def finish_control_sitting(student_id: str, token: str, result: dict[str, Any]) -> dict[str, Any] | None:
-    """Save the first finish. A second finish returns the result already stored."""
+def finish_control_sitting(
+    student_id: str, token: str, result: dict[str, Any], *,
+    name: str, session_id: str | None, review: str,
+) -> dict[str, Any] | None:
+    """Commit the mark and journal entry together, once per paper."""
+    from checker.control import ControlError
+
     init_store()
     payload = json.dumps(result, ensure_ascii=False)
-    with _LOCK:
-        conn = _connect()
+    with _LOCK, _connect() as conn:
+        stamp = time.time()
         cursor = conn.execute(
             """
             UPDATE control_sittings
             SET finished_at = ?, result_json = ?
             WHERE student_id = ? AND token = ? AND finished_at IS NULL
             """,
-            (time.time(), payload, student_id, token),
+            (stamp, payload, student_id, token),
         )
         if cursor.rowcount:
-            conn.commit()
+            _insert_attempt(
+                conn, name, "control", "ok" if result["passed"] else "fail",
+                result["score"], result["total"],
+                f"{'Сдал' if result['passed'] else 'Не сдал'}: {result['score']} из {result['total']}, {result['percent']}%",
+                review, ts=stamp, student_id=student_id, student_session_id=session_id,
+            )
             return None
         row = conn.execute(
             "SELECT token, result_json FROM control_sittings WHERE student_id = ? AND token = ?",
             (student_id, token),
         ).fetchone()
-        conn.commit()
-    if row and row["result_json"]:
-        return json.loads(row["result_json"])
-    return None
+        if row and row["result_json"]:
+            return json.loads(row["result_json"])
+        raise ControlError("Эта контрольная уже другая. Обнови страницу.")
 
 
 def ensure_tutor_requests() -> None:

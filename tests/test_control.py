@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
@@ -14,6 +17,7 @@ os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 
 from checker.control import (
     BY_ID,
+    clean_progress,
     expected_answer,
     grade_variant,
     new_variant,
@@ -122,6 +126,8 @@ class ControlBankTests(unittest.TestCase):
 
     def test_numeric_zero_and_decimal_fields(self):
         self.assertEqual(normalize_answer(0), "0")
+        saved = clean_progress({"answers": {"14-in-1": 0}})
+        self.assertEqual(saved["answers"]["14-in-1"], "0")
         self.assertEqual(normalize_answer(None), "")
         self.assertEqual(normalize_answer(" -000 ; +008\u00a0-014 "), "0 8 -14")
         self.assertNotEqual(normalize_answer("1_2"), "12")
@@ -385,6 +391,53 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(str(body).split()[0].lstrip("-").isdigit() or isinstance(body, str))
 
+    def test_parallel_tabs_and_journal_failure_do_not_lose_a_paper(self):
+        from checker.store import get_control_sitting, list_attempts
+
+        status, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Две вкладки", "password": "test-pass"}
+        )
+        self.assertEqual(status, 200)
+        sid = session["student_id"]
+        cookie = self._cookie(headers, "student")
+
+        def submit(action, payload):
+            return self._request("POST", "/api/control/" + action, payload, cookie, session["csrf"])
+
+        def simultaneous(action, payload, fn):
+            barrier = threading.Barrier(2, timeout=5)
+
+            def rendezvous(*args):
+                barrier.wait()
+                return fn(*args)
+
+            with patch("app." + fn.__name__, rendezvous), ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda _: submit(action, payload), range(2)))
+            self.assertEqual([status for status, _, _ in results], [200, 200])
+            return [body for _, _, body in results]
+
+        first, second = simultaneous("start", {}, new_variant)
+        self.assertEqual(first["token"], second["token"])
+        self.assertEqual(first["tasks"], second["tasks"])
+        self.assertEqual(first["deadline"], second["deadline"])
+        payload = {"token": first["token"], "answers": {}}
+        with patch("checker.store._insert_attempt", side_effect=sqlite3.OperationalError("simulated")):
+            self.assertEqual(submit("grade", payload)[0], 503)
+        self.assertIsNone(get_control_sitting(sid)["finished_at"])
+        self.assertFalse(list_attempts(student_id=sid))
+        with patch("app.schedule_control_mail") as mail:
+            results = simultaneous("grade", payload, grade_variant)
+            self.assertEqual(results[0], results[1])
+            mail.assert_called_once()
+        self.assertTrue(get_control_sitting(sid)["finished_at"])
+        self.assertEqual(len(list_attempts(student_id=sid)), 1)
+        restarted, other = simultaneous("start", {"restart": True}, new_variant)
+        self.assertEqual(restarted["token"], other["token"])
+        self.assertNotEqual(first["token"], restarted["token"])
+        self.assertEqual(submit("grade", payload)[0], 400)
+        self.assertIsNone(get_control_sitting(sid)["finished_at"])
+        self.assertEqual(len(list_attempts(student_id=sid)), 1)
+
     def test_timer_does_not_reset_and_finish_sticks(self):
         import time
 
@@ -473,7 +526,6 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(restored["progress"]["answers"][task], "777")
 
     def test_answers_after_the_deadline_stay_as_saved(self):
-        import sqlite3
         import time
 
         status, headers, session = self._request("POST", "/api/student/register", {"student": "Опоздавший", "password": "test-pass"})

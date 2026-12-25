@@ -907,6 +907,9 @@ def _clock(started: float) -> dict:
 
 def clean_progress(payload: dict) -> dict:
     """Keep only answer text, the open task, and short code drafts."""
+    def field(value: object) -> str:
+        return str(value)[:200] if type(value) in (str, int) else ""
+
     answers_in = payload.get("answers") if isinstance(payload.get("answers"), dict) else {}
     drafts_in = payload.get("drafts") if isinstance(payload.get("drafts"), dict) else {}
     answers: dict[str, str | dict[str, str]] = {}
@@ -915,11 +918,11 @@ def clean_progress(payload: dict) -> dict:
             continue
         if isinstance(value, dict):
             answers[str(key)] = {
-                part: str(value.get(part) or "")[:200]
+                part: field(value.get(part))
                 for part in ("19", "20", "21")
             }
-        elif isinstance(value, str):
-            answers[str(key)] = value[:200]
+        elif type(value) in (str, int):
+            answers[str(key)] = field(value)
     drafts: dict[str, dict[str, str]] = {}
     for key, value in drafts_in.items():
         if key not in BY_ID or not isinstance(value, dict):
