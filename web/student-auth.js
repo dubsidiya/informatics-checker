@@ -37,6 +37,7 @@
   // Reset the whole page, including editor undo stacks, on every account change.
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
   const pendingKey = "checker-student-exit";
+  const savingKey = "checker-exit-save:";
   const originalCsrf = readCookie("student_csrf");
   const exitWarning = "Выход не подтверждён. Проверь связь и повтори выход, прежде чем передать компьютер другому ученику.";
   let closing = false;
@@ -45,6 +46,46 @@
   let sending = false;
   let reloading = false;
   let message, retry;
+  const activeSaves = new Set();
+  let wakeLogout;
+  function noteSave(id, pending) {
+    if (pending) activeSaves.add(id);
+    else activeSaves.delete(id);
+    if (!activeSaves.size) wakeLogout?.();
+  }
+
+  function announceSave(id, pending) {
+    noteSave(id, pending);
+    if (channel) channel.postMessage({ save: id, pending });
+    else if (pending) localCache.setItem(savingKey + id, "1");
+    else localCache.removeItem(savingKey + id);
+  }
+
+  function saveBeforeExit() {
+    const saves = [];
+    window.dispatchEvent(new CustomEvent("beforestudentlogout", {
+      detail: { waitUntil: operation => saves.push(operation) },
+    }));
+    if (!saves.length) return;
+    // Only the lifetime of the request crosses tabs. Work, names and session
+    // identifiers stay in the window that is saving the draft.
+    const id = Date.now() + "-" + Math.random();
+    announceSave(id, true);
+    Promise.allSettled(saves).then(() => announceSave(id, false));
+  }
+
+  async function waitForDrafts() {
+    // Let other open tabs process the exit notification. A sleeping tab or a
+    // closed window must never prevent sign-out on a shared computer.
+    await new Promise(resolve => setTimeout(resolve, 180));
+    if (!activeSaves.size) return;
+    await new Promise(resolve => {
+      const deadline = setTimeout(resolve, 8200);
+      wakeLogout = () => { clearTimeout(deadline); resolve(); };
+    });
+    wakeLogout = null;
+  }
+
   function resetPage() {
     if (reloading) return;
     reloading = true;
@@ -67,12 +108,14 @@
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (data === "pending") lockPage();
-      else resetPage();
+      else if (data === "login" || data === "logout") resetPage();
+      else if (typeof data?.save === "string") noteSave(data.save, data.pending);
     };
   } else {
     window.addEventListener("storage", event => {
       if (event.key === pendingKey && event.newValue) syncSession();
       else if (event.key === pendingKey || event.key === "checker-student-login") resetPage();
+      else if (event.key?.startsWith(savingKey)) noteSave(event.key.slice(savingKey.length), event.newValue);
     });
   }
   window.addEventListener("pageshow", (event) => {
@@ -289,6 +332,7 @@
 
   function lockPage() {
     if (closing) return;
+    if (session.ok) saveBeforeExit();
     closing = true;
     session = { ok: false, student: "", csrf: "" };
     checking?.close();
@@ -321,12 +365,6 @@
   async function logout() {
     if (sending) return;
     sending = true;
-    const saves = [];
-    if (!closing) {
-      window.dispatchEvent(new CustomEvent("beforestudentlogout", {
-        detail: { waitUntil: operation => saves.push(operation) },
-      }));
-    }
     if (!localCache.setItem(pendingKey, "1")) {
       document.cookie = `${pendingKey}=1; Path=/; SameSite=Lax`;
     }
@@ -335,7 +373,7 @@
     message.textContent = "Завершаю сеанс…";
     channel?.postMessage("pending");
     try {
-      await Promise.allSettled(saves);
+      await waitForDrafts();
       const response = await fetch("/api/student/logout", {
         method: "POST", signal: window.AbortSignal?.timeout?.(10000),
       });

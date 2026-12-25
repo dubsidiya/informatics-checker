@@ -775,6 +775,82 @@ async function checkDraftOwnership(send, site) {
   console.log("ok  pending draft separated across account changes and resolved after returning to the owner");
 }
 
+async function checkPeerLogout(send, useChannel) {
+  const site = await startServer(useChannel ? "peer" : "peer-storage");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const paper = await openTab(send, profile);
+  const playground = await openTab(send, profile);
+  if (!useChannel) {
+    for (const tab of [paper, playground]) {
+      await tab.call("Page.enable");
+      await tab.call("Page.addScriptToEvaluateOnNewDocument", {source:"window.BroadcastChannel = undefined"});
+    }
+  }
+  await paper.call("Page.bringToFront");
+  await paper.visit(site + "/control");
+  await paper.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Перемена";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-signin";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await paper.until('tokenKey && !els.start.disabled');
+  await paper.js("els.start.click()");
+  await paper.until("examLive() && tasks.length === 10");
+  await playground.visit(site + "/playground");
+  await playground.until("studentAccount.loggedIn()");
+  await paper.js(`
+    window.network = fetch;
+    window.nativeWrite = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith("control-progress:")) throw Error("quota");
+      nativeWrite.call(this, key, value);
+    };
+    window.fetch = async (url, opts) => {
+      if (url === "/api/control/progress") {
+        window.fullLength = new TextEncoder().encode(opts.body).length;
+        await new Promise(resolve => { window.release = resolve; });
+      }
+      return network(url, opts);
+    };
+    for (let i=0; i<3; i++) {
+      showTask(i);
+      editor.setValue("#" + "x".repeat(24000) + "\\nprint(18231" + i + ")");
+    }
+    const field = els.taskView.querySelector("input[name]");
+    field.value = "315";
+    field.dispatchEvent(new Event("input", { bubbles:true }));
+  `);
+  await playground.call("Page.bringToFront");
+  await playground.js(`
+    window.network = fetch;
+    window.exits = 0;
+    window.fetch = (url, opts) => {
+      if (url === "/api/student/logout") exits++;
+      return network(url, opts);
+    };
+    document.getElementById("account-logout").click();
+  `);
+  await paper.until("studentAccount.closing() && window.release");
+  assert(await paper.js('fullLength > 65536 && !document.querySelector(".CodeMirror").getClientRects().length'));
+  await pause(500);
+  assert(await playground.js('window.exits === 0 && studentAccount.closing()'));
+  await paper.js("window.release()");
+  await paper.until('!window.network && !studentAccount.closing() && !studentAccount.loggedIn() && !tokenKey');
+  await playground.until('!window.network && !studentAccount.closing() && !studentAccount.loggedIn()');
+  await paper.call("Page.bringToFront");
+  await paper.js(`
+    document.getElementById("student").value = "Перемена";
+    document.getElementById("student-password").value = "test-signin";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await paper.until("tokenKey && examLive() && tasks.length === 10");
+  assert(await paper.js('current === 2 && editor.getValue().endsWith("print(182312)") && els.taskView.querySelector("input[name]").value==="315"'));
+  for (const i of [0,1]) assert(await paper.js('showTask('+i+'); editor.getValue().endsWith("print(18231'+i+')")'));
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+  console.log("ok  peer logout waits for three programs over 64 KiB with " + (useChannel ? "BroadcastChannel" : "storage events"));
+}
+
 async function checkStudentExit(first, second, site) {
   await first.call("Page.bringToFront");
   await first.visit(site + "/#sum-two");
@@ -1686,6 +1762,8 @@ async function run() {
   await checkStudentExit(first, second, source);
   await checkDraftOwnership(send, source);
   await checkUnconfirmedSignIn(send);
+  await checkPeerLogout(send, true);
+  await checkPeerLogout(send, false);
   await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);
