@@ -1694,6 +1694,59 @@ async function checkFieldsBeforeHandIn(page) {
   console.log("ok  optional format check links to the answer and syntax line, discards late results and tolerates disconnection");
 }
 
+async function checkNetworkCompletion(send) {
+  const site = await startServer("networks");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#ege13-32");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Адреса";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('studentId && currentProblem?.id === "ege13-32" && editor && !els.run.disabled');
+  const starter = await pupil.js("getCode()");
+  assert(starter.includes("from ipaddress import ip_address, ip_network"));
+  const base = starter + "net = ip_network('192.0.2.9/29', strict=False)\n";
+  async function edit(line) {
+    const code = base + line.replace("|", "");
+    const at = base.length + line.indexOf("|");
+    await pupil.js(`editor.setValue(${JSON.stringify(code)}); editor.focus(); editor.setCursor(editor.posFromIndex(${at}))`);
+  }
+  async function key(key, code, modifiers = 0) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await pupil.call("Input.dispatchKeyEvent", { type, key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code, modifiers });
+    }
+  }
+  const suggestion = 'document.querySelector(".CodeMirror-hint-active .ide-hint-name")?.firstChild.nodeValue';
+  const marked = '!!document.querySelector(".ide-error-pin")';
+  await edit("ip = net|");
+  await pupil.call("Input.insertText", {text: "."});
+  await pupil.until(suggestion + ' === "network_address"');
+  await pause(700); // keep the menu open past the local syntax check
+  assert(!(await pupil.js(marked)));
+  await key("Escape", 27);
+  await pupil.until(marked);
+  await key(" ", 32, 2);
+  await pupil.until(suggestion + ' === "network_address"');
+  assert(!(await pupil.js(marked)));
+  await key("Enter", 13);
+  assert.equal(await pupil.js("getCode()"), base + "ip = net.network_address");
+  for (const [line, choice] of [
+    ["print(net.netw|ork_address)", "network_address"],
+    ["x = net.ho|sts()  # узлы", "hosts"],
+    ["other = ip_ne|twork(address)", "ip_network"],
+  ]) {
+    await edit(line);
+    await key(" ", 32, 2);
+    await pupil.until(suggestion + " === " + JSON.stringify(choice));
+    await key("Tab", 9);
+    assert.equal(await pupil.js("getCode()"), base + line.replace("|", ""));
+  }
+  console.log("ok  EGE 13 dot completion defers the unfinished member warning and replaces names without duplicating suffixes");
+}
+
 async function checkGradingQueue(send) {
   const site = await startServer("check-busy");
   const profile = (await send("Target.createBrowserContext")).browserContextId;
@@ -2207,6 +2260,7 @@ async function checkAssessments() {
   await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkTeacherOutput(send);
+  await checkNetworkCompletion(send);
   await checkLargeCopy(await openTab(send));
 }
 
