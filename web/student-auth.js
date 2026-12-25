@@ -185,7 +185,7 @@
       logoutBtn.textContent = "Не удалось выйти. Повторить";
       return;
     }
-    localStorage.removeItem("student");
+    localCache.removeItem("student");
     history.replaceState(null, "", location.pathname + location.search);
     channel?.postMessage("logout");
     resetPage();

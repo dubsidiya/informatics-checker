@@ -1,6 +1,30 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { analyze, complete, callAt } = require("../web/python-tools.js");
+const storage = require("node:fs").readFileSync(require.resolve("../web/storage.js"), "utf8");
+
+test("temporary storage keeps edits and deletions ahead of an older disk copy, then recovers", () => {
+  const window = {
+    localStorage: {
+      getItem: () => "old",
+      setItem() { throw Error("full"); },
+      removeItem() { throw Error("disabled"); },
+    },
+    get sessionStorage() { throw Error("disabled"); },
+  };
+  const { local, tab } = require("node:vm").runInNewContext(storage + "\n({local:localCache,tab:sessionCache})", {window});
+  assert.equal(local.setItem("a", "new"), false);
+  assert.equal(local.getItem("a"), "new");
+  assert.equal(tab.getItem("a"), null);
+  assert.equal(tab.setItem("a", "hidden"), false);
+  assert.equal(tab.getItem("a"), "hidden");
+  assert.equal(local.removeItem("a"), false);
+  assert.equal(local.getItem("a"), null);
+  window.localStorage.setItem = () => {};
+  assert.equal(local.setItem("a", "new"), true);
+  window.localStorage.getItem = () => "another tab";
+  assert.equal(local.getItem("a"), "another tab");
+});
 
 test("submitting a large control paper sends all drafts without the keepalive limit", async () => {
   const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
@@ -17,7 +41,7 @@ test("submitting a large control paper sends all drafts without the keepalive li
       return { ok: true, json: async () => ({ finished: true, results: [] }) };
     },
   };
-  const graded = await require("node:vm").runInNewContext(control + `
+  const graded = await require("node:vm").runInNewContext(storage + control + `
     function renderTask() {}
     function showScore() {}
     token = "test";
@@ -63,7 +87,8 @@ function draftPage() {
       });
     },
   };
-  const state = require("node:vm").runInNewContext(control + `
+  dom.localStorage = ctx.localStorage;
+  const state = require("node:vm").runInNewContext(storage + control + `
     token = "example";
     clockOffset = -86400000;
     tasks = [{ id: "q" }];

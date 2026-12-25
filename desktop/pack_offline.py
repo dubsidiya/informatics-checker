@@ -24,7 +24,7 @@ CHECKER = (
     "models.py",
     "mailer.py",
 )
-WEB = ("control.html", "control.js", "editor.js", "debugger.js", "debugger.css", "python-tools.js", "editor.css", "style.css", "theme.js", "student-auth.js", "favicon.svg", "icons.svg")
+WEB = ("control.html", "control.js", "editor.js", "debugger.js", "debugger.css", "python-tools.js", "editor.css", "style.css", "storage.js", "theme.js", "student-auth.js", "favicon.svg", "icons.svg")
 
 
 def main() -> None:

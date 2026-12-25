@@ -17,12 +17,16 @@ const initialCode = code.getValue();
 fetch("/api/student/me").then((response) => response.json()).then((me) => {
   if (!me.ok || !me.student_id) return;
   const key = `student:${me.student_id}:playground`;
-  const saved = localStorage.getItem(key);
+  const saved = localCache.getItem(key);
   if (saved && code.getValue() === initialCode) {
     code.setValue(saved);
     code.clearHistory();
   }
-  code.on("change", () => localStorage.setItem(key, code.getValue()));
+  function save() {
+    document.getElementById("draft-warning").hidden = localCache.setItem(key, code.getValue());
+  }
+  if (code.getValue() !== initialCode && code.getValue() !== saved) save();
+  code.on("change", save);
 }).catch(() => { /* An offline editor still works without autosave. */ });
 
 upload.addEventListener("change", () => {

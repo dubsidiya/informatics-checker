@@ -13,6 +13,7 @@ const els = {
   mistakeGuide: document.getElementById("mistake-guide"),
   readHelp: document.getElementById("read-help"),
   code: document.getElementById("code"),
+  draftWarning: document.getElementById("draft-warning"),
   run: document.getElementById("run"),
   showResult: document.getElementById("show-result"),
   result: document.getElementById("result"),
@@ -150,7 +151,7 @@ function codeKey(id, owner = studentId) {
 }
 
 function loadSavedCode(id) {
-  return studentId ? localStorage.getItem(codeKey(id)) : guestDrafts.get(id);
+  return studentId ? localCache.getItem(codeKey(id)) : guestDrafts.get(id);
 }
 
 function getCode() {
@@ -172,8 +173,11 @@ function persistCode() {
   if (!studentId) {
     if (reset) guestDrafts.delete(currentId);
     else guestDrafts.set(currentId, code);
-  } else if (reset) localStorage.removeItem(codeKey(currentId));
-  else localStorage.setItem(codeKey(currentId), code);
+  } else {
+    const key = codeKey(currentId);
+    const saved = reset ? localCache.removeItem(key) : localCache.setItem(key, code);
+    els.draftWarning.hidden = saved || reset;
+  }
 }
 
 // Only the tab where the student signed in can offer to keep guest edits.
@@ -181,12 +185,16 @@ window.addEventListener("studentlogin", ({ detail: owner }) => {
   if (studentId || !owner || examMode) return;
   persistCode();
   if (!guestDrafts.size || !confirm("Сохранить черновики из этой вкладки в твоём профиле на этом компьютере?")) return;
+  const unsaved = {};
   for (const [id, code] of guestDrafts) {
     const key = codeKey(id, owner);
-    const old = localStorage.getItem(key);
+    const old = localCache.getItem(key);
     if (!old || old === code || confirm(`Заменить сохранённое решение задачи «${id}» новым черновиком?`)) {
-      localStorage.setItem(key, code);
+      if (!localCache.setItem(key, code)) unsaved[id] = code;
     }
+  }
+  if (Object.keys(unsaved).length && confirm("Браузер не смог сохранить черновики. Скачать их файлом перед входом?")) {
+    downloadProgress({ drafts: unsaved }, "drafts");
   }
 });
 
@@ -265,7 +273,7 @@ function forgetStaleResult() {
   if (!currentId || currentProblem?.id !== currentId) return;
   const saved = loadResult(currentId);
   if (!saved || resultMatchesCode(saved)) return;
-  localStorage.removeItem(resultKey(currentId));
+  localCache.removeItem(resultKey(currentId));
   if (els.result && !els.result.classList.contains("hidden")) {
     setResultOpen(false);
     els.result.innerHTML = "";
@@ -276,7 +284,7 @@ function saveResult(id, data) {
   try {
     // Keep the last check after a reload, but only for the code that was graded.
     const payload = Object.assign({}, data, { codeStamp: codeStamp(getCode()) });
-    localStorage.setItem(resultKey(id), JSON.stringify(payload));
+    localCache.setItem(resultKey(id), JSON.stringify(payload));
   } catch {
     /* quota */
   }
@@ -285,7 +293,7 @@ function saveResult(id, data) {
 function loadResult(id) {
   if (!studentId) return null;
   try {
-    return JSON.parse(localStorage.getItem(resultKey(id)) || "null");
+    return JSON.parse(localCache.getItem(resultKey(id)) || "null");
   } catch {
     return null;
   }
@@ -351,6 +359,10 @@ function exportMyProgress() {
     problems: problemStats,
     drafts,
   };
+  downloadProgress(payload, name);
+}
+
+function downloadProgress(payload, name) {
   const body = JSON.stringify(payload, null, 2);
   const blob = new Blob([body], { type: "application/json; charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -440,7 +452,7 @@ function renderCoach(topic) {
 
 function renderOnboard() {
   if (!els.onboard) return;
-  const seen = localStorage.getItem("onboard") === "1";
+  const seen = localCache.getItem("onboard") === "1";
   els.onboard.classList.toggle("hidden", seen || examMode || Boolean(studentId));
 }
 
@@ -761,7 +773,7 @@ async function boot() {
   markNameState();
   renderOnboard();
   if (!examMode) {
-    const savedTopic = studentId && localStorage.getItem(workspaceKey() + ":topic");
+    const savedTopic = studentId && localCache.getItem(workspaceKey() + ":topic");
     if (savedTopic === "все" || problems.some((item) => item.topic === savedTopic)) {
       topicFilter = savedTopic;
     }
@@ -771,7 +783,7 @@ async function boot() {
   renderCoach(examMode ? examTopic : topicFilter);
   const hash = decodeURIComponent(location.hash.slice(1));
   const fromHash = examMode ? hash : aliases.get(hash) || hash;
-  const savedTask = studentId && localStorage.getItem(workspaceKey() + ":task") || "";
+  const savedTask = studentId && localCache.getItem(workspaceKey() + ":task") || "";
   let start = canOpenLink(fromHash)
     ? fromHash
     : (!examMode && problems.some(item => item.id === savedTask) ? savedTask : filteredProblems()[0]?.id || problems[0]?.id);
@@ -867,6 +879,7 @@ async function openProblem(id, updateHash) {
   const gen = ++openGen;
   currentId = id;
   currentProblem = null;
+  els.draftWarning.hidden = true;
   els.coach?.classList.add("hidden");
   els.readHelp?.classList.add("hidden");
   if (els.mistakeGuide) els.mistakeGuide.hidden = true;
@@ -875,7 +888,7 @@ async function openProblem(id, updateHash) {
   els.run.disabled = true;
   els.run.textContent = "Проверить";
   setCode("");
-  if (studentId && !examMode && id) localStorage.setItem(workspaceKey() + ":task", id);
+  if (studentId && !examMode && id) localCache.setItem(workspaceKey() + ":task", id);
   lastCheck = null;
   tutorReviewReady = false;
   if (updateHash) {
@@ -988,7 +1001,7 @@ async function openProblem(id, updateHash) {
     els.run.disabled = examComplete();
     const previous = !examMode && !assistAllowed() ? null : loadResult(id);
     if (previous && !resultMatchesCode(previous)) {
-      localStorage.removeItem(resultKey(id));
+      localCache.removeItem(resultKey(id));
     } else if (previous) {
       if (previous.status === "solution_viewed" && previous.solution) {
         renderSolution(previous.solution, { scroll: false });
@@ -1068,7 +1081,7 @@ async function check() {
         examSkip = new Set(data.exam.skipped_ids);
         if (data.exam.status === "done") assessmentChannel?.postMessage(studentId);
       }
-      localStorage.removeItem(ladderKey());
+      localCache.removeItem(ladderKey());
       renderList();
       renderProgress();
     } else {
@@ -1276,12 +1289,12 @@ function sameErrorTries(data) {
   const sig = (data.explanation && data.explanation.headline) || data.message || "";
   let prev = {};
   try {
-    prev = JSON.parse(localStorage.getItem(ladderKey()) || "{}");
+    prev = JSON.parse(localCache.getItem(ladderKey()) || "{}");
   } catch {
     prev = {};
   }
   const tries = prev.sig === sig ? (Number(prev.tries) || 0) + 1 : 1;
-  localStorage.setItem(ladderKey(), JSON.stringify({ sig, tries }));
+  localCache.setItem(ladderKey(), JSON.stringify({ sig, tries }));
   return tries;
 }
 
@@ -1649,7 +1662,7 @@ els.topics.addEventListener("change", () => {
   topicFilter = els.topics.value;
   searchQuery = "";
   els.search.value = "";
-  if (studentId && !examMode) localStorage.setItem(workspaceKey() + ":topic", topicFilter);
+  if (studentId && !examMode) localCache.setItem(workspaceKey() + ":topic", topicFilter);
   renderChips();
   renderList();
   renderCoach(topicFilter);
@@ -1865,7 +1878,7 @@ if (els.examExit) els.examExit.addEventListener("click", stopExam);
 if (els.examSkip) els.examSkip.addEventListener("click", skipExamTask);
 if (els.onboardOk) {
   els.onboardOk.addEventListener("click", () => {
-    localStorage.setItem("onboard", "1");
+    localCache.setItem("onboard", "1");
     renderOnboard();
   });
 }
@@ -1898,7 +1911,7 @@ function tutorHistoryKey(id) {
 
 function loadTutorHistory(id) {
   try {
-    const raw = sessionStorage.getItem(tutorHistoryKey(id));
+    const raw = sessionCache.getItem(tutorHistoryKey(id));
     const data = raw ? JSON.parse(raw) : [];
     return Array.isArray(data) ? data : [];
   } catch {
@@ -1907,7 +1920,7 @@ function loadTutorHistory(id) {
 }
 
 function saveTutorHistory(id, items) {
-  sessionStorage.setItem(tutorHistoryKey(id), JSON.stringify(items.slice(-24)));
+  sessionCache.setItem(tutorHistoryKey(id), JSON.stringify(items.slice(-24)));
 }
 
 function renderSafeMarkdown(text) {
@@ -2188,7 +2201,7 @@ function ideaKey(id) {
 async function loadIdeaSteps(id) {
   const gen = openGen;
   ideaStepsCache = [];
-  ideaShown = Number(sessionStorage.getItem(ideaKey(id)) || 0) || 0;
+  ideaShown = Number(sessionCache.getItem(ideaKey(id)) || 0) || 0;
   renderIdeaSteps();
   if (!assistAllowed() || !id) return;
   const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
@@ -2244,7 +2257,7 @@ function revealIdeaStep() {
     return;
   }
   ideaShown = Math.min(ideaStepsCache.length, ideaShown + 1);
-  sessionStorage.setItem(ideaKey(currentId), String(ideaShown));
+  sessionCache.setItem(ideaKey(currentId), String(ideaShown));
   renderIdeaSteps();
 }
 

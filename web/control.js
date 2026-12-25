@@ -86,7 +86,7 @@ function progressStorageKey() {
 
 function loadDrafts() {
   try {
-    const stored = JSON.parse(localStorage.getItem(draftStorageKey()) || "{}");
+    const stored = JSON.parse(localCache.getItem(draftStorageKey()) || "{}");
     return stored && typeof stored === "object" ? stored : {};
   } catch (error) {
     return {};
@@ -94,25 +94,15 @@ function loadDrafts() {
 }
 
 function storedToken() {
-  try { return localStorage.getItem(tokenKey) || ""; } catch { return ""; }
+  return localCache.getItem(tokenKey) || "";
 }
 
 function loadAnswers() {
   try {
-    const stored = JSON.parse(localStorage.getItem(answerStorageKey()) || "{}");
+    const stored = JSON.parse(localCache.getItem(answerStorageKey()) || "{}");
     return stored && typeof stored === "object" ? stored : {};
   } catch (error) {
     return {};
-  }
-}
-
-function writeLocal(key, value) {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -140,7 +130,7 @@ function resetProgress() {
 
 function loadProgressBlob() {
   try {
-    const stored = JSON.parse(localStorage.getItem(progressStorageKey()) || "null");
+    const stored = JSON.parse(localCache.getItem(progressStorageKey()) || "null");
     if (stored && typeof stored === "object") return stored;
   } catch (error) {
     /* keep the empty draft */
@@ -233,7 +223,7 @@ function persistProgress() {
   if (!token || locked || finished) return;
   lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
   pendingProgress = snapshotProgress();
-  savedLocally = writeLocal(progressStorageKey(), JSON.stringify(pendingProgress));
+  savedLocally = localCache.setItem(progressStorageKey(), JSON.stringify(pendingProgress));
   if (els.retrySave.hidden) draftStatus("Сохраняю…");
   else if (!savedLocally) draftStatus("Не удалось сохранить. Не закрывай вкладку.", true, true);
   scheduleProgress(2000);
@@ -465,7 +455,7 @@ function showVariant(data) {
     finished = false;
     locked = false;
   }
-  writeLocal(tokenKey, token);
+  localCache.setItem(tokenKey, token);
   assessmentChannel?.postMessage(window.studentAccount.session().student_id);
   els.paper.classList.remove("hidden");
   document.body.classList.add("paper-open");
@@ -506,7 +496,7 @@ async function loadVariant(fresh, restart) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (!fresh && response.status === 400) writeLocal(tokenKey, null);
+      if (!fresh && response.status === 400) localCache.removeItem(tokenKey);
       setStatus(data.detail || "Не удалось собрать вариант.");
       return;
     }

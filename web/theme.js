@@ -8,7 +8,7 @@
   }
 
   function applied() {
-    const saved = localStorage.getItem(KEY);
+    const saved = localCache.getItem(KEY);
     if (saved === "dark" || saved === "light") return saved;
     return currentSystem();
   }
@@ -16,7 +16,7 @@
   function render() {
     const mode = applied();
     // Keep [data-theme] only for explicit choices; unset => fall back to media query.
-    const saved = localStorage.getItem(KEY);
+    const saved = localCache.getItem(KEY);
     if (saved === "dark" || saved === "light") {
       root.setAttribute("data-theme", saved);
     } else {
@@ -30,7 +30,7 @@
 
   function toggle() {
     const next = applied() === "dark" ? "light" : "dark";
-    localStorage.setItem(KEY, next);
+    localCache.setItem(KEY, next);
     render();
   }
 
@@ -42,7 +42,7 @@
     if (window.matchMedia) {
       const mq = window.matchMedia("(prefers-color-scheme: dark)");
       const handler = () => {
-        if (!localStorage.getItem(KEY)) render();
+        if (!localCache.getItem(KEY)) render();
       };
       if (mq.addEventListener) mq.addEventListener("change", handler);
       else if (mq.addListener) mq.addListener(handler);
