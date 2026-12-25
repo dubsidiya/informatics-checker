@@ -877,11 +877,56 @@ function showStudent(name, studentId) {
   `;
 }
 
+// A game has one program for three answers. The first row can be correct
+// even when the teacher needs the program to discuss the second or third.
+function controlReviewGroups(review) {
+  const groups = [];
+  const games = new Map();
+  for (const row of review) {
+    if (!row || typeof row !== "object") continue;
+    const shared = row.part && row.id;
+    let group = shared && games.get(row.id);
+    if (!group) {
+      const title = String(row.title || "");
+      group = {
+        title: shared ? title.replace(/ · Задание (19|20|21)$/, "") : title,
+        topic: row.topic || "", rows: [], ok: true,
+      };
+      groups.push(group);
+      if (shared) games.set(row.id, group);
+    }
+    group.rows.push(row);
+    if (!row.ok) group.ok = false;
+    if (typeof row.code === "string" && !group.code) group.code = row.code;
+  }
+  return groups;
+}
+
+function controlReviewHtml(group) {
+  const title = escapeHtml(group.title);
+  const code = group.code === undefined ? "" : group.code.trim()
+    ? `<pre class="snippet control-code" data-title="${title}">${escapeHtml(group.code)}</pre>`
+    : `<p class="muted">В редакторе кода не было.</p>`;
+  const lines = group.rows.map(entry => {
+    const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
+    const right = entry.expected
+      ? ` · <span class="control-right">верный ответ — ${escapeHtml(entry.expected)}</span>`
+      : "";
+    const part = entry.part ? `№ ${escapeHtml(entry.part)} · ` : "";
+    const answer = String(entry.answer ?? "").trim() || "пусто";
+    return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}ответ ученика — ${escapeHtml(answer)}${right} · ${mark}</p>`;
+  }).join("");
+  return `<li class="${group.ok ? "ok" : "bad"}">
+    <b>${escapeHtml(group.topic)} · ${title}</b>${lines}${code}
+  </li>`;
+}
+
 async function openAttempt(student, problemId, attemptId, studentId) {
   const requested = { student, problemId, attemptId, studentId };
   openCell = requested;
   openStudent = "";
   openStudentId = "";
+  attemptBox.classList.remove("only-wrong");
   openDrawer();
   attemptBox.innerHTML = `<div class="teacher-drawer-head"><h2>Попытка</h2><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button></div><p class="muted">Загружаю попытку…</p>`;
   try {
@@ -907,27 +952,12 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         review = [];
       }
     }
-    const wrongCount = review.filter((entry) => !entry.ok).length;
-    const onlyWrong = isControl && wrongCount > 0 && wrongCount < review.length
-      ? `<button type="button" class="ghost-btn" data-only-wrong="1">Только ошибки · ${wrongCount}</button>`
+    const groups = controlReviewGroups(review);
+    const wrongCount = groups.filter(group => !group.ok).length;
+    const onlyWrong = wrongCount && groups.some(group => group.rows.some(row => row.ok))
+      ? `<button type="button" class="ghost-btn" data-only-wrong="1" aria-pressed="false">Только ошибки · ${wrongCount}</button>`
       : "";
-    const answersHtml = review.map((entry) => {
-      const code = Object.prototype.hasOwnProperty.call(entry, "code")
-        ? (String(entry.code || "").trim()
-          ? `<pre class="snippet control-code" data-title="${escapeHtml(entry.title || "")}">${escapeHtml(entry.code)}</pre>`
-          : `<p class="muted">В редакторе кода не было.</p>`)
-        : "";
-      const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
-      const right = entry.expected
-        ? ` · <span class="control-right">верный: ${escapeHtml(entry.expected)}</span>`
-        : "";
-      return `
-      <li class="${entry.ok ? "ok" : "bad"}">
-        <b>${escapeHtml(entry.topic || "")} · ${escapeHtml(entry.title || "")}</b>
-        <p>ученик: ${escapeHtml(entry.answer || "пусто")}${right} · ${mark}</p>
-        ${code}
-      </li>`;
-    }).join("");
+    const answersHtml = groups.map(controlReviewHtml).join("");
     const currentId = String(item.id);
     const historyHtml = (history || []).filter((entry) => inPeriod(entry.ts)).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
@@ -1169,14 +1199,23 @@ attemptBox.addEventListener("click", async (event) => {
     if (!onlyWrong.dataset.label) onlyWrong.dataset.label = onlyWrong.textContent;
     const on = attemptBox.classList.toggle("only-wrong");
     onlyWrong.textContent = on ? "Показать все ответы" : onlyWrong.dataset.label;
+    onlyWrong.setAttribute("aria-pressed", String(on));
+    const copy = attemptBox.querySelector("[data-copy-code]");
+    copy.textContent = on ? "Копировать код задач с ошибками" : "Копировать код";
+    copy.disabled = !attemptBox.querySelector(on ? "li.bad .control-code" : ".control-code");
     return;
   }
   if (event.target.closest("[data-copy-code]")) {
     const code = document.getElementById("attempt-code");
-    const blocks = [...attemptBox.querySelectorAll(".control-code")];
+    const selector = attemptBox.classList.contains("only-wrong") ? "li.bad .control-code" : ".control-code";
+    const blocks = [...attemptBox.querySelectorAll(selector)];
     const text = code
       ? code.textContent
       : blocks.map((block) => `# ${block.dataset.title || "Задача"}\n${block.textContent}`).join("\n\n");
+    if (!text) {
+      event.target.textContent = "Нет кода для копирования";
+      return;
+    }
     try {
       await navigator.clipboard.writeText(text || "");
       event.target.textContent = "Скопировано";

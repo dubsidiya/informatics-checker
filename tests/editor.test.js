@@ -175,6 +175,33 @@ test("restored local edits keep their timestamp and a stale save stops retrying"
   assert.equal(page.timers.size, 0);
 });
 
+test("the teacher sees the shared game code for a mistake in question 20", () => {
+  const teacher = require("node:fs").readFileSync(require.resolve("../web/teacher.js"), "utf8");
+  const dom = {
+    addEventListener() {}, getElementById() { return this; }, querySelector() { return this; },
+    querySelectorAll: () => [],
+  };
+  const ctx = { document: dom, window: dom };
+  require("node:vm").runInNewContext(teacher + "\nfunction boot() {}", ctx);
+  const groups = ctx.controlReviewGroups([
+    { id: "g1", title: "Игра · Задание 19", part: "19", code: "print(19)", ok: true },
+    { id: "g1", title: "Игра · Задание 20", part: "20", answer: "<20>", ok: false },
+    { id: "g1", title: "Игра · Задание 21", part: "21", ok: true },
+    { id: "g2", part: "19", answer: 0, ok: true, code: "print(22)" },
+    { title: "Ранняя запись", ok: false },
+  ]);
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].ok, false);
+  assert.equal(groups[0].title, "Игра");
+  assert.equal(groups[1].ok, true);
+  const html = ctx.controlReviewHtml(groups[0]);
+  assert.match(html, /class="bad"/);
+  assert.match(html, /control-answer bad">№ 20/);
+  assert.match(html, /&lt;20&gt;/);
+  assert.equal(html.split("print(19)").length, 2);
+  assert.match(ctx.controlReviewHtml(groups[1]), /ученика — 0/);
+});
+
 test("table starter and reading help use the same delimiter, file and cell type", () => {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };

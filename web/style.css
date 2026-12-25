@@ -701,7 +701,9 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .control-review li { padding: 8px 10px; border-radius: 10px; background: var(--surface-soft); font-weight: 500; }
 .control-review li p { margin: 4px 0 0; font-weight: 600; }
 .control-review .control-right { color: var(--ok); }
-.only-wrong .control-review li.ok { display: none; }
+.control-review .control-answer.ok { color: var(--ok); }
+.control-review .control-answer { overflow-wrap: anywhere; }
+.only-wrong .control-review :is(li, .control-answer).ok { display: none; }
 .example-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
 .example-tools button { font-size: 12px; }
 .control-tools { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin: 0 0 8px; }
@@ -709,8 +711,6 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .control-review .snippet { margin: 8px 0 0; max-height: 280px; white-space: pre-wrap; font-weight: 400; }
 .classroom-card ul { margin: 0; padding-left: 18px; }
 .classroom-card li { margin: 4px 0; }
-.import-link { cursor: pointer; }
-.import-link input { display: none; }
 #import-note { margin: 8px 0 0; }
 @media (max-width: 900px) {
   .classroom-strip { grid-template-columns: 1fr; }
