@@ -879,6 +879,54 @@ async function checkPractice(send, site) {
   console.log("ok  out-of-tab assessment locks help without a tutor request and preserves edits");
 }
 
+async function checkFieldsBeforeHandIn(page) {
+  await page.js(`
+    window.gameIndex = tasks.findIndex(t => t.parts);
+    showTask(gameIndex);
+    editor.setValue("# строка 1\\nreturn 2");
+    const fill = (part, value) => {
+      const field = els.taskView.querySelector('[data-part="' + part + '"]');
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    fill("19", "0");
+    fill("20", "9 1");
+    els.checkFields.click();
+  `);
+  await page.until('els.fieldItems.textContent.includes("строка 2") && !els.checkFields.disabled');
+  assert(await page.js('examLive() && !locked && els.fieldItems.textContent.includes("по возрастанию")'));
+  assert(await page.js('els.switcher.querySelector("[aria-pressed=true]").title.includes("2 из 3") && !!els.fieldItems.querySelector(".unanswered button")'));
+  await page.js('[...els.fieldItems.querySelectorAll("button")].find(b => b.textContent.includes("строка 2")).click()');
+  assert(await page.js('current === gameIndex && editor.getCursor().line === 1 && editor.hasFocus() && els.fieldReview.hidden'));
+  await page.js('editor.setValue("print(1)"); els.checkFields.click()');
+  await page.until('els.fieldItems.textContent.includes("по возрастанию") && !els.checkFields.disabled');
+  await page.js('[...els.fieldItems.querySelectorAll("button")].find(b => b.textContent.includes("по возрастанию")).click()');
+  assert(await page.js('document.activeElement?.dataset.part === "20" && document.activeElement.value === "9 1"'));
+  await page.js(`
+    window.savedFetch = fetch;
+    window.fetch = async (url, opts) => {
+      const response = await savedFetch(url, opts);
+      if (url === "/api/control/validate") {
+        window.delayedValidation = opts.signal;
+        await new Promise(resolve => window.finishValidation = resolve);
+      }
+      return response;
+    };
+    els.checkFields.click();
+  `);
+  await page.until('typeof finishValidation === "function"');
+  await page.js('editor.setValue("print(23)"); window.fetch = savedFetch; finishValidation()');
+  assert(await page.js('delayedValidation.aborted && els.fieldReview.hidden && !els.fieldItems.textContent'));
+  await page.js(`
+    window.fetch = (url, opts) => url === "/api/control/validate" ? Promise.reject(Error("offline")) : savedFetch(url, opts);
+    els.checkFields.click();
+  `);
+  await page.until('els.fieldNote.textContent.includes("Проверь связь") && !els.checkFields.disabled');
+  assert(await page.js('examLive() && !locked && !els.handIn.disabled && editor.getValue() === "print(23)"'));
+  await page.js('window.fetch = savedFetch; document.getElementById("close-review").click()');
+  console.log("ok  optional format check links to the answer and syntax line, discards late results and tolerates disconnection");
+}
+
 async function checkConcurrentHandIn(send, site) {
   const profile = (await send("Target.createBrowserContext")).browserContextId;
   const first = await openTab(send, profile);
@@ -892,6 +940,7 @@ async function checkConcurrentHandIn(send, site) {
   await first.until('tokenKey && !els.start.disabled');
   await first.js('els.start.click()');
   await first.until('examLive() && tasks.length === 10');
+  await checkFieldsBeforeHandIn(first);
   const second = await openTab(send, profile);
   await second.visit(site + "/control");
   await second.until('examLive() && tasks.length === 10');

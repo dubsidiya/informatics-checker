@@ -1595,7 +1595,30 @@ summary { cursor: pointer; }
 .control-switch-row { padding: 14px 18px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; }
 .control-tab[aria-pressed=true]:not(.is-wrong,.is-right) { background: var(--accent); color: white; border-color: var(--accent); }
 .control-tab.is-filled { box-shadow: inset 0 -4px 0 #72b89d; }
+.control-tab.is-partial { position: relative; }
+.control-tab.is-partial::after {
+  content: ""; position: absolute; inset: auto 32% 3px; height: 3px;
+  background: currentColor; opacity: .8; border-radius: 2px;
+}
 .control-status-side { flex-direction: row; align-items: center; gap: 20px; }
+.field-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.field-heading h2 { margin: 0; font-size: 19px; }
+.field-review > p { margin: 8px 0 0; }
+.field-items { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 12px 24px; }
+.field-items:not(:empty) { margin-top: 16px; }
+.field-items > div { border-top: 1px solid var(--line); display: grid; align-content: start; padding-top: 10px; }
+.field-items strong { font-size: 14px; }
+.field-items button {
+  background: none; border: 0; border-radius: 3px; color: var(--info);
+  cursor: pointer; padding: 6px 0; font: 500 14px/1.45 var(--sans); text-align: left;
+}
+.field-items button:hover { text-decoration: underline; }
+.field-items .unanswered {
+  display: flex; grid-column: 1/-1; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.unanswered strong { margin-right: 4px; }
+.unanswered button { min-width: 38px; min-height: 38px; border: 1px solid var(--line); border-radius: 7px; text-align: center; }
+.unanswered button:hover { border-color: var(--info); text-decoration: none; }
 .control-save { display: flex; flex: 1 1 225px; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
 .control-save .warn { color: var(--warn); }
 .control-save button { padding: 7px 10px; font-size: inherit; }
@@ -1697,7 +1720,7 @@ summary { cursor: pointer; }
   .teacher-tab[aria-selected=true] { box-shadow: none; background: var(--info-bg); border-radius: 9px; }
   .classroom-strip, .control-stage { grid-template-columns: minmax(0,1fr); }
   .control-switch-row { justify-content: center; }
-  .control-status-side { width: 100%; justify-content: space-between; }
+  .control-status-side { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .control-switch { width: 100%; display: grid; grid-template-columns: repeat(10,minmax(0,1fr)); }
   .control-tab { width: 100%; }
 }
@@ -1743,6 +1766,7 @@ summary { cursor: pointer; }
   .control-switch { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; }
   .control-tab { height: 38px; }
   .control-switch-row { padding: 12px; }
+  #check-fields { order: 1; width: 100%; min-height: 40px; }
   .control-save { flex-basis: 100%; }
   .control-nav-row > button, .control-actions > button { flex: 1 1 auto; }
   #hand-in { width: 100%; }

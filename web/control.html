@@ -8,7 +8,7 @@
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/storage.js?v=20261225access"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225draft">
+  <link rel="stylesheet" href="/static/style.css?v=20261225fields">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -87,9 +87,18 @@
           <nav id="task-switch" class="control-switch" aria-label="Задачи варианта"></nav>
           <div class="control-status-side">
             <p id="filled" class="control-filled" aria-live="polite"></p>
+            <button type="button" class="ghost-link" id="check-fields" aria-controls="field-review" aria-expanded="false">Проверить заполнение</button>
             <p id="clock" class="control-clock" role="timer" aria-label="Оставшееся время">04:00:00</p>
           </div>
         </div>
+        <section id="field-review" class="panel field-review" aria-labelledby="field-heading" hidden>
+          <div class="field-heading">
+            <h2 id="field-heading">Перед сдачей</h2>
+            <button type="button" id="close-review" class="ghost-link">Закрыть</button>
+          </div>
+          <p id="field-note" class="muted" role="status"></p>
+          <div id="field-items" class="field-items"></div>
+        </section>
         <div class="control-stage">
           <section id="task-view" class="panel control-task"></section>
           <section class="panel control-lab">
@@ -154,6 +163,6 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261225paper"></script>
   <script src="/static/editor.js?v=20261225paper"></script>
-  <script src="/static/control.js?v=20261225sync"></script>
+  <script src="/static/control.js?v=20261225fields"></script>
 </body>
 </html>

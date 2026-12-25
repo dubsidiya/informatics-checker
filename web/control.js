@@ -4,6 +4,10 @@ const els = {
   status: document.getElementById("status"),
   clock: document.getElementById("clock"),
   filled: document.getElementById("filled"),
+  checkFields: document.getElementById("check-fields"),
+  fieldReview: document.getElementById("field-review"),
+  fieldNote: document.getElementById("field-note"),
+  fieldItems: document.getElementById("field-items"),
   draftStatus: document.getElementById("draft-status"),
   retrySave: document.getElementById("retry-save"),
   codeLimit: document.getElementById("code-limit"),
@@ -114,6 +118,7 @@ let sendingProgress = null;
 let lastEditAt = 0;
 let savedLocally = false;
 let gradeUnconfirmed = false;
+let fieldCheck = null;
 
 function draftStatus(message, warning = false, retry = false) {
   if (els.draftStatus.textContent !== message) els.draftStatus.textContent = message;
@@ -122,6 +127,7 @@ function draftStatus(message, warning = false, retry = false) {
 }
 
 function resetProgress() {
+  clearFieldCheck();
   clearTimeout(progressTimer);
   progressTimer = pendingProgress = sendingProgress = null;
   lastEditAt = 0;
@@ -225,6 +231,7 @@ async function sendProgress(keepalive = false) {
 
 function persistProgress() {
   if (!token || locked || finished) return;
+  clearFieldCheck();
   lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
   pendingProgress = snapshotProgress();
   savedLocally = localCache.setItem(progressStorageKey(), JSON.stringify(pendingProgress));
@@ -375,27 +382,137 @@ function answerFilled(task) {
   const value = answers[task.id];
   if (Array.isArray(task.parts) && task.parts.length) {
     if (!value || typeof value !== "object") return false;
-    return task.parts.every((part) => String(value[part.key] || "").trim());
+    return task.parts.every((part) => String(value[part.key] ?? "").trim());
   }
-  return String(value || "").trim().length > 0;
+  return String(value ?? "").trim().length > 0;
 }
 
 function filledCount() {
   return tasks.filter(answerFilled).length;
 }
 
+function clearFieldCheck() {
+  if (!fieldCheck) return;
+  fieldCheck.abort();
+  fieldCheck = null;
+  els.fieldReview.hidden = true;
+  els.fieldItems.replaceChildren();
+  els.checkFields.disabled = false;
+  els.checkFields.setAttribute("aria-expanded", "false");
+}
+
+function goToIssue(index, issue) {
+  if (locked || finished) return;
+  clearFieldCheck();
+  showTask(index);
+  if (issue.field === "code") {
+    editor.getWrapperElement().scrollIntoView({ block: "center" });
+    editor.focus();
+    if (issue.line) editor.setCursor(Math.max(0, issue.line - 1), 0);
+    return;
+  }
+  const field = [...els.taskView.querySelectorAll("input[name]")].find(input =>
+    (input.dataset.part || "value") === issue.field);
+  field?.focus();
+  field?.scrollIntoView({ block: "center" });
+}
+
+function showFieldIssues(issues) {
+  const reasons = {
+    empty: "Заполни ответ", integer: "Нужно одно целое число", pair: "Нужны два целых числа",
+    order: "Укажи числа по возрастанию", missing: "Добавь код решения", syntax: "Ошибка синтаксиса",
+  };
+  els.fieldNote.textContent = issues.length
+    ? "Выбери замечание, чтобы перейти к полю или коду. Правильность ответов проверяется при сдаче."
+    : "Поля заполнены, синтаксических ошибок не найдено. Правильность ответов проверяется при сдаче.";
+  const blank = document.createElement("div");
+  blank.className = "unanswered";
+  const caption = document.createElement("strong");
+  caption.textContent = "Без ответа";
+  blank.append(caption);
+  tasks.forEach((task, index) => {
+    const items = issues.filter(issue => issue.id === task.id);
+    if (!items.length) return;
+    if (items.length === (task.parts?.length || 1) && items.every(i => i.reason === "empty")) {
+      const link = document.createElement("button");
+      link.type = "button";
+      link.textContent = index + 1;
+      link.setAttribute("aria-label", `Задача ${index + 1} без ответа`);
+      link.onclick = () => goToIssue(index, items[0]);
+      blank.append(link);
+      return;
+    }
+    const group = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = `Задача ${index + 1}`;
+    group.append(title);
+    for (const issue of items) {
+      const link = document.createElement("button");
+      link.type = "button";
+      const part = task.parts?.find(item => item.key === issue.field);
+      const prefix = part ? `№ ${part.key} · ` : "";
+      const line = issue.line ? ` · строка ${issue.line}` : "";
+      link.textContent = prefix + reasons[issue.reason] + line;
+      link.setAttribute("aria-label", title.textContent + ". " + link.textContent);
+      link.onclick = () => goToIssue(index, issue);
+      group.append(link);
+    }
+    els.fieldItems.append(group);
+  });
+  if (blank.childElementCount > 1) els.fieldItems.append(blank);
+}
+
+async function checkFields() {
+  if (locked || finished || !token) return;
+  clearFieldCheck();
+  const check = fieldCheck = new AbortController();
+  els.checkFields.disabled = true;
+  els.checkFields.setAttribute("aria-expanded", "true");
+  els.fieldReview.hidden = false;
+  els.fieldNote.textContent = "Проверяю заполнение полей и синтаксис Python…";
+  const timeout = setTimeout(() => check.abort(), 12000);
+  try {
+    const response = await fetch("/api/control/validate", {
+      method: "POST", headers: headers(), signal: check.signal,
+      body: JSON.stringify({ token, ...snapshotProgress() }),
+    });
+    const data = await response.json();
+    if (fieldCheck !== check) return;
+    if (!response.ok || !Array.isArray(data?.issues)) {
+      els.fieldNote.textContent = data?.detail || "Не удалось проверить поля. Повтори попытку.";
+      return;
+    }
+    showFieldIssues(data.issues);
+  } catch {
+    if (fieldCheck === check) els.fieldNote.textContent = "Не удалось проверить поля. Проверь связь и повтори попытку.";
+  } finally {
+    clearTimeout(timeout);
+    if (fieldCheck === check) els.checkFields.disabled = false;
+  }
+}
+
+els.checkFields.addEventListener("click", checkFields);
+document.getElementById("close-review").addEventListener("click", () => {
+  clearFieldCheck();
+  els.checkFields.focus();
+});
+
 function renderTabs() {
   els.switcher.innerHTML = tasks.map((task, index) => {
     const mark = marks[task.id];
     const filled = !mark && answerFilled(task);
-    const state = mark && mark.ok === true ? "is-right" : mark && mark.ok === false ? "is-wrong" : (filled ? "is-filled" : "");
-    const note = mark && mark.ok === true ? "верно" : mark && mark.ok === false ? "неверно" : (filled ? "ответ есть" : "ответ пуст");
-    return `<button type="button" class="control-tab ${state}" data-index="${index}" aria-pressed="${index === current}" aria-label="Задача ${index + 1}, ${note}. ${escapeHtml(task.title)}">${index + 1}</button>`;
+    const partial = !mark && !filled && task.parts?.filter(part => String(answers[task.id]?.[part.key] ?? "").trim()).length;
+    const state = mark ? (mark.ok ? "is-right" : "is-wrong") : filled ? "is-filled" : partial ? "is-partial" : "";
+    const note = mark ? (mark.ok ? "верно" : "не засчитано") : filled ? "ответ есть"
+      : partial ? `заполнено ${partial} из ${task.parts.length} полей` : "ответ пуст";
+    const label = `Задача ${index + 1}, ${note}. ${escapeHtml(task.title)}`;
+    return `<button type="button" class="control-tab ${state}" data-index="${index}" aria-pressed="${index === current}" title="${label}" aria-label="${label}">${index + 1}</button>`;
   }).join("");
   if (els.filled) {
-    els.filled.textContent = tasks.length ? `Ответы ${filledCount()} из ${tasks.length}` : "";
+    els.filled.textContent = tasks.length ? `Заполнено ${filledCount()} из ${tasks.length}` : "";
   }
   els.prev.disabled = current === 0;
+  els.checkFields.hidden = locked || finished;
   els.next.disabled = current === tasks.length - 1;
   runner?.sync();
   if (editor) editor.setOption("readOnly", locked);
@@ -418,7 +535,7 @@ function renderTask() {
     ? task.parts.map((part, index) => {
       const partOk = mark && Array.isArray(mark.parts) ? mark.parts[index] : null;
       const state = partOk === true ? " is-right" : partOk === false ? " is-wrong" : "";
-      const value = saved && typeof saved === "object" ? saved[part.key] || "" : "";
+      const value = saved && typeof saved === "object" ? saved[part.key] ?? "" : "";
       const partMark = partOk === true ? "Верно" : partOk === false ? reason : "";
       return `<label class="control-field${state}">
         <span>${escapeHtml(part.label)}. ${escapeHtml(part.hint)}</span>
@@ -429,7 +546,7 @@ function renderTask() {
     }).join("")
     : `<label class="control-field${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}">
         <span>${escapeHtml(task.hint)}. Это поле идёт в зачёт</span>
-        <input name="${escapeHtml(task.id)}" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="${escapeHtml(typeof saved === "string" ? saved : "")}"${locked ? " disabled" : ""}>
+        <input name="${escapeHtml(task.id)}" type="text" inputmode="text" autocomplete="off" spellcheck="false" value="${escapeHtml(typeof saved === "string" || Number.isInteger(saved) ? saved : "")}"${locked ? " disabled" : ""}>
         <p class="control-mark"${mark ? "" : " hidden"}>${taskOk ? "Верно" : reason}</p>
       </label>`;
   els.taskView.className = `panel control-task${taskOk ? " is-right" : ""}${taskBad ? " is-wrong" : ""}`;
@@ -574,7 +691,7 @@ function collectAnswers() {
   readAnswerFields();
   const payload = {};
   tasks.forEach((task) => {
-    payload[task.id] = answers[task.id] || (task.parts ? {} : "");
+    payload[task.id] = answers[task.id] ?? (task.parts ? {} : "");
   });
   return payload;
 }
@@ -611,6 +728,7 @@ els.next.addEventListener("click", () => showTask(current + 1));
 async function submitGrade() {
   if (!token || finishing) return false;
   if (finished) return true;
+  clearFieldCheck();
   runner?.reset();
   finishing = true;
   clearTimeout(progressTimer);
@@ -714,7 +832,7 @@ if (els.handIn) {
     if (finished || finishing) return;
     readAnswerFields();
     const blank = tasks.length - filledCount();
-    if (blank > 0 && !window.confirm(`Пустых ответов: ${blank} из ${tasks.length}. Сдать работу как есть?`)) return;
+    if (blank > 0 && !window.confirm(`В ${blank} из ${tasks.length} задач остались пустые поля. Сдать работу как есть?`)) return;
     submitGrade();
   });
 }
