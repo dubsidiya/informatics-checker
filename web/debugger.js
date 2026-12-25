@@ -250,7 +250,7 @@ window.PythonDebugger = (() => {
       }
       calls.hidden = !current?.frames?.length;
       const frame = current?.frames?.[selected];
-      const last = previous?.frames?.find(f => f.name === frame?.name);
+      const last = frame?.id == null ? undefined : previous?.frames?.find(f => f.id === frame.id);
       function group(label, rows, before, canRemove = false) {
         if (!rows?.length) return;
         if (label) list.append(node("div", "dbg-label", label));

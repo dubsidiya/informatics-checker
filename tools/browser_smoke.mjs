@@ -174,6 +174,37 @@ async function checkConsole(page, site) {
   console.log("ok  breakpoint, step in, watch, step out, finish and changed input");
 }
 
+async function checkRecursiveFrames(page, site) {
+  await page.visit(site + "/playground?recursion=1");
+  await page.js('window.findEl=s=>document.querySelector(s); code.setValue("def f(n, a):\\n    a.append(n)\\n    if n: f(n-1, a)\\n    return n\\nx=[]\\nf(2, x)\\nprint(x)"); run.click()');
+  await page.until('output.textContent.trim() === "[2, 1, 0]"');
+  const normal = await page.js("output.textContent");
+  await page.js('code.setCursor(1, 4); code.focus()');
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F8", code: "F8", modifiers: 2 });
+  await page.js('findEl(".dbg-start").click()');
+  const paused = '!findEl(".dbg-continue").disabled';
+  await page.until(paused);
+  await page.js('findEl(".dbg-watch input").value="n"; findEl(".dbg-watch").requestSubmit()');
+  const rows = () => page.js('Array.from(document.querySelectorAll(".dbg-value"),r=>[r.querySelector("b").textContent,r.querySelector("code").textContent,r.querySelector("code").title])');
+  for (const n of [2, 1, 0]) {
+    await page.until(paused);
+    const values = await rows();
+    assert.deepEqual(values.slice(0, 2), [["n", String(n), ""], ["n", String(n), ""]]);
+    assert.equal(values[2][2], ""); // New local alias, even though the shared list changed.
+    if (n === 0) {
+      await page.js('document.querySelectorAll(".dbg-stack button")[2].click()');
+      assert.deepEqual(await rows(), [
+        ["n", "2", ""], ["n", "2", ""],
+        ["a", "[2, 1]", "Было [2]"], ["x", "[2, 1]", "Было [2]"],
+      ]);
+    }
+    await page.js('findEl(".dbg-continue").click()');
+  }
+  await page.until('findEl(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await page.js('findEl(".dbg-terminal pre").textContent'), normal);
+  console.log("ok  recursive watches, parent frame, shared list changes and regular run parity");
+}
+
 async function handIn(page, site) {
   await page.visit(site + "/control");
   await page.js(`
@@ -1191,6 +1222,7 @@ async function run() {
   const send = launchChrome();
   const first = await openTab(send);
   await checkConsole(first, source);
+  await checkRecursiveFrames(first, source);
   await handIn(first, source);
   const second = await openTab(send);
   await protectDrafts(first, second, source);

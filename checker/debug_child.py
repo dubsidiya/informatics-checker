@@ -122,6 +122,8 @@ class Debugger:
         self.anchor = None
         self.steps = 0
         self.returned = None
+        self.frame_ids = {}
+        self.next_frame_id = itertools.count(1)
 
     def send(self, status, frame=None, detail="", lines=None):
         data = {"status": status, "stdout": self.console.getvalue()[:16000],
@@ -130,7 +132,11 @@ class Debugger:
             data["returned"] = self.returned
         if frame:
             data["globals"] = variables(frame.f_globals, 60)
+            visible = {}
             for i, current in enumerate(itertools.islice(stack(frame), 16)):
+                # Match calls across stops without retaining frames or sending memory addresses.
+                token = self.frame_ids.get(id(current)) or next(self.next_frame_id)
+                visible[id(current)] = token
                 line = (lines or {}).get(current, current.f_lineno)
                 watches = []
                 for text in self.cmd["watches"]:
@@ -139,10 +145,11 @@ class Debugger:
                     except Exception:
                         watches.append({"name": text, "type": "", "value": "недоступно"})
                 data["frames"].append({
-                    "name": current.f_code.co_name[:100], "line": line, "watches": watches,
+                    "id": token, "name": current.f_code.co_name[:100], "line": line, "watches": watches,
                     "locals": [] if current.f_locals is current.f_globals else
                     variables(current.f_locals, 40 if i == 0 else 8),
                 })
+            self.frame_ids = visible
             data["line"] = data["frames"][0]["line"]
         self.writer.buffer.write(json.dumps(data, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
         self.writer.flush()
@@ -169,8 +176,11 @@ class Debugger:
     def trace(self, frame, event, arg):
         if frame.f_code.co_filename != "student.py":
             return None
-        if event == "call" and frame.f_code.co_name == "<module>":
-            self.module = frame
+        if event == "call":
+            # A new activation may reuse a previous call's storage.
+            self.frame_ids.pop(id(frame), None)
+            if frame.f_code.co_name == "<module>":
+                self.module = frame
         if event == "return" and frame is self.anchor and self.mode == "out":
             self.returned = describe(frame.f_code.co_name + "()", arg)
         if event != "line":

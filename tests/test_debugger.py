@@ -41,6 +41,37 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(values(done["globals"])["v"], "14")
         self.assertFalse(self.pool.sessions)
 
+    def test_recursive_calls_keep_their_own_watch_history(self):
+        opts = {"points": [{"line": 2}], "watches": ["n", "len(a)"]}
+        result = self.start("def f(n, a):\n a.append(n)\n if n: f(n-1, a)\n return n\n"
+                            "x=[]\nf(2, x)\nprint(x)", **opts)
+        seen = []
+        for n in (2, 1, 0):
+            ids = [frame["id"] for frame in result["frames"]]
+            self.assertEqual(len(ids), len(set(ids)))
+            if seen:
+                self.assertEqual(ids[1:], seen)
+            seen = ids
+            inspected = self.command("inspect", **opts)
+            self.assertEqual(inspected["frames"], result["frames"])
+            for i, frame in enumerate(result["frames"][:-1]):
+                self.assertEqual(values(frame["watches"]), {"n": str(n + i), "len(a)": str(2 - n)})
+            result = self.command("continue", **opts)
+        self.assertEqual(result["stdout"], "[2, 1, 0]\n")
+        self.assertEqual(result["frames"][0]["id"], seen[-1])
+
+    def test_sibling_calls_are_distinct_even_at_the_same_depth(self):
+        opts = {"points": [{"line": 2}]}
+        result = self.start("def f(n):\n return n\nfor i in range(10): f(i)", **opts)
+        module = result["frames"][1]["id"]
+        calls = set()
+        for _ in range(10):
+            self.assertEqual(result["frames"][1]["id"], module)
+            calls.add(result["frames"][0]["id"])
+            result = self.command("continue", **opts)
+        self.assertEqual(len(calls), 10)
+        self.assertEqual(result["status"], "done")
+
     def test_step_over_and_run_to_cursor(self):
         self.start("def f():\n return 3\nx=f()\nprint(x)")
         self.assertEqual(self.command("cursor", line=3)["line"], 3)
