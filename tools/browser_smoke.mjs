@@ -788,6 +788,23 @@ async function checkPractice(send, site) {
   const teacher = await tab();
   await teacher.visit(site + "/teacher");
   await login(teacher);
+  const otherTeacher = await tab();
+  await otherTeacher.visit(site + "/teacher");
+  await login(otherTeacher);
+  await teacher.js(`
+    boardAuto.checked = false;
+    boardAuto.dispatchEvent(new Event("change"));
+    window.realFetch = fetch;
+    window.fetch = async (url, opts) => {
+      const response = await realFetch(url, opts);
+      if (url.startsWith("/api/teacher/summary")) {
+        await new Promise(resolve => window.releaseSummary = resolve);
+      }
+      return response;
+    };
+    boardRefresh.click();
+  `);
+  await teacher.until('typeof releaseSummary === "function"');
   async function toggle(open) {
     await teacher.js("practiceToggle.click()");
     await teacher.until('!practiceToggle.disabled && practiceToggle.dataset.open === "' + Number(open) + '"');
@@ -799,6 +816,12 @@ async function checkPractice(send, site) {
     assert.equal(await page.js('!!document.querySelector("#main").offsetWidth'), open);
   }
   await toggle(false);
+  await teacher.js("window.fetch = realFetch; releaseSummary()");
+  await teacher.until("!boardRefresh.disabled");
+  assert.equal(await teacher.js("practiceToggle.dataset.open"), "0");
+  await otherTeacher.js("boardRefresh.click()");
+  await otherTeacher.until('!boardRefresh.disabled && practiceToggle.dataset.open === "0"');
+  console.log("ok  a delayed journal response cannot undo a switch and another teacher sees it on refresh");
   // No focus, reload or channel event. The visible tab must notice by itself.
   await student.until('!document.querySelector(".practice-notice").hidden');
   await show(student, false);
@@ -827,6 +850,8 @@ async function checkPractice(send, site) {
   await paper.until('document.querySelector(".dbg-terminal pre").textContent.trim()==="74"');
   console.log("ok  live practice closure hides help and suspends the sandbox, control run and debugger stay available");
   await toggle(true);
+  await otherTeacher.js("boardRefresh.click()");
+  await otherTeacher.until('!boardRefresh.disabled && practiceToggle.dataset.open === "1"');
   await paper.call("Page.bringToFront");
   await paper.js('window.dispatchEvent(new Event("focus"))');
   await paper.until('!els.tasksLink.hidden && examLive()');

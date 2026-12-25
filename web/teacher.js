@@ -64,6 +64,7 @@ let openStudentId = "";
 let refreshTimer = 0;
 let lastLoadedAt = 0;
 let summaryGeneration = 0;
+let practiceGeneration = 0;
 let loadedSince = 0;
 let loadingSummary = false;
 let accountsCache = [];
@@ -210,6 +211,8 @@ function openDrawer() {
 function clearTeacherState() {
   sessionGeneration += 1;
   summaryGeneration += 1;
+  practiceGeneration += 1;
+  practiceToggle.disabled = false;
   lastLoadedAt = 0;
   loadingSummary = false;
   board.removeAttribute("aria-busy");
@@ -294,9 +297,11 @@ async function boot() {
 
 function renderPractice(open) {
   if (!practiceText || !practiceToggle) return;
-  practiceText.textContent = open
+  const message = open
     ? "Задачи, песочница и разборы открыты."
     : "Сейчас у учеников открыта только контрольная. Задачи, песочница и готовые решения выключены.";
+  if (message === practiceText.textContent) return;
+  practiceText.textContent = message;
   practiceToggle.textContent = open ? "Оставить только контрольную" : "Включить задачи обратно";
   practiceToggle.dataset.open = open ? "1" : "0";
 }
@@ -443,6 +448,7 @@ async function showBoard(knownSession) {
 
 async function loadSummary() {
   const generation = ++summaryGeneration;
+  const practiceAtStart = practiceGeneration;
   const requestedPeriod = boardPeriod.value || "all";
   const since = periodStart(requestedPeriod);
   loadingSummary = true;
@@ -451,6 +457,10 @@ async function loadSummary() {
     const data = await api(since ? `/api/teacher/summary?since=${since}` : "/api/teacher/summary");
     if (generation !== summaryGeneration) return;
     if (!Array.isArray(data.students)) throw new Error("Сервер не вернул список учеников.");
+    // A summary requested before or during a switch can carry the old mode.
+    if (practiceAtStart === practiceGeneration && !practiceToggle.disabled && typeof data.practice === "boolean") {
+      renderPractice(data.practice);
+    }
     if (period !== requestedPeriod) {
       closeDrawer();
       period = requestedPeriod;
@@ -1229,14 +1239,20 @@ function stopAuto() {
   refreshTimer = 0;
 }
 
+function refreshVisibleBoard() {
+  if (!refreshTimer || document.hidden || loadingSummary) return;
+  loadSummary().catch((error) => {
+    note(error.message || "Автообновление не удалось.");
+  });
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (Date.now() - lastLoadedAt >= 12000) refreshVisibleBoard();
+});
+
 function startAuto() {
   stopAuto();
-  refreshTimer = setInterval(() => {
-    if (loadingSummary) return;
-    loadSummary().catch((error) => {
-      note(error.message || "Автообновление не удалось.");
-    });
-  }, 12000);
+  refreshTimer = setInterval(refreshVisibleBoard, 12000);
 }
 
 function applySearch() {
@@ -1262,22 +1278,31 @@ journalRetry.addEventListener("click", () => {
 
 if (practiceToggle) {
   practiceToggle.addEventListener("click", async () => {
+    const generation = ++practiceGeneration;
     practiceToggle.disabled = true;
     try {
       const data = await api("/api/teacher/practice", {
         method: "POST",
+        signal: window.AbortSignal?.timeout?.(15000),
         body: JSON.stringify({ open: practiceToggle.dataset.open !== "1" }),
       });
-      renderPractice(data.practice !== false);
+      if (generation !== practiceGeneration) return;
+      if (data.ok !== true || typeof data.practice !== "boolean") throw new Error("unconfirmed");
+      renderPractice(data.practice);
       if (typeof BroadcastChannel === "function") {
         const channel = new BroadcastChannel("checker-practice");
         channel.postMessage("refresh");
         channel.close();
       }
     } catch (error) {
-      practiceText.textContent = error.message || "Не удалось переключить.";
+      if (generation === practiceGeneration) {
+        practiceText.textContent = error.status ? error.message : "Не удалось подтвердить режим. Обновите журнал.";
+      }
     } finally {
-      practiceToggle.disabled = false;
+      if (generation === practiceGeneration) {
+        practiceGeneration += 1;
+        practiceToggle.disabled = false;
+      }
     }
   });
 }

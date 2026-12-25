@@ -530,12 +530,14 @@ class ApiTests(unittest.TestCase):
             status, _, data = self._request("GET", "/api/problems", cookie=teacher)
             self.assertEqual(status, 200)
             self.assertGreaterEqual(len(data), 1)
+            self.assertIs(self._request("GET", "/api/teacher/summary", cookie=teacher)[2]["practice"], False)
             status, _, data = self._request(
                 "POST", "/api/teacher/practice", {"open": True}, cookie=teacher, csrf=login["csrf"]
             )
             self.assertEqual(status, 200)
             self.assertTrue(data["practice"])
             self.assertFalse(practice_flag_path().exists())
+            self.assertIs(self._request("GET", "/api/teacher/summary?since=1", cookie=teacher)[2]["practice"], True)
             status, _, data = self._request("GET", "/api/problems")
             self.assertEqual(status, 200)
         finally:

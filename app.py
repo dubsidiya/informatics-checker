@@ -931,7 +931,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Некорректное начало периода."}, 400)
                 return
             self._sweep_expired_controls()
-            self._send_json(summarize(since=since))
+            summary = summarize(since=since)
+            self._send_json({**summary, "practice": practice_open()})
             return
         if path == "/api/teacher/attempts":
             if not self._teacher():
