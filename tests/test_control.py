@@ -438,6 +438,41 @@ class ControlApiTests(unittest.TestCase):
         self.assertIsNone(get_control_sitting(sid)["finished_at"])
         self.assertEqual(len(list_attempts(student_id=sid)), 1)
 
+    def test_resume_shows_the_graded_version_after_missed_autosave(self):
+        status, headers, session = self._request(
+            "POST", "/api/student/register", {"student": "Версия сдачи", "password": "test-pass"}
+        )
+        self.assertEqual(status, 200)
+        cookie = self._cookie(headers, "student")
+
+        def send(action, body):
+            status, _, data = self._request("POST", "/api/control/" + action, body, cookie, session["csrf"])
+            self.assertEqual(status, 200)
+            return data
+
+        paper = send("start", {})
+        token = paper["token"]
+        pid = next(t["id"] for t in paper["tasks"] if not t.get("parts"))
+        game = next(t["id"] for t in paper["tasks"] if t.get("parts"))
+        old = {"token": token, "answers": {pid: "-1"}, "current": 3,
+               "drafts": {pid: {"code": "print(-1)"}}}
+        self.assertTrue(send("progress", old)["ok"])
+        drafts = {pid: {"code": "print(2)", "stdin": "0"}, game: {"code": "print(3)"}}
+        final = send("grade", {
+            "token": token, "answers": {pid: "0", game: [0, "1 2", "3"]}, "drafts": drafts,
+        })
+        self.assertNotIn("progress", final)
+        self.assertFalse(send("progress", old)["ok"])
+        self.assertEqual(send("grade", old), final)
+        resumed = send("resume", {"token": token})
+        self.assertEqual(resumed["progress"]["answers"][pid], "0")
+        self.assertEqual(resumed["progress"]["answers"][game], {"19": "0", "20": "1 2", "21": "3"})
+        self.assertEqual(resumed["progress"]["drafts"][pid], drafts[pid])
+        self.assertEqual(resumed["progress"]["current"], 3)
+        self.assertEqual(resumed["results"], final["results"])
+        self.assertFalse(resumed["expired"])
+        self.assertNotIn("expected", json.dumps(resumed))
+
     def test_timer_does_not_reset_and_finish_sticks(self):
         import time
 
@@ -561,15 +596,21 @@ class ControlApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(graded["score"], 10)
+        # A new paper starts with no answers. The first paper now retains
+        # its submitted answers even if the autosave had different contents.
+        status, _, variant = self._request("POST", "/api/control/start", {"restart": True}, bound, csrf)
+        self.assertEqual(status, 200)
+        correct = {item["id"]: BY_ID[item["id"]]["answer"] for item in variant["tasks"]}
+        drafts = {item["id"]: {"code": "print(1)\n"} for item in variant["tasks"]}
         with sqlite3.connect(self.tmp.name) as conn:
             conn.execute(
-                "UPDATE control_sittings SET finished_at = NULL, result_json = NULL, deadline = ? WHERE token = ?",
+                "UPDATE control_sittings SET deadline = ? WHERE token = ?",
                 (time.time() - 120, variant["token"]),
             )
         status, _, late_save = self._request(
             "POST",
             "/api/control/progress",
-            {"token": variant["token"], "answers": correct, "current": 0, "savedAt": 9},
+            {"token": variant["token"], "answers": correct, "drafts": drafts, "current": 0, "savedAt": 9},
             bound,
             csrf,
         )
@@ -578,7 +619,7 @@ class ControlApiTests(unittest.TestCase):
         status, _, late = self._request(
             "POST",
             "/api/control/grade",
-            {"token": variant["token"], "answers": correct},
+            {"token": variant["token"], "answers": correct, "drafts": drafts},
             bound,
             csrf,
         )

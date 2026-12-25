@@ -916,6 +916,8 @@ def clean_progress(payload: dict) -> dict:
     for key, value in answers_in.items():
         if key not in BY_ID:
             continue
+        if isinstance(value, list) and BY_ID[key].get("parts"):
+            value = {part["key"]: item for part, item in zip(BY_ID[key]["parts"], value)}
         if isinstance(value, dict):
             answers[str(key)] = {
                 part: field(value.get(part))

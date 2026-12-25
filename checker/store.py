@@ -1816,9 +1816,9 @@ def save_control_progress(student_id: str, token: str, progress: dict[str, Any])
 
 def finish_control_sitting(
     student_id: str, token: str, result: dict[str, Any], *,
-    name: str, session_id: str | None, review: str,
+    name: str, session_id: str | None, review: str, progress: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Commit the mark and journal entry together, once per paper."""
+    """Commit the graded draft, mark and journal entry together, once per paper."""
     from checker.control import ControlError
 
     init_store()
@@ -1828,10 +1828,10 @@ def finish_control_sitting(
         cursor = conn.execute(
             """
             UPDATE control_sittings
-            SET finished_at = ?, result_json = ?
+            SET finished_at = ?, result_json = ?, progress_json = ?
             WHERE student_id = ? AND token = ? AND finished_at IS NULL
             """,
-            (stamp, payload, student_id, token),
+            (stamp, payload, json.dumps(progress, ensure_ascii=False), student_id, token),
         )
         if cursor.rowcount:
             _insert_attempt(

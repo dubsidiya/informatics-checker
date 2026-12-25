@@ -335,7 +335,6 @@ class Handler(SimpleHTTPRequestHandler):
         stored["token"] = result["token"]
         stored["now"] = result["now"]
         stored["deadline"] = result["deadline"]
-        stored["expired"] = True
         stored["finished"] = True
         return self._with_progress(stored, matched)
 
@@ -359,23 +358,6 @@ class Handler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             return {}
         return progress if isinstance(progress, dict) else {}
-
-    def _saved_answers(self, sitting: dict | None) -> dict:
-        answers = self._saved_progress(sitting).get("answers")
-        return answers if isinstance(answers, dict) else {}
-
-    def _saved_drafts(self, sitting: dict | None) -> dict:
-        drafts = self._saved_progress(sitting).get("drafts")
-        return drafts if isinstance(drafts, dict) else {}
-
-    def _drafts_for_review(self, sitting: dict | None, submitted: object) -> dict:
-        saved = self._saved_drafts(sitting)
-        if sitting and past_grace(float(sitting["deadline"])):
-            return saved
-        incoming = clean_progress({"drafts": submitted if isinstance(submitted, dict) else {}})["drafts"]
-        merged = dict(saved)
-        merged.update(incoming)
-        return merged
 
     def _control_review(self, result: dict, given: dict, drafts: dict) -> list[dict]:
         review = []
@@ -431,21 +413,29 @@ class Handler(SimpleHTTPRequestHandler):
                 item["code"] = code[:8_000] + "\n# код обрезан для журнала"
         return json.dumps(review, ensure_ascii=False)[:400_000]
 
-    def _store_finish(self, session: dict | None, student_id: str, token: str, result: dict, given: dict, drafts: dict | None = None) -> dict:
+    def _store_finish(self, session: dict | None, sitting: dict, result: dict, given: dict, drafts: dict) -> dict:
+        student_id = sitting["student_id"]
         if session and session.get("student_id") == student_id:
             name = session["student"]
             session_id = session.get("session_id")
         else:
             name = student_display_name(student_id) or "ученик"
             session_id = None
+        # A failed autosave must not make resume show a different submission
+        # from the one marked in the journal. Keep the last active tab index.
+        progress = clean_progress({
+            "answers": given, "drafts": drafts,
+            "current": self._saved_progress(sitting).get("current", 0),
+            "savedAt": int(time.time() * 1000),
+        })
         previous = finish_control_sitting(
-            student_id, token, result, name=name, session_id=session_id,
-            review=self._review_json(self._control_review(result, given, drafts or {})),
+            student_id, sitting["token"], result, name=name, session_id=session_id,
+            review=self._review_json(self._control_review(result, given, drafts)), progress=progress,
         )
         if previous is not None:
             previous["finished"] = True
             return previous
-        self._mail_control(name, result, given, drafts or {})
+        self._mail_control(name, result, given, drafts)
         return result
 
     def _mail_control(self, name: str, result: dict, given: dict, drafts: dict) -> None:
@@ -474,12 +464,12 @@ class Handler(SimpleHTTPRequestHandler):
                 stored["now"] = view["now"]
                 stored["deadline"] = view["deadline"]
             return self._with_progress(stored, fresh)
-        saved = self._saved_answers(fresh)
-        drafts = self._saved_drafts(fresh)
+        progress = clean_progress(self._saved_progress(fresh))
+        saved, drafts = progress["answers"], progress["drafts"]
         result = reject_bare_answers(grade_variant(str(fresh["student_id"]), str(fresh["token"]), saved), saved, drafts)
         result["finished"] = True
         result["expired"] = True
-        result = self._store_finish(session, str(fresh["student_id"]), str(fresh["token"]), result, saved, drafts)
+        result = self._store_finish(session, fresh, result, saved, drafts)
         result["expired"] = True
         try:
             view = resume_variant(str(fresh["student_id"]), str(fresh["token"]))
@@ -487,6 +477,7 @@ class Handler(SimpleHTTPRequestHandler):
             view = {}
         if view.get("tasks"):
             result["tasks"] = view["tasks"]
+            result["token"] = view["token"]
         result["now"] = view.get("now", int(time.time() * 1000))
         result["deadline"] = view.get("deadline", int(float(fresh["deadline"]) * 1000))
         return self._with_progress(result, fresh)
@@ -500,16 +491,17 @@ class Handler(SimpleHTTPRequestHandler):
             stored = json.loads(sitting["result_json"])
             stored["finished"] = True
             return stored
-        saved = self._saved_answers(sitting)
-        graded = answers_on_time(float(sitting["deadline"]), answers, saved)
-        if not isinstance(graded, dict):
-            graded = {}
-        kept_drafts = self._drafts_for_review(sitting, drafts)
+        received = time.time()
+        deadline = float(sitting["deadline"])
+        saved = clean_progress(self._saved_progress(sitting))
+        graded = answers_on_time(deadline, answers, saved["answers"], now=received)
+        kept_drafts = saved["drafts"]
+        if not past_grace(deadline, received):
+            kept_drafts.update(clean_progress({"drafts": drafts})["drafts"])
         result = reject_bare_answers(grade_variant(student_id, token, graded), graded, kept_drafts)
         result["finished"] = True
-        if time.time() >= float(sitting["deadline"]):
-            result["expired"] = True
-        return self._store_finish(session, student_id, token, result, graded, kept_drafts)
+        result["expired"] = received >= deadline
+        return self._store_finish(session, sitting, result, graded, kept_drafts)
 
     def _debug(self, raw: bytes) -> None:
         try:
