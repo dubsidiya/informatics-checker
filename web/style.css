@@ -1613,6 +1613,35 @@ summary { cursor: pointer; }
 .classroom-strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space); }
 .classroom-card { padding: 18px; }
 .board-table th { font-size: 13px; }
+#account-list .board-table { min-width: 0; }
+#account-list td:first-child { overflow-wrap: anywhere; }
+#account-list td small { display: block; color: var(--muted); white-space: nowrap; }
+.account-caption { display: none; }
+@media (max-width: 920px) {
+  #account-list { max-height: none; }
+  #account-list .board-table, #account-list tbody { display: block; }
+  #account-list thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  #account-list tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 12px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+  }
+  #account-list td { padding: 0; border: 0; color: var(--muted); }
+  #account-list td:first-child { font-size: 16px; font-weight: 600; color: var(--ink); }
+  #account-list td:nth-child(2) { align-self: center; }
+  #account-list td:nth-child(n+3) { grid-column: 1 / -1; }
+  #account-list td small { display: inline; margin-left: 12px; font-size: inherit; }
+  .account-caption { display: inline; }
+  .account-reset { margin-top: 6px; }
+  .account-reset input { flex: 1 1 180px; }
+}
+@media (max-width: 560px) {
+  #account-create, .account-reset { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+  #account-create input, .account-reset input { width: 100%; min-width: 0; font-size: 16px; }
+  #account-create button, .account-reset button { min-height: 42px; }
+}
 .control-review .snippet, .teacher-drawer-panel .snippet { border-radius: 9px; }
 @media (prefers-reduced-motion: no-preference) {
   button, .site-nav a, .ghost-link { transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }

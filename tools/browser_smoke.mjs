@@ -552,6 +552,16 @@ async function checkAccounts(page, site) {
   assert(await page.js('!attemptBox.textContent.includes("print(502)")'));
   await page.js('attemptBox.querySelector("[data-close-drawer]").click(); document.getElementById("tab-accounts").click()');
   await page.until("accountsCache.length === 2");
+  for (const width of [1280, 768, 390, 320]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width < 600 });
+    assert(await page.js(`
+      document.documentElement.scrollWidth <= innerWidth && accountList.scrollWidth <= accountList.clientWidth &&
+      [...document.querySelectorAll("#view-accounts input, #view-accounts button")].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width && rect.left >= 0 && rect.right <= innerWidth;
+      })
+    `), "Account forms must fit at " + width + "px");
+  }
   await page.js(`
     window.createAccount = name => {
       document.getElementById("account-create-name").value = name;
@@ -578,6 +588,7 @@ async function checkAccounts(page, site) {
   assert(await page.js('!formFor(firstId).elements.namedItem("new_name") && !formFor(secondId).elements.namedItem("password").value'));
   await page.js('createAccount("Новый ученик")');
   await page.until('accountsCache.length === 3 && !savingAccount');
+  await page.call("Emulation.clearDeviceMetricsOverride");
   const expectedId = await page.js("secondId");
   await page.visit(site + "/#sum-two");
   await page.js(`

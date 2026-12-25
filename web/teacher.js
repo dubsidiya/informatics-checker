@@ -680,8 +680,8 @@ function renderAccounts(accounts) {
       const label = escapeHtml(item.label || item.name);
       return `<tr>
         <td>${label}</td>
-        <td>${item.has_password ? "задан" : "ещё нет"}</td>
-        <td>${item.attempts || 0}${item.last_ts ? `<br><small>${when(item.last_ts)}</small>` : ""}</td>
+        <td><span class="account-caption">Пароль </span>${item.has_password ? "задан" : "не задан"}</td>
+        <td>${ruPlural(item.attempts || 0, "сдача", "сдачи", "сдач")}${item.last_ts ? `<small>${when(item.last_ts)}</small>` : ""}</td>
         <td>
           <form class="account-reset" data-account-reset="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id)}">
             ${item.duplicate ? `<input name="new_name" type="text" required maxlength="80" placeholder="Новое имя для входа" autocomplete="off" aria-label="Новое имя для ${label}">` : ""}
@@ -729,6 +729,9 @@ async function saveAccount(form, details) {
     if (session === sessionGeneration) {
       savingAccount = false;
       button.disabled = false;
+      if (view === "accounts" && accountNote.getBoundingClientRect().bottom < 0) {
+        accountNote.scrollIntoView({ block: "nearest" });
+      }
     }
   }
 }
