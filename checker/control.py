@@ -1091,7 +1091,7 @@ def expected_answer(row: dict) -> str:
 def review_rows(raw: str) -> list[dict]:
     try:
         parsed = json.loads(raw or "[]")
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return []
     if not isinstance(parsed, list):
         return []

@@ -22,6 +22,10 @@ async function startServer(name) {
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
 init_store()
+if ${JSON.stringify(name)} == "target":
+    # The receiving classroom no longer has the original files in its bank.
+    import app
+    app.task_file = lambda name: None
 if ${JSON.stringify(name)} == "accounts":
     from checker.store import create_student_session, record_attempt, record_solution_view
     for i, count in enumerate([3, 4]):
@@ -420,6 +424,10 @@ async function transferJournal(page, source, target) {
     node.textContent === "Условие при сдаче")`));
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-question a")].every(node =>
     new URL(node.href).searchParams.get("v")?.length === 64)`));
+  assert.deepEqual(await page.js(`Promise.all([...attemptBox.querySelectorAll(".control-question a")].map(async node => {
+    const response = await fetch(node.href);
+    return response.ok && (await response.text()).trim().split("\\n").length > 4000;
+  }))`), [true, true]);
   assert.deepEqual(await page.js(`[...attemptBox.querySelectorAll(".control-question")].map(node => {
     node.querySelector("summary").click();
     return node.open && node.innerText.includes("Задание 21") ? "game" : node.querySelector("a") ? "file" : "plain";

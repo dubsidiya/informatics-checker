@@ -100,6 +100,39 @@ class BackupTests(unittest.TestCase):
         restore_backup_json(payload)
         self.assertIsNone(get_student_session(session["token"]))
 
+    def test_backup_carries_only_submitted_control_files_once_per_version(self):
+        from checker.control import capture_paper, new_variant
+        from checker.store import control_file_copy, save_control_sitting
+
+        sid = create_student_session("Файлы")["student_id"]
+        variant = new_variant(sid)
+        bank, files = capture_paper(variant["tasks"])
+        self.assertTrue(save_control_sitting(
+            sid, variant["token"], variant["started"], variant["deadline"] / 1000, bank=bank, files=files,
+        ))
+        self.assertFalse(export_backup_json()["control_files"])
+        (name, version), data = next(iter(files.items()))
+        review = json.dumps([{"grading": {"question": {"file": name, "file_version": version}}}])
+        for _ in range(2):
+            record_attempt("Файлы", "control", "ok", 10, 10, "сдано", review, student_id=sid)
+        payload = export_backup_json()
+        self.assertEqual(len(payload["control_files"]), 1)
+        self.assertNotIn("bank_json", json.dumps(payload))
+        with tempfile.TemporaryDirectory() as target:
+            os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
+            reset_ready()
+            entry = payload["control_files"][0]
+            for change in ({"text": "17"}, {"version": "another"}, {"name": "../file.txt"}):
+                with self.assertRaises(ValueError):
+                    restore_backup_json(dict(payload, control_files=[dict(entry, **change)]))
+                self.assertEqual(export_attempts(), [])
+                self.assertIsNone(control_file_copy(name, version))
+            self.assertEqual(restore_backup_json(payload)["inserted"], 2)
+            self.assertEqual(restore_backup_json(payload)["inserted"], 0)
+            self.assertEqual(control_file_copy(name, version), data)
+            self.assertEqual(export_backup_json()["control_files"], [entry])
+            reset_ready()
+
     def test_json_backup_keeps_solution_views(self):
         from checker.store import record_solution_view, list_solution_views
         record_solution_view("View User", "sum-two")
