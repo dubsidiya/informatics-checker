@@ -494,12 +494,14 @@ class GradeTests(unittest.TestCase):
         missing = [item.id for item in all_problems() if item.id not in SOLUTIONS]
         self.assertEqual(missing, [])
         for problem in all_problems():
-            result = grade_solution(problem, SOLUTIONS[problem.id])
-            self.assertEqual(result.status, "ok", problem.id)
-            self.assertTrue(result.explanation.next_step.strip(), problem.id)
-            self.assertTrue(result.explanation.thought.strip(), problem.id)
-            self.assertTrue(result.explanation.question.strip(), problem.id)
-            self.assertTrue(result.explanation.self_check.strip(), problem.id)
+            with self.subTest(problem=problem.id):
+                result = grade_solution(problem, SOLUTIONS[problem.id])
+                failures = [(t.index, t.verdict, t.error_type) for t in result.tests if t.verdict != "OK"]
+                self.assertEqual(result.status, "ok", failures)
+                self.assertTrue(result.explanation.next_step.strip())
+                self.assertTrue(result.explanation.thought.strip())
+                self.assertTrue(result.explanation.question.strip())
+                self.assertTrue(result.explanation.self_check.strip())
 
     def test_every_catalog_task_has_coaching_contract(self):
         for problem in all_problems():

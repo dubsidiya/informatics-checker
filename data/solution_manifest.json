@@ -1105,7 +1105,7 @@
   },
   {
     "id": "ege8-466",
-    "source": "\"\"\"\nАвтор: О. Лысенков\n\n(О. Лысенков) Определите количество чисел, 20-ричная запись которых содержит пять\nцифр, причём в этой записи чётные и нечётные цифры чередуются и сумма числовых\nзначений крайних цифр равна 26.\n\nОтвет: 13000\n\"\"\"\nfrom itertools import  product\nk = 0\nfor i in product([i for i in range(20)],repeat = 5):\n    if i[0] != 0 and all(i[j] % 2 != i[j+1] % 2 for j in range(4)) and (i[0]+i[-1]) == 26:\n        k += 1\nprint(k)\n"
+    "source": "from itertools import product\n\ncount = 0\nfor first in range(1, 20):\n    last = 26 - first\n    if not 0 <= last < 20:\n        continue\n    for middle in product(range(20), repeat=3):\n        digits = (first, *middle, last)\n        if all(digits[i] % 2 != digits[i + 1] % 2 for i in range(4)):\n            count += 1\nprint(count)\n"
   },
   {
     "id": "ege8-480",

@@ -168,6 +168,14 @@ class ExamBankTests(unittest.TestCase):
         self.assertEqual([sum(s.count("А") == n for s in matches) for n in (2, 3, 4)], [261, 54, 3])
         self.assertEqual(len(matches), int(task.tests[0].stdout))
 
+    def test_base_twenty_alternating_digits(self):
+        task = get_problem("ege8-466")
+        # A five-digit alternating number starts and ends with the same parity.
+        # Each of the three middle digits has ten choices, including zero.
+        ends = [(a, b) for a in range(1, 20) for b in range(20) if a + b == 26 and a % 2 == b % 2]
+        self.assertEqual(int(task.tests[0].stdout), len(ends) * 10**3)
+        self.assertNotIn(task.tests[0].stdout.strip(), solution_source(task.id))
+
     def test_table_instructions_match_files(self):
         for pid, number in exam_bank().items():
             if number != 9:
