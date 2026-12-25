@@ -40,13 +40,18 @@
         <label class="name-field" for="pin">ПИН-код
           <input id="pin" type="password" autocomplete="current-password" placeholder="Введите ПИН-код" required autofocus>
         </label>
-        <button type="submit">Войти</button>
+        <button type="submit" id="login-submit">Войти</button>
       </form>
       <p id="login-error" class="banner bad hidden" role="alert" aria-live="assertive"></p>
       <button id="retry-logout" type="button" class="ghost-btn" hidden>Повторить выход</button>
       <p id="restore-note" class="banner ok" role="status" hidden></p>
     </section>
 
+    <section id="journal-status" class="panel login-panel" hidden>
+      <h2>Кабинет учителя</h2>
+      <p class="muted" id="journal-message" role="status"></p>
+      <button id="journal-retry" type="button" class="ghost-btn" hidden>Повторить загрузку</button>
+    </section>
     <section id="board" class="hidden">
       <div class="teacher-status">
         <div class="teacher-status-copy">
@@ -160,6 +165,6 @@
     <section id="attempt" class="panel result teacher-drawer-panel" aria-live="polite" tabindex="-1"></section>
   </div>
 
-  <script src="/static/teacher.js?v=20261225journal"></script>
+  <script src="/static/teacher.js?v=20261225session"></script>
 </body>
 </html>

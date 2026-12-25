@@ -417,6 +417,44 @@ async function checkLogout(first, second, site) {
   console.log("ok  disconnected logout, two tabs and session revocation");
 }
 
+async function checkTeacherStart(page, site) {
+  await page.call("Page.enable");
+  const script = await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.realFetch = fetch;
+    window.loginCount = 0;
+    let firstCheck = true;
+    window.fetch = async (url, opts) => {
+      if (url === "/api/teacher/login") loginCount++;
+      if (url === "/api/teacher/me" && firstCheck) {
+        firstCheck = false;
+        const old = await realFetch(url, opts);
+        await new Promise(resolve => window.resumeCheck = resolve);
+        return old;
+      }
+      if (url === "/api/problems") throw Error("offline");
+      return realFetch(url, opts);
+    };
+  ` });
+  await page.visit(site + "/teacher");
+  await page.until('typeof resumeCheck === "function"');
+  await page.call("Page.removeScriptToEvaluateOnNewDocument", script);
+  await page.js('pin.value = "test-teacher-pin"; loginForm.requestSubmit(); loginForm.requestSubmit()');
+  await page.until('!journalStatus.hidden && !journalRetry.hidden');
+  assert(await page.js('loginCount === 1 && board.classList.contains("hidden") && !!logout.getClientRects().length'));
+  await page.js(`
+    window.fetch = (url, opts) => url.startsWith("/api/teacher/summary") ? Response.json({}) : realFetch(url, opts);
+    journalRetry.click()
+  `);
+  await page.until('!journalStatus.hidden && !journalRetry.hidden');
+  assert(await page.js('!lastLoadedAt && board.classList.contains("hidden")'));
+  await page.js('window.fetch = realFetch; journalRetry.click()');
+  await page.until('lastLoadedAt && !loadingSummary && journalStatus.hidden && !board.classList.contains("hidden")');
+  await page.js('resumeCheck()');
+  await pause(150);
+  assert(await page.js('!board.classList.contains("hidden") && loginPanel.classList.contains("hidden") && !pin.value'));
+  console.log("ok  delayed initial session check, duplicate submit, offline catalog and invalid summary");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -430,6 +468,7 @@ async function run() {
   await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);
+  await checkTeacherStart(first, source);
 }
 
 let timer;

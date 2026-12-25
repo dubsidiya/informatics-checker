@@ -11,6 +11,10 @@ const logoutKey = "teacher-logout-pending";
 let sessionGeneration = 0;
 let signingOut = false;
 const loginForm = document.getElementById("login-form");
+const loginSubmit = document.getElementById("login-submit");
+const journalStatus = document.getElementById("journal-status");
+const journalMessage = document.getElementById("journal-message");
+const journalRetry = document.getElementById("journal-retry");
 const loginError = document.getElementById("login-error");
 const pin = document.getElementById("pin");
 const boardSearch = document.getElementById("board-search");
@@ -182,6 +186,7 @@ function loadPrefs() {
 function closeDrawer() {
   openCell = null;
   openStudent = "";
+  openStudentId = "";
   if (drawer) {
     drawer.classList.add("hidden");
     drawer.hidden = true;
@@ -208,6 +213,7 @@ function clearTeacherState() {
   loadedSince = 0;
   solutionViews = [];
   teacherCsrf = "";
+  loginSubmit.disabled = false;
   pin.value = "";
   loginError.textContent = "";
   loginError.classList.add("hidden");
@@ -233,18 +239,21 @@ async function api(url, options) {
   const opts = options || {};
   if (opts.method && opts.method !== "GET") {
     opts.headers = csrfHeaders(opts.headers);
+  } else if (!opts.signal) {
+    opts.signal = window.AbortSignal?.timeout?.(20000);
   }
   const response = await fetch(url, opts);
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => null);
   if (session !== sessionGeneration) throw new Error("Сеанс завершён");
   if (response.status === 401) {
     endTeacherSession();
   }
   if (!response.ok) {
-    const error = new Error(data.detail || "Ошибка запроса");
+    const error = new Error(data?.detail || "Ошибка запроса");
     error.status = response.status;
     throw error;
   }
+  if (!data || typeof data !== "object") throw new Error("Сервер не вернул данные журнала.");
   return data;
 }
 
@@ -255,14 +264,18 @@ async function boot() {
     return;
   }
   teacherCsrf = readCookie("teacher_csrf");
+  const session = sessionGeneration;
   try {
     const me = await api("/api/teacher/me");
+    if (session !== sessionGeneration) return;
     if (me.ok) {
-      await showBoard();
+      await showBoard(me);
       return;
     }
   } catch {
-    showLogin();
+    if (session !== sessionGeneration) return;
+    if (teacherCsrf) showJournalStatus(true);
+    else showLogin();
     return;
   }
   showLogin();
@@ -286,6 +299,7 @@ function fillTopicFilter() {
 
 function showLogin() {
   stopAuto();
+  journalStatus.hidden = true;
   loginPanel.classList.remove("hidden");
   board.classList.add("hidden");
   logout.classList.add("hidden");
@@ -359,24 +373,45 @@ window.addEventListener("pageshow", event => {
   }
 });
 
-async function showBoard() {
-  const session = sessionGeneration;
+function showJournalStatus(failed = false) {
   loginPanel.classList.add("hidden");
-  board.classList.remove("hidden");
+  board.classList.add("hidden");
   logout.classList.remove("hidden");
-  problems = await api("/api/problems");
-  fillTopicFilter();
-  const me = await api("/api/teacher/me");
-  if (!me.ok) {
-    endTeacherSession();
-    return;
+  journalStatus.hidden = false;
+  journalRetry.hidden = !failed;
+  journalMessage.textContent = failed
+    ? "Не удалось загрузить журнал. Проверьте соединение и повторите загрузку или выйдите из кабинета."
+    : "Загружаю журнал…";
+  if (failed) journalRetry.focus();
+}
+
+async function showBoard(knownSession) {
+  const session = sessionGeneration;
+  showJournalStatus();
+  try {
+    const me = knownSession || await api("/api/teacher/me");
+    if (session !== sessionGeneration) return;
+    if (me.ok === false) {
+      endTeacherSession();
+      return;
+    }
+    if (me.ok !== true) throw new Error("Не удалось проверить вход.");
+    const catalog = await api("/api/problems");
+    if (session !== sessionGeneration) return;
+    if (!Array.isArray(catalog)) throw new Error("Не удалось загрузить задачи.");
+    problems = catalog;
+    fillTopicFilter();
+    renderPractice(me.practice !== false);
+    await loadSummary();
+    if (session !== sessionGeneration) return;
+    journalStatus.hidden = true;
+    board.classList.remove("hidden");
+    setView(view, false);
+    if (boardAuto && boardAuto.checked) startAuto();
+    boardSearch.focus();
+  } catch {
+    if (session === sessionGeneration) showJournalStatus(true);
   }
-  renderPractice(me.practice !== false);
-  setView(view, false);
-  await loadSummary();
-  if (session !== sessionGeneration) return;
-  if (boardAuto && boardAuto.checked) startAuto();
-  boardSearch.focus();
 }
 
 async function loadSummary() {
@@ -388,6 +423,7 @@ async function loadSummary() {
   try {
     const data = await api(since ? `/api/teacher/summary?since=${since}` : "/api/teacher/summary");
     if (generation !== summaryGeneration) return;
+    if (!Array.isArray(data.students)) throw new Error("Сервер не вернул список учеников.");
     if (period !== requestedPeriod) {
       closeDrawer();
       period = requestedPeriod;
@@ -1093,24 +1129,31 @@ async function openAttempt(student, problemId, attemptId, studentId) {
 
 async function doLogin(event) {
   if (event) event.preventDefault();
-  if (loginForm.hidden) return;
-  const session = sessionGeneration;
+  if (loginForm.hidden || loginSubmit.disabled || loginPanel.classList.contains("hidden")) return;
+  // A slow /me from boot belongs to the session before this login.
+  const session = ++sessionGeneration;
+  loginSubmit.disabled = true;
   restoreNote.hidden = true;
   loginError.classList.add("hidden");
   try {
     const data = await api("/api/teacher/login", {
       method: "POST",
+      signal: window.AbortSignal?.timeout?.(20000),
       body: JSON.stringify({ pin: pin.value }),
     });
+    if (session !== sessionGeneration) return;
+    if (data.ok !== true) throw new Error("Вход не подтверждён.");
     teacherCsrf = data.csrf || readCookie("teacher_csrf");
     pin.value = "";
     await showBoard();
   } catch (error) {
     if (session !== sessionGeneration) return;
-    loginError.textContent = error.message;
+    loginError.textContent = error.status ? error.message : "Не удалось подтвердить вход. Проверьте связь и повторите попытку.";
     loginError.classList.remove("hidden");
     pin.focus();
     pin.select();
+  } finally {
+    if (session === sessionGeneration) loginSubmit.disabled = false;
   }
 }
 
@@ -1146,6 +1189,9 @@ function findProblem(problemId) {
 }
 
 loginForm.addEventListener("submit", doLogin);
+journalRetry.addEventListener("click", () => {
+  if (!journalRetry.hidden && !journalStatus.hidden) showBoard();
+});
 
 if (practiceToggle) {
   practiceToggle.addEventListener("click", async () => {
