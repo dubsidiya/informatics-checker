@@ -198,6 +198,31 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(check(body, 200)["practice_assist"])
         self.assertFalse(check(locked, 200)["practice_assist"])
 
+    def test_only_a_refusal_before_grading_identifies_the_submission_as_not_started(self):
+        from checker.runner import RunnerError
+        cookie, csrf = self._student("Busy queue")
+        body = {"problem_id": "sum-two", "code": "print(99)", "submission_id": "d" * 32}
+
+        def send():
+            return self._request("POST", "/api/check", body, cookie=cookie, csrf=csrf)
+
+        with patch("app._gate") as gate, patch("app.grade_solution") as grade:
+            gate.return_value.acquire.return_value = False
+            status, _, busy = send()
+            self.assertEqual(status, 503)
+            self.assertIs(busy["not_started"], True)
+            self.assertEqual(busy["submission_id"], body["submission_id"])
+            grade.assert_not_called()
+            gate.return_value.release.assert_not_called()
+        with patch("app.grade_solution", side_effect=RunnerError("unavailable")):
+            status, _, failed = send()
+            self.assertEqual(status, 503)
+            self.assertNotIn("not_started", failed)
+        status, _, checked = send()
+        self.assertEqual(status, 200, checked)
+        self.assertEqual(checked["tries"], 1)
+        self.assertEqual(send()[2]["attempt_id"], checked["attempt_id"])
+
     def test_parallel_retries_grade_once_and_allow_recovery_after_runner_failure(self):
         from concurrent.futures import ThreadPoolExecutor
         from checker.grade import grade_solution

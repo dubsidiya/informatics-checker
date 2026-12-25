@@ -1684,7 +1684,8 @@ class Handler(SimpleHTTPRequestHandler):
             acquired = gate.acquire(timeout=self._cfg().grade_queue_timeout)
             if not acquired:
                 bump("http_503")
-                self._send_json({"detail": "Проверяльщик сейчас занят. Подожди несколько секунд."}, 503)
+                self._send_json({"detail": "Проверяльщик сейчас занят. Подожди несколько секунд.",
+                                 "not_started": True, "submission_id": submission}, 503)
                 return
             try:
                 wall = self._cfg().grade_wall_seconds

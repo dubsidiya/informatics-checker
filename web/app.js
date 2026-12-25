@@ -1219,7 +1219,7 @@ async function check() {
   const timeout = setTimeout(() => controller.abort(), 35_000);
   try {
     const submission = beginCheck(currentId, submittedCode);
-    const response = await fetch("/api/check", {
+    const request = {
       method: "POST",
       headers: csrfHeaders(),
       signal: controller.signal,
@@ -1229,8 +1229,28 @@ async function check() {
         submission_id: submission,
         code: submittedCode,
       }),
-    });
-    const data = await response.json().catch(() => null);
+    };
+    const submit = async () => {
+      const response = await fetch("/api/check", request);
+      return { response, data: await response.json().catch(() => null) };
+    };
+    let { response, data } = await submit();
+    if (requestGeneration !== checkGeneration) return;
+    // Retry once only when the queue refused this exact submission before
+    // execution. Spread out a class's retries and keep the original deadline.
+    if (response.status === 503 && data?.not_started === true && data.submission_id === submission) {
+      els.run.textContent = "Жду очереди…";
+      await new Promise(resolve => setTimeout(resolve, 750 + Math.random() * 750));
+      if (requestGeneration !== checkGeneration || examClosed || practicePaused || window.studentAccount.closing()) return;
+      controller.signal.throwIfAborted();
+      if (submittedCode !== getCode()) {
+        setResultOpen(true);
+        els.result.innerHTML = '<div class="banner warn">Код изменился. Предыдущая версия не запускалась. Проверь новую версию.</div>';
+        return;
+      }
+      els.run.textContent = "Проверяю…";
+      ({ response, data } = await submit());
+    }
     if (requestGeneration !== checkGeneration) return;
     if (data?.practice_assist === false) applyAssistPolicy(data);
     const key = pendingCheckKey(currentId);

@@ -22,6 +22,17 @@ async function startServer(name) {
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
 init_store()
+if ${JSON.stringify(name)} == "check-busy":
+    # One free slot on the second request. All others time out in the queue.
+    from app import _gate
+    gate = _gate()
+    acquire = gate.acquire
+    calls = 0
+    def busy(*args, **kwargs):
+        global calls
+        calls += 1
+        return calls == 2 and acquire(*args, **kwargs)
+    gate.acquire = busy
 if ${JSON.stringify(name)} == "debug-busy":
     # Refuse the first attempt at each command before dispatch. The
     # debugger and its Python process are otherwise the production ones.
@@ -1596,6 +1607,68 @@ async function checkFieldsBeforeHandIn(page) {
   console.log("ok  optional format check links to the answer and syntax line, discards late results and tolerates disconnection");
 }
 
+async function checkGradingQueue(send) {
+  const site = await startServer("check-busy");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#sum-two");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Очередь";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('studentId && currentProblem?.id === "sum-two" && !els.run.disabled');
+  await pupil.js(`
+    window.sent = [];
+    window.network = fetch;
+    window.fetch = (url, opts) => {
+      if (url === "/api/check") sent.push(opts.body);
+      return network(url, opts);
+    };
+    editor.setValue("print(sum(map(int, input().split())))");
+    els.run.click();
+  `);
+  const waiting = 'els.run.textContent.includes("Жду очереди") && els.run.disabled';
+  await pupil.until(waiting);
+  await pupil.until('!els.run.disabled && lastCheck?.status === "ok"');
+  assert(await pupil.js('sent.length === 2 && sent[0] === sent[1] && lastCheck.tries === 1'));
+  await pupil.js('editor.setValue("print(91)"); els.run.click()');
+  await pupil.until('!els.run.disabled && document.querySelector("[data-retry-check]")');
+  assert(await pupil.js('sent.length === 4 && sent[2] === sent[3] && sent[2] !== sent[1]'));
+  console.log("ok  a queue refusal automatically retries the same check once, a second refusal offers manual retry");
+  await pupil.js('editor.setValue("print(92)"); els.run.click()');
+  await pupil.until(waiting);
+  await pupil.js('editor.setValue("print(93)")');
+  await pupil.until('!els.run.disabled && els.result.textContent.includes("Код изменился")');
+  assert(await pupil.js('sent.length === 5 && getCode() === "print(93)"'));
+  await pupil.js('els.run.click()');
+  await pupil.until(waiting);
+  await pupil.js('openProblem(problems.find(p => p.id !== currentId).id, true)');
+  await pupil.until('currentProblem && currentId !== "sum-two" && !els.run.disabled');
+  await pause(1600);
+  assert.equal(await pupil.js('sent.length'), 6);
+  for (const body of [{detail: "Нет ответа"}, {not_started: true, submission_id: "mismatch"}]) {
+    await pupil.js(`
+      window.unconfirmed = 0;
+      window.fetch = (url, opts) => {
+        if (url !== "/api/check") return network(url, opts);
+        window.unconfirmed++;
+        return Response.json(${JSON.stringify(body)}, {status: 503});
+      };
+      els.run.click();
+    `);
+    await pupil.until('unconfirmed && !els.run.disabled && document.querySelector("[data-retry-check]")');
+    assert.equal(await pupil.js("unconfirmed"), 1);
+  }
+  const teacher = await openTab(send, profile);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  assert.equal(await teacher.js("summary.total_attempts"), 1);
+  console.log("ok  editing or leaving a queued task cancels retry and the teacher receives just the graded program");
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+}
+
 async function checkLostVerdict(send, site) {
   const profile = (await send("Target.createBrowserContext")).browserContextId;
   const pupil = await openTab(send, profile);
@@ -1989,6 +2062,7 @@ async function run() {
   await checkConcurrentHandIn(send, source);
   await checkPaperTabs(send);
   await checkLostVerdict(send, target);
+  await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkLargeCopy(await openTab(send));
   await checkExpiredDraft(send);
