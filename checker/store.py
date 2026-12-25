@@ -1221,29 +1221,66 @@ def claim_student(name: str, password: str, hours: int = 12) -> dict[str, Any]:
     )
 
 
-def save_student_account(name: str, password: str) -> dict[str, Any]:
+def save_student_account(
+    name: str, password: str, *, action: str = "save", student_id: str = "", new_name: str = "",
+) -> dict[str, Any]:
+    # Older clients submit only a name and a password. They can still update
+    # a unique account but must never choose between pupils with the same name.
+    if (
+        action not in ("save", "create", "reset")
+        or not isinstance(student_id, str)
+        or not isinstance(new_name, str)
+        or (action == "reset") != bool(student_id)
+        or (new_name and action != "reset")
+    ):
+        raise StudentAuthError("action", "Проверьте выбранный аккаунт и обновите список.")
     clean = clean_student_name(name)
-    if clean == "без имени":
+    if clean == "без имени" or (new_name and clean_student_name(new_name) == "без имени"):
         raise StudentAuthError("name", "Напиши имя ученика.")
+    if len(new_name) > 80:
+        raise StudentAuthError("name", "Новое имя должно быть не длиннее 80 символов.")
     secret = clean_student_password(password)
     encoded = hash_pin(secret)
     now = time.time()
+    _, normalised = _normalise_name(clean)
     init_store()
-    with _LOCK:
-        conn = _connect()
-        row = _student_row(conn, clean)
+    with _LOCK, _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        matches = conn.execute(
+            "SELECT id, display_name FROM students WHERE normalized_name = ?", (normalised,)
+        ).fetchall()
+        if matches and action == "create":
+            raise StudentAuthError("taken", "Имя уже занято. Для смены пароля выберите ученика в списке.")
+        if action == "reset":
+            row = next((r for r in matches if r["id"] == student_id), None)
+            if not row:
+                raise StudentAuthError("changed", "Аккаунт изменился. Обновите список и выберите ученика снова.")
+        else:
+            row = matches[0] if matches else None
+        if len(matches) > 1 and not new_name:
+            raise StudentAuthError("ambiguous", "Есть тёзки. Выберите строку ученика и задайте отдельное имя для входа.")
         if row:
             sid = str(row["id"])
-            conn.execute("UPDATE students SET password_hash = ? WHERE id = ?", (encoded, sid))
+            display, login = _normalise_name(new_name or row["display_name"])
+            if new_name and conn.execute(
+                "SELECT 1 FROM students WHERE normalized_name = ? AND id != ?", (login, sid)
+            ).fetchone():
+                raise StudentAuthError("taken", "Это имя уже занято. Укажите другое имя для входа.")
+            conn.execute(
+                "UPDATE students SET display_name = ?, normalized_name = ?, password_hash = ? WHERE id = ?",
+                (display, login, encoded, sid),
+            )
+            if display != row["display_name"]:
+                # CSV and older journal clients use the stored display name.
+                for table in ("attempts", "exams", "solution_views"):
+                    conn.execute(f"UPDATE {table} SET student = ? WHERE student_id = ?", (display, sid))
             conn.execute(
                 "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
                 (now, sid),
             )
             created = False
-            display = str(row["display_name"])
         else:
             sid = secrets.token_hex(16)
-            _, normalised = _normalise_name(clean)
             conn.execute(
                 """
                 INSERT INTO students (id, display_name, normalized_name, created_at, legacy, password_hash)
@@ -1253,16 +1290,18 @@ def save_student_account(name: str, password: str) -> dict[str, Any]:
             )
             created = True
             display = clean
-        conn.commit()
-    return {"student": display, "created": created, "has_password": True}
+    return {"student": display, "student_id": sid, "created": created, "has_password": True}
 
 
 def list_student_accounts() -> list[dict[str, Any]]:
     init_store()
     with _LOCK:
-        rows = _connect().execute(
+        conn = _connect()
+        labels = _student_display_labels(conn)
+        rows = conn.execute(
             """
             SELECT
+                st.id,
                 st.display_name AS name,
                 st.created_at,
                 st.password_hash IS NOT NULL AND st.password_hash != '' AS has_password,
@@ -1271,12 +1310,15 @@ def list_student_accounts() -> list[dict[str, Any]]:
             FROM students st
             LEFT JOIN attempts a ON a.student_id = st.id
             GROUP BY st.id
-            ORDER BY st.display_name COLLATE NOCASE
+            ORDER BY st.display_name COLLATE NOCASE, st.created_at, st.id
             """
         ).fetchall()
     return [
         {
+            "student_id": row["id"],
             "name": row["name"],
+            "label": labels[row["id"]],
+            "duplicate": labels[row["id"]] != row["name"],
             "created_at": row["created_at"],
             "has_password": bool(row["has_password"]),
             "attempts": int(row["attempts"] or 0),

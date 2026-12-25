@@ -1310,6 +1310,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(payload, dict):
+                    raise TypeError("expected an account")
                 raw_name = payload.get("student", "")
                 raw_password = payload.get("password", "")
             except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
@@ -1319,6 +1321,9 @@ class Handler(SimpleHTTPRequestHandler):
                 saved = save_student_account(
                     raw_name if isinstance(raw_name, str) else "",
                     raw_password if isinstance(raw_password, str) else "",
+                    action=payload.get("action", "save"),
+                    student_id=payload.get("student_id", ""),
+                    new_name=payload.get("new_name", ""),
                 )
             except StudentAuthError as exc:
                 self._send_json({"detail": exc.detail, "code": exc.code}, 400)
