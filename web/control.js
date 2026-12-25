@@ -11,6 +11,7 @@ const els = {
   fieldItems: document.getElementById("field-items"),
   draftStatus: document.getElementById("draft-status"),
   retrySave: document.getElementById("retry-save"),
+  choice: document.getElementById("paper-choice"),
   codeLimit: document.getElementById("code-limit"),
   inputLimit: document.getElementById("input-limit"),
   paper: document.getElementById("paper"),
@@ -117,6 +118,9 @@ let progressTimer = null;
 let pendingProgress = null;
 let sendingProgress = null;
 let lastEditAt = 0;
+let editedAt = {};
+const myEdits = new Set();
+const alternatives = new Map();
 let draftLocation = "";
 let gradeUnconfirmed = false;
 let fieldCheck = null;
@@ -132,6 +136,10 @@ function resetProgress() {
   clearTimeout(progressTimer);
   progressTimer = pendingProgress = sendingProgress = null;
   lastEditAt = 0;
+  editedAt = {};
+  myEdits.clear();
+  alternatives.clear();
+  showChoice();
   draftLocation = "";
   gradeUnconfirmed = false;
   draftStatus("");
@@ -145,6 +153,195 @@ function readProgress(cache) {
   return null;
 }
 
+// A timestamp belongs to the whole solution of one question. Switching tabs,
+// loading the starter code and moving between questions are not edits.
+function questionTimes(progress) {
+  const stamps = {};
+  const at = Number(progress?.savedAt);
+  if (!Number.isSafeInteger(at) || at < 0 || at > Date.now() + clockOffset + 60000) return stamps;
+  for (const { id } of tasks) {
+    if (progress.answers?.[id] == null && progress.drafts?.[id] == null) continue;
+    const stamp = progress.editedAt == null ? at : progress.editedAt[id];
+    if (Number.isSafeInteger(stamp) && stamp >= 0 && stamp <= at) stamps[id] = stamp;
+  }
+  return stamps;
+}
+
+function combineProgress(base, extra) {
+  const result = {
+    answers: { ...base?.answers }, drafts: { ...base?.drafts }, editedAt: questionTimes(base),
+    current: base?.current || 0, savedAt: Number(base?.savedAt) || 0,
+  };
+  for (const [id, stamp] of Object.entries(questionTimes(extra))) {
+    if (stamp <= (result.editedAt[id] ?? -1)) continue;
+    for (const field of ["answers", "drafts"]) {
+      if (extra[field]?.[id] != null) result[field][id] = extra[field][id];
+      else delete result[field][id];
+    }
+    result.editedAt[id] = stamp;
+    if (stamp > result.savedAt) {
+      result.current = extra.current || 0;
+      result.savedAt = stamp;
+    }
+  }
+  return result;
+}
+
+function solutionText(task, answer, draft) {
+  const lines = task.parts?.length
+    ? task.parts.map(part => "Ответ № " + part.key + ": " + (answer?.[part.key] || "—"))
+    : ["Ответ: " + (answer || "—")];
+  return [...lines, "Ввод: " + (draft?.stdin || "—"), "", draft?.code || "Код не написан"].join("\n");
+}
+
+function sameSolution(task, a, b) {
+  const keys = task.parts?.map(part => part.key);
+  const equalAnswers = keys?.length
+    ? keys.every(key => (a.answer?.[key] ?? "") === (b.answer?.[key] ?? ""))
+    : (a.answer ?? "") === (b.answer ?? "");
+  return equalAnswers && (a.draft?.code ?? "") === (b.draft?.code ?? "")
+    && (a.draft?.stdin ?? "") === (b.draft?.stdin ?? "");
+}
+
+function mySolution(id) {
+  return { answer: answers[id], draft: drafts[id], editedAt: editedAt[id] };
+}
+
+function rememberChoices() {
+  const key = "control-choices:" + token;
+  if (!alternatives.size) {
+    sessionCache.removeItem(key);
+    return;
+  }
+  const pairs = {};
+  for (const [id, other] of alternatives) pairs[id] = [mySolution(id), other];
+  if (!sessionCache.setItem(key, JSON.stringify(pairs))) {
+    draftStatus("Выбери решение до обновления страницы.", true);
+  }
+}
+
+function savedChoices() {
+  try { return JSON.parse(sessionCache.getItem("control-choices:" + token)) || {}; }
+  catch { return {}; }
+}
+
+function restoreChoices() {
+  const saved = savedChoices();
+  for (const task of tasks) {
+    const id = task.id;
+    if (!Array.isArray(saved[id])) continue;
+    const [mine, other] = saved[id];
+    if (![mine, other].every(item => Number.isSafeInteger(item?.editedAt)
+        && item.editedAt >= 0 && item.editedAt <= Date.now() + clockOffset + 60000)) continue;
+    const latest = (editedAt[id] ?? -1) >= other.editedAt ? mySolution(id) : other;
+    if (sameSolution(task, mine, latest)) continue;
+    answers[id] = mine.answer;
+    drafts[id] = mine.draft;
+    editedAt[id] = mine.editedAt;
+    lastEditAt = Math.max(lastEditAt, latest.editedAt);
+    myEdits.add(id);
+    alternatives.set(id, latest);
+  }
+  if (alternatives.size) showChoice();
+}
+
+function showChoice() {
+  const [id, other] = alternatives.entries().next().value || [];
+  const index = tasks.findIndex(task => task.id === id);
+  els.choice.hidden = index < 0;
+  const mine = document.getElementById("choice-local");
+  const theirs = document.getElementById("choice-other");
+  if (index < 0) {
+    mine.textContent = theirs.textContent = "";
+    return;
+  }
+  const task = tasks[index];
+  document.getElementById("choice-title").textContent = "Задача " + (index + 1) + " · Два решения";
+  mine.textContent = solutionText(task, answers[id], drafts[id]);
+  theirs.textContent = solutionText(task, other.answer, other.draft);
+}
+
+function reviewChoices() {
+  if (!alternatives.size || remainingMs() <= 0) return false;
+  if (finishing) setStatus("");
+  els.choice.focus();
+  els.choice.scrollIntoView({ block: "nearest" });
+  draftStatus("Перед сдачей выбери версию решения.", true);
+  return true;
+}
+
+function chooseSolution(useOther) {
+  if (locked || finished || !alternatives.size) return;
+  const [id, other] = alternatives.entries().next().value;
+  alternatives.delete(id);
+  if (useOther) {
+    answers[id] = other.answer ?? "";
+    drafts[id] = other.draft ?? {};
+  }
+  const index = tasks.findIndex(task => task.id === id);
+  if (current === index) renderTask();
+  else showTask(index);
+  showChoice();
+  persistProgress();
+  rememberChoices();
+  if (!alternatives.size) els.switcher.querySelector('[aria-pressed="true"]')?.focus();
+}
+
+document.getElementById("choice-use").addEventListener("click", () => chooseSolution(true));
+document.getElementById("choice-keep").addEventListener("click", () => chooseSolution(false));
+
+function receiveChanges(updates, fromServer = false) {
+  if (!updates || !token || finished) return false;
+  let changed = false;
+  let redraw = false;
+  for (const task of tasks) {
+    const id = task.id;
+    const other = updates[id];
+    if (!other || !Number.isSafeInteger(other.editedAt) || other.editedAt < 0) continue;
+    const stamp = other.editedAt;
+    const seen = alternatives.get(id)?.editedAt ?? editedAt[id] ?? -1;
+    if (stamp < seen || (!fromServer && stamp === seen)) continue;
+    lastEditAt = Math.max(lastEditAt, stamp);
+    if (sameSolution(task, mySolution(id), other)) {
+      editedAt[id] = stamp;
+      if (alternatives.delete(id)) {
+        changed = true;
+        if (id === tasks[current]?.id) redraw = true;
+      }
+      continue;
+    }
+    if (myEdits.has(id)) {
+      alternatives.set(id, other);
+    } else {
+      answers[id] = other.answer ?? "";
+      drafts[id] = other.draft ?? {};
+      editedAt[id] = stamp;
+    }
+    changed = true;
+    if (id === tasks[current]?.id) redraw = true;
+  }
+  if (!changed) return false;
+  clearFieldCheck();
+  showChoice();
+  rememberChoices();
+  if (redraw) renderTask();
+  else renderTabs();
+  return true;
+}
+
+window.addEventListener("storage", event => {
+  if (!token || locked || finished || event.key !== progressStorageKey() || !event.newValue) return;
+  let peer;
+  try { peer = JSON.parse(event.newValue); } catch { return; }
+  const updates = {};
+  for (const [id, stamp] of Object.entries(questionTimes(peer))) {
+    updates[id] = { editedAt: stamp, answer: peer.answers?.[id], draft: peer.drafts?.[id] };
+  }
+  if (receiveChanges(updates) && !pendingProgress) {
+    draftStatus(alternatives.size ? "Выбери одно из двух решений." : "Обновлено из другой вкладки.", !!alternatives.size);
+  }
+});
+
 function loadProgressBlob() {
   const shared = readProgress(localCache);
   const tab = readProgress(sessionCache);
@@ -152,6 +349,9 @@ function loadProgressBlob() {
     const time = Number(draft?.savedAt);
     return time > 0 && time <= Date.now() + clockOffset + 60000 ? time : 0;
   };
+  if (tab && shared && (tab.editedAt || shared.editedAt)) {
+    return { progress: combineProgress(shared, tab), location: "tab" };
+  }
   if (tab && (!shared || validTime(tab) > validTime(shared))) return { progress: tab, location: "tab" };
   const progress = shared || { answers: loadAnswers(), drafts: loadDrafts(), current: 0, savedAt: 0 };
   return { progress, location: "browser" };
@@ -159,7 +359,9 @@ function loadProgressBlob() {
 
 function saveLocalProgress(progress) {
   const key = progressStorageKey();
-  const value = JSON.stringify(progress);
+  // A tab can write before its queued storage event has been delivered.
+  const shared = readProgress(localCache);
+  const value = JSON.stringify(shared?.editedAt ? combineProgress(progress, shared) : progress);
   if (localCache.setItem(key, value)) {
     sessionCache.removeItem(key);
     return "browser";
@@ -195,6 +397,7 @@ function snapshotProgress() {
   return {
     answers: { ...answers },
     drafts: { ...drafts },
+    editedAt: { ...editedAt },
     current,
     savedAt: lastEditAt,
   };
@@ -225,9 +428,12 @@ async function sendProgress(keepalive = false) {
     const data = await response.json();
     if (pendingProgress !== progress || locked || finished) return;
     if (response.ok && data.ok === true && data.state === "saved" && data.expired === false) {
+      const changed = receiveChanges(data.updates, true);
       pendingProgress = null;
       sessionCache.removeItem(progressStorageKey());
-      if (gradeUnconfirmed) draftStatus("Черновик сохранён. Чтобы сдать работу, повтори отправку.", true);
+      if (alternatives.size) draftStatus("Выбери одно из двух решений.", true);
+      else if (gradeUnconfirmed) draftStatus("Черновик сохранён. Чтобы сдать работу, повтори отправку.", true);
+      else if (changed) draftStatus("Черновик сохранён. Добавлены правки из другой вкладки.");
       else draftStatus("Черновик сохранён");
     } else if (data.expired) {
       finishByTimer();
@@ -261,6 +467,8 @@ function persistProgress() {
   if (!token || locked || finished) return;
   clearFieldCheck();
   lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
+  editedAt[tasks[current].id] = lastEditAt;
+  myEdits.add(tasks[current].id);
   pendingProgress = snapshotProgress();
   draftLocation = saveLocalProgress(pendingProgress);
   if (els.retrySave.hidden) draftStatus("Сохраняю…");
@@ -277,19 +485,19 @@ window.addEventListener("online", () => gradeUnconfirmed && locked ? submitGrade
 
 function pickProgress(remote) {
   const { progress: local, location } = loadProgressBlob();
+  const previous = questionTimes(remote);
+  const merged = combineProgress(remote, local);
   const remoteAt = remote && Number(remote.savedAt) || 0;
-  let localAt = Number(local.savedAt) || 0;
   const serverNow = Date.now() + clockOffset;
-  if (localAt > serverNow + 60000) localAt = 0;
-  lastEditAt = Math.max(remoteAt, Math.min(localAt, serverNow));
-  if (localAt > remoteAt) {
-    pendingProgress = { ...local, answers: { ...local.answers }, drafts: { ...local.drafts }, savedAt: lastEditAt };
+  lastEditAt = Math.max(remoteAt, Math.min(merged.savedAt, serverNow));
+  editedAt = { ...merged.editedAt };
+  if (Object.keys(editedAt).some(id => editedAt[id] > (previous[id] ?? -1))) {
+    pendingProgress = { ...merged, savedAt: lastEditAt };
     draftLocation = location;
     draftStatus("Отправляю черновик из браузера…");
     scheduleProgress(2000);
-    return local;
   }
-  return remote || local;
+  return merged;
 }
 
 function formatLeft(ms) {
@@ -491,7 +699,7 @@ function showFieldIssues(issues) {
 }
 
 async function checkFields() {
-  if (locked || finished || !token) return;
+  if (locked || finished || !token || reviewChoices()) return;
   clearFieldCheck();
   const check = fieldCheck = new AbortController();
   els.checkFields.disabled = true;
@@ -543,7 +751,7 @@ function renderTabs() {
   els.checkFields.hidden = locked || finished;
   els.next.disabled = current === tasks.length - 1;
   runner?.sync();
-  if (editor) editor.setOption("readOnly", locked);
+  if (editor) editor.setOption("readOnly", locked || alternatives.has(tasks[current]?.id));
   if (els.handIn) {
     els.handIn.disabled = finished || finishing || (locked && !gradeUnconfirmed);
     els.handIn.textContent = finished ? "Работа сдана" : finishing ? "Сдаю работу…"
@@ -553,8 +761,9 @@ function renderTabs() {
 
 function renderTask() {
   const task = tasks[current];
+  const readOnly = locked || alternatives.has(task.id);
   els.codeLimit.hidden = els.inputLimit.hidden = true;
-  els.stdin.disabled = locked;
+  els.stdin.disabled = readOnly;
   const mark = marks[task.id];
   const taskOk = mark && mark.ok === true;
   const taskBad = mark && mark.ok === false;
@@ -590,6 +799,7 @@ function renderTask() {
     ${fields}
     <p class="banner warn" id="field-limit" role="alert" hidden></p>`;
   applyDraft(task);
+  if (readOnly) els.taskView.querySelectorAll("input[name]").forEach(field => { field.disabled = true; });
   renderTabs();
   editor.refresh();
 }
@@ -634,8 +844,12 @@ function draftDifferences(questions, local, accepted) {
     ];
   }
   const rows = [];
+  const choices = savedChoices();
   questions.forEach((task, index) => {
-    const mine = fields(task, local);
+    const prior = choices[task.id]?.[0];
+    const mine = fields(task, prior ? {
+      answers: { [task.id]: prior.answer }, drafts: { [task.id]: prior.draft },
+    } : local);
     const used = fields(task, accepted);
     if (!mine.some(([, value], i) => value && value !== used[i][1])) return;
     const content = mine.filter(([, value]) => value).map(([label, value]) => label + "\n" + value).join("\n\n");
@@ -715,6 +929,7 @@ function showVariant(data) {
     answers = progress.answers && typeof progress.answers === "object" ? progress.answers : {};
     drafts = progress.drafts && typeof progress.drafts === "object" ? progress.drafts : {};
     current = Math.max(0, Math.min(Math.max(tasks.length - 1, 0), Math.trunc(Number(progress.current)) || 0));
+    if (!data.finished) restoreChoices();
     marks = {};
     finished = false;
     locked = false;
@@ -856,6 +1071,7 @@ els.next.addEventListener("click", () => showTask(current + 1));
 async function submitGrade() {
   if (!token || finishing) return false;
   if (finished) return true;
+  if (reviewChoices()) return false;
   clearFieldCheck();
   runner?.reset();
   finishing = true;
@@ -877,23 +1093,29 @@ async function submitGrade() {
     }
     // Keepalive has a small shared byte budget in browsers. Reserve it for
     // pagehide, since the combined drafts can easily exceed that budget.
+    let acknowledgement;
     try {
       // After the deadline only the hand-in can still use the grace period.
       const saved = deadline && remainingMs() <= 0 ? null : await postProgress(progress);
-      if (saved?.ok && (await saved.json()).state === "finished") {
-        await loadVariant(false, false);
-        if (!finished) draftStatus("Работа сдана. Обнови страницу, чтобы увидеть результат.", true);
-        return finished;
-      }
+      acknowledgement = saved?.ok && await saved.json();
     } catch (error) {
       /* grade still sends the code that was in the editor */
     }
     if (submittedToken !== token) return false;
+    if (acknowledgement?.state === "finished") {
+      await loadVariant(false, false);
+      if (!finished) draftStatus("Работа сдана. Обнови страницу, чтобы увидеть результат.", true);
+      return finished;
+    }
+    if (acknowledgement?.state === "saved" && acknowledgement.ok === true) {
+      receiveChanges(acknowledgement.updates, true);
+      if (reviewChoices()) return false;
+    }
     const response = await fetch("/api/control/grade", {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
-        token, answers: collectAnswers(), drafts: progress.drafts, savedAt: progress.savedAt, sync_submission: true,
+        token, ...progress, answers: collectAnswers(), sync_submission: true,
       }),
       signal: window.AbortSignal?.timeout?.(30000),
     });
@@ -923,7 +1145,7 @@ async function submitGrade() {
     } else if (data.save_error) {
       setStatus(data.save_error);
     } else {
-      setStatus(data.expired ? "Время вышло." : data.progress ? "Открыта уже сданная работа." : "");
+      setStatus(data.expired ? "Время вышло." : data.progress && !data.submitted ? "Открыта уже сданная работа." : "");
     }
     els.result.scrollIntoView({ behavior: "smooth", block: "nearest" });
     if (data.expired && !data.progress) await loadVariant(false, false);
@@ -935,7 +1157,7 @@ async function submitGrade() {
   } finally {
     finishing = false;
     if (!finished && token === submittedToken) {
-      gradeUnconfirmed = true;
+      gradeUnconfirmed = !alternatives.size || remainingMs() <= 0;
       locked = remainingMs() <= 0;
       renderTask();
       if (!locked) {
@@ -959,6 +1181,7 @@ els.paper.addEventListener("submit", (event) => {
 if (els.handIn) {
   els.handIn.addEventListener("click", () => {
     if (finished || finishing) return;
+    if (reviewChoices()) return;
     readAnswerFields();
     const blank = tasks.length - filledCount();
     if (!locked && blank > 0 && !window.confirm(`В ${blank} из ${tasks.length} задач остались пустые поля. Сдать работу как есть?`)) return;

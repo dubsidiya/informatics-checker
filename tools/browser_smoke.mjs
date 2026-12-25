@@ -1660,6 +1660,146 @@ async function checkLostVerdict(send, site) {
   await send("Target.disposeBrowserContext", { browserContextId: profile });
 }
 
+async function checkPaperTabs(send) {
+  const site = await startServer("paper-tabs");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const first = await openTab(send, profile);
+  await first.visit(site + "/control");
+  await first.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Две задачи";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-qa";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await first.until("tokenKey && !els.start.disabled");
+  await first.js("els.start.click()");
+  await first.until("examLive() && tasks.length === 10");
+  const second = await openTab(send, profile);
+  await second.visit(site + "/control");
+  await second.until("examLive() && tasks.length === 10");
+  // A tab with no browser storage must also receive edits through the server.
+  const remote = await openTab(send, profile);
+  await remote.call("Page.enable");
+  await remote.call("Page.addScriptToEvaluateOnNewDocument", {source:`
+    for (const key of ["localStorage","sessionStorage"]) {
+      Object.defineProperty(window, key, {get(){throw Error("blocked");}});
+    }
+    window.addEventListener("storage", event => event.stopImmediatePropagation(), true);
+  `});
+  await remote.visit(site + "/control");
+  await remote.until("tokenKey && !els.start.disabled");
+  await remote.js("els.start.click()");
+  await remote.until("examLive() && tasks.length === 10");
+  assert.equal(await remote.js("token"), await first.js("token"));
+  const [a, b, c] = await first.js('tasks.map((t,i) => !t.parts?.length ? i : -1).filter(i => i >= 0)');
+  const edit = async (tab, i, n, save = true) => {
+    await tab.js(`{
+      showTask(${i});
+      editor.setValue("print(${n})");
+      els.stdin.value = "input-${n}";
+      els.stdin.dispatchEvent(new Event("input"));
+      const field = els.taskView.querySelector("input[name]");
+      field.value = "${n}";
+      field.dispatchEvent(new Event("input", { bubbles:true }));
+      if (${save}) sendProgress();
+    }`);
+    if (save) await tab.until('!pendingProgress');
+  };
+  await edit(first, a, 481);
+  await edit(second, b, 986);
+  await first.until("filledCount() === 2");
+  await second.until("filledCount() === 2");
+  const inspect = async (tab, index, n) => {
+    await tab.js("showTask(" + index + ")");
+    assert.deepEqual(await tab.js('[editor.getValue(), els.stdin.value, els.taskView.querySelector("input[name]").value]'),
+      ["print(" + n + ")", "input-" + n, String(n)]);
+  };
+  await inspect(second, a, 481);
+  await inspect(first, b, 986);
+  await first.js("els.checkFields.click()");
+  await first.until('!els.checkFields.disabled');
+  const missing = await first.js('[...els.fieldItems.querySelectorAll(".unanswered button")].map(b => Number(b.textContent)-1)');
+  assert.equal(missing.length, 8);
+  assert(!missing.includes(a) && !missing.includes(b));
+  await remote.call("Page.bringToFront");
+  assert.equal(await remote.js("filledCount()"), 0);
+  await edit(remote, c, 354);
+  await remote.until("filledCount() === 3");
+  await inspect(remote, a, 481);
+  await inspect(remote, b, 986);
+  await inspect(remote, c, 354);
+  assert.equal(await second.js("filledCount()"), 2);
+  await second.call("Page.bringToFront");
+  await second.js('window.confirm = () => true; els.handIn.click()');
+  await second.until("finished && locked && !finishing");
+  const teacher = await openTab(send);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  await teacher.js('document.getElementById("tab-controls").click(); document.querySelector("[data-control]").click()');
+  await teacher.until('attemptBox.querySelector(".control-code")');
+  assert.equal(await teacher.js("summary.total_attempts"), 1);
+  assert(await teacher.js('[481,986,354].every(n => attemptBox.textContent.includes("print(" + n + ")") && attemptBox.textContent.includes("Ответ ученика — " + n))'));
+  await second.reload();
+  await second.until("finished && locked");
+  await inspect(second, a, 481);
+  await inspect(second, b, 986);
+  await inspect(second, c, 354);
+  console.log("ok  three tabs including one with storage blocked contribute to one teacher record and all three solutions survive reload");
+  await second.js("els.start.click()");
+  await second.until("examLive() && tasks.length === 10");
+  await first.js("allowLeave = true");
+  await first.reload();
+  await first.until("examLive() && tasks.length === 10");
+  const q = await second.js('tasks.findIndex(t => !t.parts?.length)');
+  await edit(first, q, 189);
+  await second.call("Page.bringToFront");
+  await edit(second, q, 257);
+  await first.call("Page.bringToFront");
+  await first.until('!els.choice.hidden && document.getElementById("choice-other").textContent.includes("print(257)")');
+  await first.js("allowLeave = true");
+  await first.reload();
+  await first.until('examLive() && !els.choice.hidden && document.getElementById("choice-other").textContent.includes("print(257)")');
+  assert(await first.js('editor.getOption("readOnly") && els.stdin.disabled && els.taskView.querySelector("input[name]").disabled'));
+  await first.js('els.choice.querySelector("summary").click(); window.confirm = () => true; els.handIn.click()');
+  assert(await first.js('!finished && !finishing && !locked && editor.getValue()==="print(189)" && document.getElementById("choice-local").textContent.includes("input-189")'));
+  await first.js('document.getElementById("choice-keep").click(); sendProgress()');
+  await first.until('!pendingProgress && els.choice.hidden');
+  await second.until('!els.choice.hidden && document.getElementById("choice-other").textContent.includes("print(189)")');
+  await second.js('document.getElementById("choice-use").click(); sendProgress()');
+  await second.until('!pendingProgress && els.choice.hidden');
+  await inspect(second, q, 189);
+  await first.until("els.choice.hidden && !editor.getOption('readOnly') && !els.stdin.disabled");
+  assert(await first.js('!sessionStorage.getItem("control-choices:" + token)'));
+  await second.js('window.confirm = () => true; els.handIn.click()');
+  await second.until('finished && locked');
+  await inspect(second, q, 189);
+  console.log("ok  conflicting solutions require a choice, both options preserve answer, input and source together");
+  // The last autosave can be the first time a tab learns about a conflict.
+  await second.js("els.start.click()");
+  await second.until("examLive() && tasks.length === 10");
+  await remote.js("allowLeave = true");
+  await remote.reload();
+  await remote.until("tokenKey && !els.start.disabled");
+  await remote.js("els.start.click()");
+  await remote.until("examLive() && tasks.length === 10");
+  assert.equal(await remote.js("token"), await second.js("token"));
+  const last = await second.js("tasks.findIndex(t => !t.parts?.length)");
+  await edit(remote, last, 712);
+  await edit(second, last, 811);
+  await remote.call("Page.bringToFront");
+  await remote.js("window.confirm = () => true; els.handIn.click()");
+  await remote.until("!els.choice.hidden && !finishing && !locked");
+  assert(await remote.js("!els.status.textContent && !els.handIn.disabled && clockHandle && !finished"));
+  await inspect(remote, last, 712);
+  // Simulate the client clock reaching zero without extending the server's deadline.
+  await remote.js("deadline = Date.now() + clockOffset - 1; renderClock()");
+  await remote.until("finished && locked && !finishing");
+  await inspect(remote, last, 811);
+  assert(await remote.js('els.choice.hidden && document.getElementById("local-draft").textContent.includes("print(712)")'));
+  console.log("ok  conflict discovered on hand-in resumes the timer, expiry shows the accepted revision and keeps the alternative");
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+}
+
 async function checkConcurrentHandIn(send, site) {
   const profile = (await send("Target.createBrowserContext")).browserContextId;
   const first = await openTab(send, profile);
@@ -1847,6 +1987,7 @@ async function run() {
   await checkRevocation(send, merged);
   await checkPractice(send, merged);
   await checkConcurrentHandIn(send, source);
+  await checkPaperTabs(send);
   await checkLostVerdict(send, target);
   await checkExamTabs(send);
   await checkLargeCopy(await openTab(send));

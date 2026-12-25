@@ -480,6 +480,51 @@ test("a control tab backup never supplants newer shared or server work", () => {
   assert.equal(page.pickProgress({ savedAt: 183 }).answers.q, "shared");
 });
 
+test("question timestamps combine delayed local edits with server work without mixing fields", () => {
+  const page = draftPage();
+  const { ctx } = page;
+  require("node:vm").runInContext('tasks = [{id:"q"}, {id:"r"}, {id:"s"}]', ctx);
+  const server = {
+    savedAt: 200, current: 1, editedAt: {q: 120, r: 200},
+    answers: {q: "12", r: "20"}, drafts: {q: {code: "print(12)"}, r: {code: "print(20)"}},
+  };
+  const local = {
+    savedAt: 190, current: 2, editedAt: {q: 111, s: 190},
+    answers: {q: "11", r: "", s: "19"}, drafts: {q: {code: "print(11)"}, s: {code: "print(19)", stdin: "1"}},
+  };
+  page.entries.set("control-progress:example", JSON.stringify(local));
+  const merged = page.pickProgress(server);
+  assert.equal(merged.answers.q, "12");
+  assert.equal(merged.answers.r, "20");
+  assert.equal(merged.answers.s, "19");
+  assert.equal(merged.current, 1);
+  assert.equal(merged.drafts.s.stdin, "1");
+  assert.equal(merged.drafts.q.code, "print(12)");
+  assert.equal(page.timers.size, 1);
+  page.sendProgress();
+  assert.deepEqual(page.requests[0].body.editedAt, { q:120, r:200, s:190 });
+  assert.equal(page.requests[0].body.savedAt, 200);
+  ctx.saveLocalProgress(server);
+  const copy = JSON.parse(page.entries.get("control-progress:example"));
+  assert.deepEqual(copy.answers, {q:"12", r:"20", s:"19"});
+});
+
+test("clearing an answer is an edit but reading an empty starter in another tab is not", () => {
+  const { ctx } = draftPage();
+  const old = { savedAt: 10, answers: {q: "1"}, drafts: {q: {code:"print(1)", stdin:"0"}} };
+  const changed = { savedAt: 20, answers: {q: ""}, drafts: {q: {code:"", stdin:""}}, editedAt: {} };
+  assert.equal(ctx.combineProgress(old, changed).answers.q, "1");
+  changed.editedAt.q = 20;
+  const merged = ctx.combineProgress(old, changed);
+  assert.equal(merged.answers.q, "");
+  assert.equal(merged.drafts.q.code, "");
+  const later = {savedAt: 30, answers: {q: "1"}, editedAt: {q: 30}};
+  assert.equal(ctx.combineProgress(old, later).drafts.q, undefined);
+  const game = { parts: [{key:"19"}, {key:"20"}, {key:"21"}] };
+  assert(!ctx.sameSolution(game, {answer:{"20":"1 2"}}, {answer:{"20":"1 3"}}));
+  assert(!ctx.sameSolution({}, {answer:"—"}, {answer:""}));
+});
+
 test("restored local edits keep their timestamp and a stale save stops retrying", async () => {
   const page = draftPage();
   page.entries.set("control-progress:example", JSON.stringify({ answers: { q: "11" }, savedAt: 200 }));
