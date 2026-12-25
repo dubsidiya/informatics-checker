@@ -193,9 +193,80 @@ async function handIn(page, site) {
   console.log("ok  hand-in after disconnection, full-size drafts and reload");
 }
 
+async function checkMentor(page) {
+  // Hold real replies after reading their bodies. Cancellation alone cannot undo a delivered response.
+  await page.js(`
+    window.realFetch = fetch;
+    window.replies = [];
+    window.fetch = async (url, opts) => {
+      if (url.startsWith("/api/ans/review?")) {
+        await new Promise(resolve => window.resumeReview = resolve);
+        return Response.json({state: "done", review: "ПРОШЛЫЙ РАЗБОР"});
+      }
+      const result = await realFetch(url, opts);
+      if (url !== "/api/tutor/ask" || JSON.parse(opts.body).action === "next_step") return result;
+      const data = await result.json();
+      await new Promise(resolve => replies.push({resolve, draft: JSON.parse(opts.body), data}));
+      return Response.json(data, {status: result.status});
+    };
+    editor.setValue("print(1)");
+    els.run.click();
+  `);
+  await page.until('lastCheck?.attempt_id && typeof resumeReview === "function"');
+  await page.js('els.tutorChips.querySelector("[data-tutor-chip=next_step]").click()');
+  await page.until('els.tutorHistory.querySelector("[data-draft-stamp]")?.hidden');
+  await page.js('els.tutorChips.querySelector("[data-tutor-chip=why_fail]").click()');
+  await page.until("replies.length === 1");
+  assert(await page.js('replies[0].draft.attempt_id === lastCheck.attempt_id && replies[0].data.reply.length > 0'));
+  await page.js('editor.setValue("print(2)"); resumeReview()');
+  await page.until('!els.tutorLoading.getClientRects().length && !els.tutorChips.querySelector("button:disabled")');
+  assert(await page.js('!tutorReviewReady && !els.tutorSees.textContent.includes("проверка")'));
+  assert(await page.js('!els.tutorHistory.querySelector("[data-draft-stamp]").hidden && loadTutorHistory(currentId).length === 2'));
+  await page.js('els.tutorChips.querySelector("[data-tutor-chip=start]").click()');
+  await page.until("replies.length === 2");
+  await page.js("replies[0].resolve()");
+  await pause(100);
+  assert(await page.js('!!els.tutorChips.querySelector("button:disabled") && replies[1].draft.attempt_id === 0'));
+  await page.js("replies[1].resolve()");
+  await page.until('els.tutorHistory.querySelectorAll("article").length === 4 && !els.tutorHistory.querySelector(".pending")');
+  assert(await page.js('loadTutorHistory(currentId)[3].text === replies[1].data.reply && !tutorReviewReady'));
+  console.log("ok  edited draft, late review and two out-of-order mentor responses");
+
+  await page.js(`
+    window.fetch = async (url, opts) => {
+      if (url === "/api/tutor/ask") return Response.json({state: "pending", request_id: 731});
+      if (url === "/api/tutor/status/731") {
+        window.pollSignal = opts.signal;
+        await new Promise(resolve => window.resumePoll = resolve);
+        return Response.json({state: "done", reply: "ОТВЕТ ДЛЯ ДРУГОЙ ЗАДАЧИ"});
+      }
+      return realFetch(url, opts);
+    };
+    els.tutorChips.querySelector("[data-tutor-chip=read]").click();
+  `);
+  await page.until('typeof resumePoll === "function"');
+  await page.js('openProblem("ege7-177", true)');
+  await page.js('resumePoll(); window.fetch = realFetch');
+  assert(await page.js('pollSignal.aborted && !els.tutorHistory.textContent && loadTutorHistory("sum-two").length === 4'));
+  await page.js('openProblem("sum-two", true)');
+  console.log("ok  changing tasks cancels mentor polling and preserves only complete messages");
+
+  // Start the exam without a broadcast, as on a second device.
+  await page.js('window.activeTest = pingExam("start", {topic:"ввод-вывод"})');
+  assert(await page.js('activeTest.then(exam => !!exam?.id)'));
+  await page.js('els.tutorChips.querySelector("[data-tutor-chip=start]").click()');
+  await page.until('[...document.querySelectorAll(".practice-assist")].every(e=>!e.getClientRects().length)');
+  assert(await page.js('!els.tutorHistory.textContent && !els.ideaList.textContent && !els.result.textContent'));
+  assert(await page.js('activeTest.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
+  await page.js('openProblem("sum-two", true)');
+  await page.until('assistAllowed() && !!els.tutorHistory.textContent');
+  console.log("ok  practice help locked by the server, available again after the exam");
+}
+
 async function protectDrafts(first, second, site) {
   await first.visit(site + "/#sum-two");
   await first.until('studentId && currentProblem?.id==="sum-two"');
+  await checkMentor(first);
   await first.js('editor.setValue("print(81)")');
   await second.visit(site + "/#sum-two");
   await second.until('editor.getValue()==="print(81)"');
@@ -298,20 +369,20 @@ async function transferJournal(page, source, target) {
     await upload("backup.json");
     await page.until('!restoreNote.hidden && board.classList.contains("hidden")');
     await login(page);
-    assert.equal(await page.js("summary.total_attempts"), 1);
+    assert.equal(await page.js("summary.total_attempts"), 2);
   }
   for (const file of ["attempts.csv", "attempts.json"]) {
     await page.js("clearNote()");
     await upload(file);
-    await page.until('!importOpen.disabled && importNote.textContent.includes("Пропущено — 1")');
-    assert.equal(await page.js("summary.total_attempts"), 1);
+    await page.until('!importOpen.disabled && importNote.textContent.includes("Пропущено — 2")');
+    assert.equal(await page.js("summary.total_attempts"), 2);
   }
   console.log("ok  CSV and JSON files download and reimport without duplicates");
   await page.js('document.querySelector("[data-view=controls]").click(); document.querySelector("[data-control]").click()');
   await page.until('attemptBox.querySelectorAll(".control-code").length === 10');
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>
     block.textContent === ("#" + "я".repeat(29978) + "\\nprint(" + i + ")").padEnd(30000, " "))`));
-  console.log("ok  backup upload twice, one attempt, all ten programs identical");
+  console.log("ok  backup upload twice, two attempts, all ten programs identical");
 }
 
 async function checkLogout(first, second, site) {

@@ -101,11 +101,11 @@ let sessionName = "";
 let checkController = null;
 let checkGeneration = 0;
 let lastCheck = null;
-let tutorBusy = false;
+let tutorRequest = null;
+let tutorStatusGeneration = 0;
 let tutorReviewReady = false;
 let tutorChipKey = "";
 let tutorChipPointer = false;
-let tutorActiveAction = "";
 let ideaStepsCache = [];
 let ideaShown = 0;
 const assessmentChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-assessment") : null;
@@ -283,7 +283,15 @@ function forgetStaleResult() {
   if (saved && !resultMatchesCode(saved) && codeDrafts.current(codeKey(currentId))) {
     localCache.removeItem(resultKey(currentId));
   }
+  const hadFeedback = Boolean(lastCheck || tutorReviewReady || tutorRequest);
   lastCheck = null;
+  stopReview();
+  cancelTutorRequest();
+  if (assistAllowed()) {
+    if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
+    if (hadFeedback) renderTutorChips();
+    markOlderReplies();
+  }
   if (els.result && !els.result.classList.contains("hidden")) {
     setResultOpen(false);
     els.result.innerHTML = "";
@@ -897,18 +905,13 @@ async function openProblem(id, updateHash) {
   currentId = id;
   currentProblem = null;
   codeDrafts.close();
-  els.coach?.classList.add("hidden");
-  els.readHelp?.classList.add("hidden");
-  if (els.mistakeGuide) els.mistakeGuide.hidden = true;
-  ideaStepsCache = [];
-  renderIdeaSteps();
+  clearAssistance();
   els.run.disabled = true;
   els.run.textContent = "Проверить";
   lockPendingEditor(true);
   setCode("");
   if (studentId && !examMode && id) localCache.setItem(workspaceKey() + ":task", id);
   lastCheck = null;
-  tutorReviewReady = false;
   if (updateHash) {
     history.replaceState(null, "", `#${id}`);
   }
@@ -1000,14 +1003,14 @@ async function openProblem(id, updateHash) {
         </div>
       </div>
     `).join("");
-    if (!examMode && !problem.method && problem.fast_path && els.coach) {
+    if (assistAllowed() && !problem.method && problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";
       fast.innerHTML = `<strong>Быстрый путь:</strong> ${escapeHtml(problem.fast_path)}`;
       els.coach.appendChild(fast);
     }
     if (els.mistakeGuide) {
-      const items = examMode ? [] : (problem.mistake_hints || []).slice(0, problem.method ? 1 : 3);
+      const items = assistAllowed() ? (problem.mistake_hints || []).slice(0, problem.method ? 1 : 3) : [];
       els.mistakeGuide.open = false;
       els.mistakeGuide.hidden = !items.length;
       els.mistakeGuide.innerHTML = items.length
@@ -1046,6 +1049,9 @@ async function openProblem(id, updateHash) {
     tutorReviewReady = false;
     loadIdeaSteps(id);
     refreshTutorChrome();
+    if (assistAllowed() && lastCheck?.attempt_id && lastCheck.status !== "ok") {
+      watchAnsReview(lastCheck.attempt_id, id);
+    }
   } catch {
     if (gen !== openGen) return;
     els.title.textContent = "Не удалось открыть задачу";
@@ -1074,6 +1080,7 @@ async function check() {
   }
   if (requestGeneration !== checkGeneration) return;
   const submittedCode = getCode();
+  cancelTutorRequest();
   els.run.disabled = true;
   els.run.textContent = "Проверяю…";
   const controller = new AbortController();
@@ -1092,6 +1099,7 @@ async function check() {
     });
     const data = await response.json();
     if (requestGeneration !== checkGeneration) return;
+    applyAssistPolicy(data);
     if (!response.ok) {
       throw new Error(data.detail || "Ошибка проверки");
     }
@@ -1120,15 +1128,10 @@ async function check() {
       els.result.innerHTML = `<div class="banner warn">${notice} Код изменился во время проверки. Проверь новую версию.</div>`;
       return;
     }
-    if (data.practice_assist === false && !examMode && currentProblem) {
-      currentProblem.practice_assist = false;
-      els.coach?.classList.add("hidden");
-      els.readHelp?.classList.add("hidden");
-      if (els.mistakeGuide) els.mistakeGuide.hidden = true;
-    }
+    cancelTutorRequest();
+    stopReview();
     if (examMode || assistAllowed()) saveResult(currentId, data);
     lastCheck = data;
-    tutorReviewReady = false;
     renderResult(data, checkPagePosition);
     refreshTutorChrome();
     if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
@@ -1616,8 +1619,15 @@ function ruPlural(n, one, few, many) {
 }
 
 let ansReviewTimer = null;
+function stopReview() {
+  clearTimeout(ansReviewTimer);
+  ansReviewTimer = null;
+  tutorReviewReady = false;
+}
+
 function watchAnsReview(attemptId, problemId) {
-  if (ansReviewTimer) clearTimeout(ansReviewTimer);
+  stopReview();
+  const gen = openGen;
   const started = Date.now();
   const box = document.createElement("div");
   box.className = "explain-block ans-review";
@@ -1626,35 +1636,36 @@ function watchAnsReview(attemptId, problemId) {
   const old = els.result.querySelector(".ans-review");
   if (old) old.remove();
   els.result.appendChild(box);
+  const isCurrent = () => gen === openGen && problemId === currentId && assistAllowed()
+    && lastCheck?.attempt_id === attemptId && els.result.contains(box);
   const tick = async () => {
-    if (problemId !== currentId) return;
-    const current = els.result.querySelector(`.ans-review[data-attempt="${attemptId}"]`);
-    if (!current) return;
+    if (!isCurrent()) return;
     try {
       const response = await fetch(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, { cache: "no-store" });
+      if (!isCurrent()) return;
       if (response.status === 401) {
-        current.remove();
+        box.remove();
         return;
       }
       if (response.ok) {
         const info = await response.json();
+        if (!isCurrent() || !applyAssistPolicy(info)) return;
         if (info.state === "done" && info.review) {
           tutorReviewReady = true;
-          const ask = assistAllowed()
-            ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`
-            : "";
-          current.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>${ask}`;
+          const ask = `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`;
+          box.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>${ask}`;
           refreshTutorChrome();
           return;
         }
         if (info.state === "none") {
-          current.remove();
+          box.remove();
           return;
         }
       }
     } catch (err) { /* повторим позже */ }
+    if (!isCurrent()) return;
     if (Date.now() - started > 8 * 60 * 1000) {
-      current.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+      box.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
       return;
     }
     ansReviewTimer = setTimeout(tick, 6000);
@@ -1787,6 +1798,7 @@ function resetCode() {
   if (!window.confirm("Вернуть заготовку? Текст в поле заменится.")) return;
   setCode(starterFor(currentProblem), true);
   persistCode();
+  forgetStaleResult();
 }
 
 function nextUnsolvedItem() {
@@ -1861,11 +1873,12 @@ async function viewSolution(button) {
       body: JSON.stringify({ problem_id: currentId }),
     });
     const data = await response.json().catch(() => ({}));
-    if (generation !== openGen || !assistAllowed()) return;
+    if (generation !== openGen || !applyAssistPolicy(data) || !button.isConnected) return;
     if (!response.ok) throw new Error(data.detail || "Не удалось открыть решение");
     renderSolution(data);
     saveResult(currentId, { status: "solution_viewed", solution: data, tries: data.failed_attempts });
   } catch (error) {
+    if (generation !== openGen || !assistAllowed() || !button.isConnected) return;
     button.disabled = false;
     button.textContent = "Посмотреть подробное решение";
     const note = document.createElement("p");
@@ -1905,8 +1918,41 @@ if (els.onboardOk) {
 }
 
 function assistAllowed() {
-  return !examMode && currentProblem?.practice_assist !== false && Boolean(els.tutor);
+  return Boolean(currentProblem && currentProblem.id === currentId && !examMode
+    && currentProblem.practice_assist !== false && !window.studentAccount?.closing?.() && els.tutor);
 }
+
+function clearAssistance() {
+  cancelTutorRequest();
+  stopReview();
+  syncAssistVisibility();
+  els.coach?.classList.add("hidden");
+  els.readHelp?.classList.add("hidden");
+  if (els.mistakeGuide) els.mistakeGuide.hidden = true;
+  if (els.tutorHistory) els.tutorHistory.replaceChildren();
+  if (els.tutorDepth) els.tutorDepth.textContent = "Шаг 1 · Направление";
+  ideaStepsCache = [];
+  renderIdeaSteps();
+}
+
+function applyAssistPolicy(data) {
+  if (data.practice_assist === false && !examMode && currentProblem && currentProblem.practice_assist !== false) {
+    currentProblem.practice_assist = false;
+    lastCheck = null;
+    clearAssistance();
+    setResultOpen(false);
+    els.result.replaceChildren();
+  }
+  return assistAllowed();
+}
+
+window.addEventListener("accountreset", () => {
+  ++openGen;
+  ++checkGeneration;
+  checkController?.abort();
+  currentProblem = null;
+  clearAssistance();
+});
 
 function syncAssistVisibility() {
   const show = assistAllowed();
@@ -1961,9 +2007,17 @@ function renderSafeMarkdown(text) {
   return html.replace(/@@CODE(\d+)@@/g, (_, index) => blocks[Number(index)] || "");
 }
 
+function markOlderReplies() {
+  const labels = els.tutorHistory?.querySelectorAll("[data-draft-stamp]");
+  if (!labels?.length) return;
+  const stamp = codeStamp(getCode());
+  for (const label of labels) label.hidden = label.dataset.draftStamp === stamp;
+}
+
 function renderTutorHistory(options = {}) {
   if (!els.tutorHistory) return;
   const items = loadTutorHistory(currentId);
+  if (options.question) items.push(options.question);
   const pending = options.pending
     ? `<article class="tutor-msg assistant pending"><p>Наставник готовит ответ…</p></article>`
     : "";
@@ -1971,9 +2025,11 @@ function renderTutorHistory(options = {}) {
     const fresh = options.fresh && index === items.length - 1 && item.role !== "student";
     return `
     <article class="tutor-msg ${item.role === "student" ? "student" : "assistant"}${fresh ? " fresh" : ""}">
+      ${item.stamp ? `<small class="muted" data-draft-stamp="${escapeAttr(item.stamp)}">К предыдущей версии кода</small>` : ""}
       ${renderSafeMarkdown(item.text || "")}
     </article>`;
   }).join("") + pending;
+  markOlderReplies();
   els.tutorHistory.scrollTop = els.tutorHistory.scrollHeight;
 }
 
@@ -2000,8 +2056,8 @@ function tutorChipsSignature() {
 function syncTutorChipState() {
   if (!els.tutorChips) return;
   els.tutorChips.querySelectorAll("button[data-tutor-chip]").forEach((button) => {
-    const active = tutorBusy && button.dataset.tutorChip === tutorActiveAction;
-    button.disabled = tutorBusy;
+    const active = button.dataset.tutorChip === tutorRequest?.action;
+    button.disabled = Boolean(tutorRequest);
     button.classList.toggle("busy", active);
     button.classList.toggle("active", active);
     button.setAttribute("aria-busy", String(active));
@@ -2015,7 +2071,7 @@ function renderTutorChips() {
   if (!els.tutorChips) return;
   const key = tutorChipsSignature();
   const hasButtons = els.tutorChips.childElementCount > 0;
-  if (hasButtons && (tutorChipPointer || tutorBusy || key === tutorChipKey)) {
+  if (hasButtons && (tutorChipPointer || tutorRequest || key === tutorChipKey)) {
     syncTutorChipState();
     return;
   }
@@ -2057,26 +2113,22 @@ async function refreshTutorChrome() {
   syncAssistVisibility();
   if (!assistAllowed() || !currentId) return;
   const gen = openGen;
+  const statusGeneration = ++tutorStatusGeneration;
   if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
   renderTutorChips();
-  renderTutorHistory();
+  if (!tutorRequest) renderTutorHistory();
   const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
   if (!loggedIn) return;
   try {
     const response = await fetch(`/api/tutor/status?problem_id=${encodeURIComponent(currentId)}`, { cache: "no-store" });
-    if (!response.ok) return;
     const data = await response.json();
-    if (gen !== openGen || !assistAllowed()) return;
+    if (gen !== openGen || !applyAssistPolicy(data) || !response.ok || statusGeneration !== tutorStatusGeneration) return;
     if (els.tutorDepth) {
       els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
     }
     if (els.tutorNote) els.tutorNote.textContent = data.anti_spoiler || "Подсказываю по шагам, готовый ответ не выдаю";
-    if (els.tutorSees && Array.isArray(data.sees) && data.sees.length) {
-      const sees = data.sees.slice();
-      if (editorSelection().trim() && !sees.includes("выделенные строки")) sees.push("выделенные строки");
-      els.tutorSees.textContent = `Вижу: ${sees.join(" · ")}`;
-    }
-    if (data.review_ready) tutorReviewReady = true;
+    if (data.review_ready && data.attempt_id && data.attempt_id === lastCheck?.attempt_id) tutorReviewReady = true;
+    if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
     renderTutorChips();
   } catch {
     /* badge stays on the last local state */
@@ -2102,100 +2154,94 @@ function pushTutorMessage(text) {
   scrollNodeIntoPage(els.tutorHistory && els.tutorHistory.lastElementChild);
 }
 
+function finishTutorRequest(request) {
+  if (tutorRequest !== request) return;
+  clearTimeout(request.timeout);
+  tutorRequest = null;
+  setTutorLoading(false);
+  if (assistAllowed()) renderTutorChips();
+}
+
+function cancelTutorRequest() {
+  const request = tutorRequest;
+  if (!request) return;
+  finishTutorRequest(request);
+  request.controller.abort();
+  if (assistAllowed()) renderTutorHistory();
+}
+
 async function askTutor(action) {
-  if (!assistAllowed() || !currentId) return;
-  const askedFor = currentId;
-  const gen = openGen;
-  const stillOpen = () => gen === openGen && currentId === askedFor && assistAllowed();
   const preset = String(action || "").trim();
-  if (!preset) return;
-  if (tutorBusy) {
-    pushTutorMessage("Помощник ещё готовит предыдущий ответ. Подожди секунду.");
-    return;
-  }
+  if (!preset || tutorRequest || !assistAllowed()) return;
+  const code = getCode();
+  const selection = editorSelection();
+  const request = { action: preset, controller: new AbortController() };
+  const stillOpen = () => tutorRequest === request && assistAllowed();
+  tutorRequest = request;
+  request.timeout = setTimeout(() => {
+    if (!stillOpen()) return;
+    cancelTutorRequest();
+    pushTutorMessage("Наставник не успел ответить. Попробуй ещё раз.");
+  }, 70000);
   openTutorPanel();
-  tutorBusy = true;
-  tutorActiveAction = preset;
   setTutorLoading(true);
   renderTutorChips();
-  const started = Date.now();
   try {
-    let loggedIn = false;
-    try {
-      loggedIn = await ensureSession();
-    } catch (error) {
-      if (stillOpen()) pushTutorMessage((error && error.message) || "Не удалось проверить вход. Обнови страницу и попробуй ещё раз.");
-      return;
-    }
+    const loggedIn = await ensureSession();
     if (!stillOpen()) return;
     if (!loggedIn) {
       window.studentAccount.focus();
       return;
     }
-    const history = loadTutorHistory(currentId);
-    history.push({ role: "student", text: chipLabel(preset) });
-    saveTutorHistory(currentId, history);
-    renderTutorHistory({ pending: true });
-    const response = await fetch("/api/tutor/ask", {
+    const question = { role: "student", text: chipLabel(preset) };
+    renderTutorHistory({ pending: true, question });
+    const signal = request.controller.signal;
+    let response = await fetch("/api/tutor/ask", {
       method: "POST",
       headers: csrfHeaders(),
+      signal,
       body: JSON.stringify({
-        problem_id: currentId,
-        action: preset,
-        code: getCode(),
-        selection: editorSelection(),
-        attempt_id: lastCheck && lastCheck.attempt_id ? lastCheck.attempt_id : 0,
+        problem_id: currentId, action: preset, code, selection, attempt_id: lastCheck?.attempt_id || 0,
       }),
     });
-    let data = await response.json().catch(() => ({}));
-    if (!stillOpen()) return;
+    let data = await response.json();
+    if (!stillOpen() || !applyAssistPolicy(data)) return;
     if (response.ok && data.state === "pending" && data.request_id) {
-      data = await pollTutorReply(data.request_id, askedFor);
-      if (!data) return;
+      const result = await pollTutorReply(data.request_id, signal);
+      if (!stillOpen() || !result || !applyAssistPolicy(result.data)) return;
+      ({ data, response } = result);
     }
-    const reply = response.ok
-      ? (data.reply || "Помощник не смог ответить.")
-      : (data.detail || "Помощник сейчас недоступен.");
-    const elapsed = Date.now() - started;
-    if (elapsed < 450) await waitMs(450 - elapsed);
-    if (!stillOpen()) return;
-    history.push({ role: "assistant", text: reply });
+    if (!response.ok || !data.reply) {
+      pushTutorMessage(data.detail || "Помощник сейчас недоступен.");
+      return;
+    }
+    const history = loadTutorHistory(currentId);
+    const stamp = ["start", "read", "idea", "hint"].includes(preset) ? null : codeStamp(code);
+    history.push(question, { role: "assistant", text: data.reply, stamp });
     saveTutorHistory(currentId, history);
-    if (response.ok) {
-      if (els.tutorDepth) {
-        els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
-      }
-      if (els.tutorSees && data.sees_line) els.tutorSees.textContent = data.sees_line;
-      if (els.tutorNote && data.anti_spoiler) els.tutorNote.textContent = data.anti_spoiler;
+    if (els.tutorDepth) {
+      els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
     }
+    if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
+    if (els.tutorNote && data.anti_spoiler) els.tutorNote.textContent = data.anti_spoiler;
     renderTutorHistory({ fresh: true });
     scrollNodeIntoPage(els.tutorHistory && els.tutorHistory.lastElementChild);
   } catch {
-    const elapsed = Date.now() - started;
-    if (elapsed < 450) await waitMs(450 - elapsed);
     if (stillOpen()) pushTutorMessage("Не удалось связаться с помощником. Попробуй ещё раз.");
   } finally {
-    tutorBusy = false;
-    tutorActiveAction = "";
-    setTutorLoading(false);
-    renderTutorChips();
+    finishTutorRequest(request);
   }
 }
 
-async function pollTutorReply(requestId, problemId) {
-  const deadline = Date.now() + 70000;
-  while (Date.now() < deadline) {
-    if (currentId !== problemId) return null;
+async function pollTutorReply(requestId, signal) {
+  while (!signal.aborted) {
     await waitMs(1500);
-    if (currentId !== problemId) return null;
-    const response = await fetch(`/api/tutor/status/${encodeURIComponent(requestId)}`, { cache: "no-store" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return { reply: data.detail || "Помощник сейчас недоступен." };
-    }
-    if (data.state === "done") return data;
+    if (signal.aborted) break;
+    const response = await fetch(`/api/tutor/status/${encodeURIComponent(requestId)}`, { cache: "no-store", signal });
+    const data = await response.json();
+    if (!response.ok || data.state !== "pending" || data.practice_assist === false) return { response, data };
   }
-  return { reply: "Наставник не успел ответить. Попробуй ещё раз." };
+  return null;
 }
 
 function chipLabel(action) {
@@ -2235,9 +2281,9 @@ async function loadIdeaSteps(id) {
   }
   try {
     const response = await fetch(`/api/tutor/idea?problem_id=${encodeURIComponent(id)}`, { cache: "no-store" });
-    if (!response.ok) throw new Error("idea");
     const data = await response.json();
-    if (gen !== openGen || id !== currentId || !assistAllowed()) return;
+    if (gen !== openGen || id !== currentId || !applyAssistPolicy(data)) return;
+    if (!response.ok) throw new Error("idea");
     if (!Array.isArray(data.steps) || !data.steps.length) throw new Error("steps");
     ideaStepsCache = data.steps;
     renderIdeaSteps();
@@ -2303,7 +2349,7 @@ function bindTutorUi() {
     const releaseChips = () => {
       window.setTimeout(() => {
         tutorChipPointer = false;
-        if (!tutorBusy) renderTutorChips();
+        if (!tutorRequest) renderTutorChips();
       }, 0);
     };
     els.tutorChips.addEventListener("pointerdown", holdChips);
@@ -2326,7 +2372,7 @@ function bindTutorUi() {
   if (els.ideaNext) els.ideaNext.addEventListener("click", revealIdeaStep);
   document.addEventListener("selectionchange", () => {
     if (!assistAllowed()) return;
-    if (tutorChipPointer || tutorBusy) {
+    if (tutorChipPointer || tutorRequest) {
       if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
       return;
     }
