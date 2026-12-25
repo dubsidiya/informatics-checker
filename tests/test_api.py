@@ -25,7 +25,13 @@ class ApiTests(unittest.TestCase):
         os.environ["CHECKER_DB"] = cls.tmp.name
         reset_ready()
         from app import Handler, _teacher_pin
+        from checker.http_security import RateLimiter
 
+        # This server exercises several teacher logins in quick succession.
+        # Keep the real limits, scoped to this temporary classroom.
+        limiter = patch("app._RATE", RateLimiter())
+        limiter.start()
+        cls.addClassCleanup(limiter.stop)
         cls.pin = _teacher_pin()
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         cls.port = cls.server.server_address[1]
