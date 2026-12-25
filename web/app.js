@@ -141,6 +141,16 @@ function solvedSet() {
 }
 
 const guestDrafts = new Map();
+let loadingDraft = false;
+const codeDrafts = studentDrafts(els.draftWarning, saved => {
+  if (!currentProblem) return;
+  const value = saved ?? starterFor(currentProblem);
+  if (editor) editor.setValue(value);
+  else {
+    els.code.value = value;
+    forgetStaleResult();
+  }
+});
 
 function workspaceKey(owner = studentId) {
   return `student:${owner}:${examMode ? "exam:" + examId : "practice"}`;
@@ -151,7 +161,7 @@ function codeKey(id, owner = studentId) {
 }
 
 function loadSavedCode(id) {
-  return studentId ? localCache.getItem(codeKey(id)) : guestDrafts.get(id);
+  return studentId ? codeDrafts.read(codeKey(id)) : guestDrafts.get(id);
 }
 
 function getCode() {
@@ -167,16 +177,14 @@ function setCode(value, reset = false) {
 }
 
 function persistCode() {
-  if (currentProblem?.id !== currentId || !currentId) return;
+  if (loadingDraft || currentProblem?.id !== currentId || !currentId) return;
   const code = getCode();
   const reset = code === starterFor(currentProblem);
   if (!studentId) {
     if (reset) guestDrafts.delete(currentId);
     else guestDrafts.set(currentId, code);
   } else {
-    const key = codeKey(currentId);
-    const saved = reset ? localCache.removeItem(key) : localCache.setItem(key, code);
-    els.draftWarning.hidden = saved || reset;
+    codeDrafts.save(codeKey(currentId), reset ? null : code);
   }
 }
 
@@ -270,10 +278,12 @@ function setResultOpen(open, verdict = "") {
 }
 
 function forgetStaleResult() {
-  if (!currentId || currentProblem?.id !== currentId) return;
+  if (loadingDraft || !currentId || currentProblem?.id !== currentId) return;
   const saved = loadResult(currentId);
-  if (!saved || resultMatchesCode(saved)) return;
-  localCache.removeItem(resultKey(currentId));
+  if (saved && !resultMatchesCode(saved) && codeDrafts.current(codeKey(currentId))) {
+    localCache.removeItem(resultKey(currentId));
+  }
+  lastCheck = null;
   if (els.result && !els.result.classList.contains("hidden")) {
     setResultOpen(false);
     els.result.innerHTML = "";
@@ -281,6 +291,7 @@ function forgetStaleResult() {
 }
 
 function saveResult(id, data) {
+  if (!codeDrafts.current(codeKey(id))) return;
   try {
     // Keep the last check after a reload, but only for the code that was graded.
     const payload = Object.assign({}, data, { codeStamp: codeStamp(getCode()) });
@@ -827,6 +838,12 @@ function setupEditor() {
     note.textContent = "Редактор с подсветкой не загрузился — можно писать в этом поле.";
     els.code.insertAdjacentElement("beforebegin", note);
   }
+  lockPendingEditor(true);
+}
+
+function lockPendingEditor(loading) {
+  if (editor) editor.setOption("readOnly", loading);
+  else els.code.readOnly = loading;
 }
 
 // Explicit old links still open. They never enter search, recommendations or fresh exams.
@@ -879,7 +896,7 @@ async function openProblem(id, updateHash) {
   const gen = ++openGen;
   currentId = id;
   currentProblem = null;
-  els.draftWarning.hidden = true;
+  codeDrafts.close();
   els.coach?.classList.add("hidden");
   els.readHelp?.classList.add("hidden");
   if (els.mistakeGuide) els.mistakeGuide.hidden = true;
@@ -887,6 +904,7 @@ async function openProblem(id, updateHash) {
   renderIdeaSteps();
   els.run.disabled = true;
   els.run.textContent = "Проверить";
+  lockPendingEditor(true);
   setCode("");
   if (studentId && !examMode && id) localCache.setItem(workspaceKey() + ":task", id);
   lastCheck = null;
@@ -996,12 +1014,15 @@ async function openProblem(id, updateHash) {
         ? `<summary>${problem.method ? "На что обратить внимание" : "Типичные ошибки"}</summary><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
         : "";
     }
-    const saved = loadSavedCode(id);
-    setCode(saved && saved.trim() ? saved : starterFor(problem));
+    const saved = studentId ? codeDrafts.open(codeKey(id)) : guestDrafts.get(id);
+    loadingDraft = true;
+    try { setCode(saved ?? starterFor(problem)); }
+    finally { loadingDraft = false; }
+    lockPendingEditor(false);
     els.run.disabled = examComplete();
     const previous = !examMode && !assistAllowed() ? null : loadResult(id);
     if (previous && !resultMatchesCode(previous)) {
-      localCache.removeItem(resultKey(id));
+      if (codeDrafts.current(codeKey(id))) localCache.removeItem(resultKey(id));
     } else if (previous) {
       if (previous.status === "solution_viewed" && previous.solution) {
         renderSolution(previous.solution, { scroll: false });

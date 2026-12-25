@@ -144,6 +144,48 @@ async function handIn(page, site) {
   console.log("ok  hand-in after disconnection, full-size drafts and reload");
 }
 
+async function protectDrafts(first, second, site) {
+  await first.visit(site + "/#sum-two");
+  await first.until('studentId && currentProblem?.id==="sum-two"');
+  await first.js('editor.setValue("print(81)")');
+  await second.visit(site + "/#sum-two");
+  await second.until('editor.getValue()==="print(81)"');
+  await first.js('editor.setValue("print(97)")');
+  await second.until('!document.querySelector(".draft-choice").hidden');
+  await second.js('openProblem("ege7-177",true)');
+  assert.equal(await first.js('loadSavedCode("sum-two")'), "print(97)");
+  await second.js('openProblem("sum-two", true)');
+  assert.equal(await second.js('getCode()'), "print(97)");
+  await first.js('editor.setValue("print(96)")');
+  await second.js('editor.setValue("print(94)")');
+  assert.equal(await first.js('loadSavedCode("sum-two")'), "print(96)");
+  await second.js('openProblem("ege7-177",true)');
+  await second.js('openProblem("sum-two",true)');
+  assert.equal(await second.js("getCode()"), "print(94)");
+  await second.js('document.querySelector("[data-use-draft]").click()');
+  assert.equal(await second.js('getCode()'), "print(96)");
+  await first.js('editor.setValue("print(99)")');
+  await second.js('editor.setValue("print(101)");window.confirm=()=>true;document.querySelector("[data-keep-draft]").click()');
+  await first.until('!document.querySelector(".draft-choice").hidden');
+  assert.equal(await first.js('loadSavedCode("sum-two")'), "print(101)");
+  await first.js('document.querySelector("[data-use-draft]").click()');
+  await first.js('editor.setValue("")');
+  await second.js('openProblem("ege7-177",true)');
+  await second.js('openProblem("sum-two",true)');
+  assert.equal(await second.js('getCode()'), "");
+  console.log("ok  stale practice tab, both draft choices and an empty draft");
+  await second.visit(site + "/playground");
+  await second.until('document.querySelector(".draft-choice") !== null');
+  await second.js('code.setValue("print(41)")');
+  await first.visit(site + "/playground");
+  await first.until('code.getValue()==="print(41)"');
+  await first.js('code.setValue("print(42)")');
+  await second.until('!document.querySelector(".draft-choice").hidden');
+  await second.js('code.setValue("print(43)");document.querySelector("[data-use-draft]").click()');
+  assert.equal(await second.js('code.getValue()'), "print(42)");
+  console.log("ok  shared playground, switched without overwriting");
+}
+
 async function login(page) {
   await page.until('!loginPanel.classList.contains("hidden") && !loginForm.hidden');
   await page.js('pin.value = "test-teacher-pin"; loginForm.requestSubmit()');
@@ -215,8 +257,10 @@ async function run() {
   const send = launchChrome();
   const first = await openTab(send);
   await handIn(first, source);
+  const second = await openTab(send);
+  await protectDrafts(first, second, source);
   await transferJournal(first, source, target);
-  await checkLogout(first, await openTab(send), target);
+  await checkLogout(first, second, target);
 }
 
 let timer;

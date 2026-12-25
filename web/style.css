@@ -1553,6 +1553,8 @@ summary { cursor: pointer; }
 .tutor-msg, .tutor-history { min-width: 0; }
 #result > :last-child { margin-bottom: 0; }
 .banner { font-size: 15px; }
+.draft-choice { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.draft-choice p { margin: 0; flex: 1 1 230px; }
 #result:not(.hidden) { border-color: color-mix(in srgb,var(--info) 32%,var(--line)); }
 #result:has(.explain-card.ok) { border-color: var(--ok); }
 

@@ -17,16 +17,13 @@ const initialCode = code.getValue();
 fetch("/api/student/me").then((response) => response.json()).then((me) => {
   if (!me.ok || !me.student_id) return;
   const key = `student:${me.student_id}:playground`;
-  const saved = localCache.getItem(key);
-  if (saved && code.getValue() === initialCode) {
+  const drafts = studentDrafts(document.getElementById("draft-warning"), value => code.setValue(value ?? initialCode));
+  const saved = drafts.open(key, code.getValue() === initialCode ? undefined : code.getValue());
+  if (saved != null && code.getValue() === initialCode) {
     code.setValue(saved);
     code.clearHistory();
   }
-  function save() {
-    document.getElementById("draft-warning").hidden = localCache.setItem(key, code.getValue());
-  }
-  if (code.getValue() !== initialCode && code.getValue() !== saved) save();
-  code.on("change", save);
+  code.on("change", () => drafts.save(key, code.getValue()));
 }).catch(() => { /* An offline editor still works without autosave. */ });
 
 upload.addEventListener("change", () => {

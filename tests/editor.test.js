@@ -26,6 +26,42 @@ test("temporary storage keeps edits and deletions ahead of an older disk copy, t
   assert.equal(local.getItem("a"), "another tab");
 });
 
+test("delayed storage events and account lookup cannot overwrite another draft", () => {
+  const entries = new Map([["a", "newer"]]);
+  const notice = { setAttribute() {}, querySelector: () => ({}) }, warning = { after() {} };
+  const context = {
+    window: {
+      localStorage: {
+        getItem: key => entries.get(key) ?? null,
+        setItem: (key, value) => entries.set(key, value),
+      },
+      addEventListener() {},
+    },
+    document: { createElement: () => notice },
+  };
+  const connect = require("node:vm").runInNewContext(storage + "\nstudentDrafts", context);
+  const drafts = connect(warning, () => {});
+  assert.equal(drafts.open("a", "typed before login"), "typed before login");
+  assert.equal(entries.get("a"), "newer");
+  assert.equal(notice.hidden, false);
+  drafts.close();
+  drafts.open("b");
+  entries.set("b", "from other tab");
+  drafts.save("b", "mine");
+  assert.equal(drafts.current("b"), false);
+  assert.equal(entries.get("b"), "from other tab");
+  assert.equal(drafts.open("a"), "typed before login");
+  assert.equal(drafts.open("b"), "mine");
+  drafts.save("b", "from other tab");
+  assert.equal(drafts.current("b"), true);
+  assert.equal(notice.hidden, true);
+  context.window.localStorage.setItem = () => { throw Error("full"); };
+  drafts.save("b", "in memory");
+  assert.equal(warning.hidden, false);
+  assert.equal(drafts.open("b"), "in memory");
+  assert.equal(entries.get("b"), "from other tab");
+});
+
 test("submitting a large control paper sends all drafts without the keepalive limit", async () => {
   const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
   const requests = [];
@@ -237,7 +273,7 @@ test("the teacher sees the shared game code for a mistake in question 20", () =>
 test("table starter and reading help use the same delimiter, file and cell type", () => {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };
-  const ctx = { document: dom, window: dom };
+  const ctx = { document: dom, window: dom, studentDrafts: () => ({}) };
   // Load page functions without starting the network client or mounting the tutor.
   require("node:vm").runInNewContext(app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
   for (const [name, tags, row] of [

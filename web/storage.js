@@ -25,3 +25,92 @@ function pageStorage(name) {
 
 const localCache = pageStorage("localStorage");
 const sessionCache = pageStorage("sessionStorage");
+
+// A draft can be open in two editors. Compare with the last version this
+// editor actually saw, including on browsers that delay storage events.
+function studentDrafts(warning, replaceCode) {
+  const pending = new Map();
+  const notice = document.createElement("div");
+  notice.className = "banner warn draft-choice";
+  notice.hidden = true;
+  notice.setAttribute("role", "status");
+  notice.innerHTML = `<p>В другой вкладке сохранён другой код. Эта версия пока только здесь.</p>
+    <button type="button" class="ghost-link" data-use-draft>Открыть сохранённое</button>
+    <button type="button" class="ghost-link" data-keep-draft>Сохранить мою версию</button>`;
+  warning.after(notice);
+  let active;
+
+  function stored(key) {
+    try { return window.localStorage.getItem(key); } catch { return undefined; }
+  }
+  function refresh() {
+    const disk = active && stored(active.key);
+    if (active && disk !== undefined && disk === active.value) {
+      active.base = disk;
+      pending.delete(active.key);
+    }
+    notice.hidden = !active || disk === undefined || disk === active.base;
+    warning.hidden = !active || !notice.hidden || !pending.has(active.key);
+    return disk;
+  }
+  function write(force) {
+    const disk = refresh();
+    if ((!notice.hidden && !force) || disk === active.value) return;
+    try {
+      if (active.value === null) window.localStorage.removeItem(active.key);
+      else window.localStorage.setItem(active.key, active.value);
+      active.base = active.value;
+      pending.delete(active.key);
+    } catch { pending.set(active.key, active); }
+    refresh();
+  }
+  notice.querySelector("[data-use-draft]").onclick = () => {
+    if (!active) return;
+    const disk = refresh();
+    if (disk === undefined) return;
+    pending.delete(active.key);
+    active.value = active.base = disk;
+    refresh();
+    replaceCode(disk);
+  };
+  notice.querySelector("[data-keep-draft]").onclick = () => {
+    if (!active || !confirm("Заменить код из другой вкладки текстом из этого редактора?")) return;
+    pending.set(active.key, active);
+    write(true);
+  };
+  window.addEventListener("storage", event => {
+    if (active && (!event.key || event.key === active.key)) refresh();
+  });
+  return {
+    open(key, editedWhileLoading) {
+      const base = stored(key) ?? null;
+      active = pending.get(key) || { key, base, value: base };
+      if (editedWhileLoading !== undefined) {
+        active.base = null;
+        active.value = editedWhileLoading;
+        pending.set(key, active);
+        write(false);
+      }
+      refresh();
+      return active.value;
+    },
+    close() {
+      active = null;
+      refresh();
+    },
+    read(key) {
+      return pending.has(key) ? pending.get(key).value : stored(key);
+    },
+    save(key, value) {
+      if (active?.key !== key || value === active.value) return;
+      active.value = value;
+      pending.set(key, active);
+      write(false);
+    },
+    current(key) {
+      if (active?.key !== key) return false;
+      const disk = refresh();
+      return disk === undefined || disk === active.value;
+    },
+  };
+}
