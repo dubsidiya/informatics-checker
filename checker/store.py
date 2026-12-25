@@ -255,6 +255,10 @@ class DuplicateSubmission(Exception):
     """Another writer has already committed the attempt for this submission."""
 
 
+class ExamChanged(Exception):
+    """The pupil left or completed this sitting while the runner was busy."""
+
+
 def checked_submission(student_id: str, submission_id: str, problem_id: str, code: str,
                        exam_id: int | None) -> dict[str, Any] | None:
     """Return only this pupil's recorded public verdict. Never re-run their code."""
@@ -311,10 +315,21 @@ def record_attempt(
         if len(text.encode("utf-8")) <= 65536:
             details = text
     with _LOCK, _connect() as conn:
+        exam = None
+        if expected_exam_id is not None:
+            # Check under the same write transaction as the journal insert.
+            # A late result must never become a practice attempt or a retake.
+            conn.execute("BEGIN IMMEDIATE")
+            exam = conn.execute(
+                "SELECT * FROM exams WHERE id=? AND student_id=? AND status='live'",
+                (expected_exam_id, student_id),
+            ).fetchone()
+            if not exam:
+                raise ExamChanged
         attempt_id = _insert_attempt(
             conn, student, problem_id, status, passed, total, message, code, ts=ts,
             student_id=student_id, student_session_id=student_session_id, explanation=explanation,
-            expected_exam_id=expected_exam_id,
+            exam_id=expected_exam_id,
         )
         if submission_id:
             inserted = conn.execute("""
@@ -328,6 +343,8 @@ def record_attempt(
                 UPDATE check_submissions SET result_json=NULL
                 WHERE result_json IS NOT NULL AND attempt_id <= ?
             """, (attempt_id - 256,))
+        if exam and status == "ok":
+            _save_exam_progress(conn, _exam_progress(conn, exam), "live")
         return attempt_id
 
 
@@ -345,20 +362,12 @@ def _insert_attempt(
     student_id: str | None = None,
     student_session_id: str | None = None,
     explanation: dict[str, Any] | str | None = None,
-    expected_exam_id: int | None = None,
+    exam_id: int | None = None,
 ) -> int:
     """Insert into the caller's transaction while the store lock is held."""
     stamp = float(ts) if ts else time.time()
     name = clean_student_name(student)
     sid = student_id or _get_or_create_student(conn, name)
-    exam_id = None
-    if sid and expected_exam_id is not None:
-        exam = conn.execute(
-            "SELECT id FROM exams WHERE student_id = ? AND status = 'live' ORDER BY updated DESC LIMIT 1",
-            (sid,),
-        ).fetchone()
-        if exam and expected_exam_id == exam["id"]:
-            exam_id = int(exam["id"])
     row = conn.execute(
         "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
         (sid, problem_id),
@@ -1102,8 +1111,8 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
     topic_name = " ".join(str(topic or "").split())[:80] or "тема"
     now = time.time()
     init_store()
-    with _LOCK:
-        conn = _connect()
+    with _LOCK, _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         sid = student_id or _get_or_create_student(conn, name)
         live = conn.execute(
             """
@@ -1112,12 +1121,10 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
             """,
             (sid,),
         ).fetchone()
-        if live and live["topic"] == topic_name:
+        # A stale practice tab may be showing a different topic. Only an
+        # explicit exit may discard a sitting already in progress.
+        if live:
             return _exam_progress(conn, live)
-        conn.execute(
-            "UPDATE exams SET status = 'left', updated = ?, finished_at = ? WHERE student_id = ? AND status = 'live'",
-            (now, now, sid),
-        )
         seed = hashlib.sha256(f"{sid}:{topic_name}:{now}:{random.random()}".encode("utf-8")).hexdigest()
         ids = pick_exam_ids(topic_name, sid, seed)
         payload = json.dumps(ids, ensure_ascii=False)
@@ -1131,7 +1138,6 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
             """,
             (now, name, topic_name, len(ids), payload, now, sid, seed),
         )
-        conn.commit()
         exam_id = int(cursor.lastrowid)
     return {
         "id": exam_id,
@@ -1145,6 +1151,22 @@ def start_exam(student: str, topic: str, problem_ids: list[str] | None = None, s
         "problem_ids": ids,
         "skipped_ids": [],
     }
+
+
+def _save_exam_progress(conn: sqlite3.Connection, exam: dict[str, Any], status: str) -> None:
+    now = time.time()
+    if status == "live" and exam["total"] and exam["solved"] == exam["total"]:
+        status = "done"
+    exam.update(status=status, updated=now)
+    conn.execute(
+        """
+        UPDATE exams
+        SET solved = ?, skipped = ?, total = ?, status = ?, updated = ?, skipped_ids = ?, finished_at = ?
+        WHERE id = ?
+        """,
+        (exam["solved"], exam["skipped"], exam["total"], status, now,
+         json.dumps(exam["skipped_ids"]), now if status != "live" else None, exam["id"]),
+    )
 
 
 def update_exam(
@@ -1162,9 +1184,8 @@ def update_exam(
     if name == "без имени" and student_id is None:
         return None
     init_store()
-    now = time.time()
-    with _LOCK:
-        conn = _connect()
+    with _LOCK, _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         if student_id is not None:
             row = conn.execute(
                 """
@@ -1195,20 +1216,17 @@ def update_exam(
             exam["skipped_ids"].append(skip_problem)
             exam["skipped"] += 1
         new_status = status if status in {"live", "done", "left"} else row["status"]
-        if new_status == "live" and exam["total"] and exam["solved"] == exam["total"]:
-            new_status = "done"
-        exam.update(status=new_status, updated=now)
-        conn.execute(
-            """
-            UPDATE exams
-            SET solved = ?, skipped = ?, total = ?, status = ?, updated = ?, skipped_ids = ?, finished_at = ?
-            WHERE id = ?
-            """,
-            (exam["solved"], exam["skipped"], exam["total"], new_status, now,
-             json.dumps(exam["skipped_ids"]), now if new_status != "live" else None, row["id"]),
-        )
-        conn.commit()
+        _save_exam_progress(conn, exam, new_status)
         return exam
+
+
+def student_exam(student_id: str, exam_id: int) -> dict[str, Any] | None:
+    """Read this pupil's exact sitting without touching its activity timestamp."""
+    init_store()
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT * FROM exams WHERE id=? AND student_id=?", (exam_id, student_id)).fetchone()
+        return _exam_progress(conn, row) if row else None
 
 
 def live_exam(student_id: str) -> dict[str, Any] | None:

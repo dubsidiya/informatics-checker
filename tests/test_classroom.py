@@ -40,6 +40,7 @@ from checker.store import (
     pick_exam_ids,
     failed_attempt_count,
     student_progress,
+    student_exam,
     summarize,
     update_exam,
 )
@@ -336,11 +337,26 @@ class StoreClassroomTests(unittest.TestCase):
             self.assertEqual(view["skipped_ids"], [])
         for pid in exam["problem_ids"][1:]:
             record_attempt(name, pid, "ok", 1, 1, "", "", student_id=sid, expected_exam_id=exam["id"])
-        self.assertEqual(update_exam(name, student_id=sid)["status"], "done")
+        self.assertIsNone(live_exam(sid))
+        self.assertEqual(student_exam(sid, exam["id"])["status"], "done")
+        self.assertEqual(summarize()["exams"]["recent"][0]["solved"], len(exam["problem_ids"]))
         new = start_exam(name, topic, student_id=sid)
         self.assertNotEqual(new["id"], exam["id"])
         self.assertIsNone(update_exam(name, student_id=sid, status="left", exam_id=exam["id"]))
         self.assertEqual(live_exam(sid)["solved_ids"], [])
+
+    def test_exam_journal_and_progress_roll_back_together(self):
+        name = "Сбой журнала"
+        sid = create_student_session(name)["student_id"]
+        exam = start_exam(name, "ввод-вывод", student_id=sid)
+        pid = exam["problem_ids"][0]
+        with patch("checker.store._save_exam_progress", side_effect=sqlite3.OperationalError):
+            with self.assertRaises(sqlite3.OperationalError):
+                record_attempt(name, pid, "ok", 1, 1, "", "", student_id=sid,
+                               expected_exam_id=exam["id"], submission_id="0" * 32)
+        self.assertEqual(live_exam(sid)["solved_ids"], [])
+        self.assertFalse(summarize()["recent"])
+        self.assertIsNone(checked_submission(sid, "0" * 32, pid, "", exam["id"]))
 
     def test_exam_live_and_finish(self):
         exam = start_exam("Anya", "\u0415\u0413\u042d 17")
@@ -507,6 +523,56 @@ class ClassroomApiTests(unittest.TestCase):
         self.assertNotEqual(retake["id"], exam["id"])
         post("/api/check", submission, 409)
         self.assertEqual(post("/api/exam", start)["solved_ids"], [])
+
+    def test_exam_status_is_private_read_only_and_resumes_original_topic(self):
+        cookie, csrf = self._student("Экран зачёта")
+        other, _ = self._student("Другой экран")
+
+        def action(**body):
+            status, _, reply = self._request("POST", "/api/exam", body, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, 200, reply)
+            return reply
+
+        exam = action(action="start", topic="ввод-вывод")
+        eid, pid = exam["id"], exam["problem_ids"][0]
+        first = action(action="skip", problem_id=pid, exam_id=eid)
+        url = f"/api/site?exam_id={eid}"
+        for visitor in ("", other):
+            self.assertEqual(self._request("GET", url, cookie=visitor)[2], {"practice": True})
+        state = self._request("GET", url, cookie=cookie)[2]
+        self.assertEqual(state, {"practice": True, "exam": {
+            "id": eid, "solved_ids": [], "skipped_ids": [pid], "status": "live"}})
+        resumed = action(action="start", topic="ЕГЭ 7")
+        self.assertEqual(resumed, first)
+        action(action="leave", exam_id=eid)
+        self.assertNotEqual(action(action="start", topic="ЕГЭ 7")["id"], eid)
+        self.assertEqual(self._request("GET", url, cookie=cookie)[2]["exam"]["status"], "left")
+
+    def test_exam_exit_while_grading_never_creates_a_practice_attempt(self):
+        cookie, csrf = self._student("Смена зачёта")
+
+        def post(path, body):
+            return self._request("POST", path, body, cookie=cookie, csrf=csrf)
+
+        start = {"action": "start", "topic": "ввод-вывод"}
+        exam = post("/api/exam", start)[2]
+        sid = self._request("GET", "/api/student/me", cookie=cookie)[2]["student_id"]
+        pid = exam["problem_ids"][0]
+        answer = {"exam_id": exam["id"], "problem_id": pid, "code": solution_source(pid), "submission_id": "a" * 32}
+
+        def grade_and_leave(*args, **kwargs):
+            post("/api/exam", {"action": "leave", "exam_id": exam["id"]})
+            post("/api/exam", start)
+            return grade_solution(*args, **kwargs)
+
+        with patch("app.grade_solution", side_effect=grade_and_leave):
+            status, _, response = post("/api/check", answer)
+        self.assertEqual(status, 409, response)
+        self.assertTrue(response["exam_changed"])
+        self.assertNotEqual(live_exam(sid)["id"], exam["id"])
+        self.assertEqual(live_exam(sid)["solved_ids"], [])
+        self.assertEqual(student_exam(sid, exam["id"])["solved_ids"], [])
+        self.assertEqual(student_progress("Смена зачёта", student_id=sid)["attempts"], 0)
 
     def test_exam_start_and_tries(self):
         cookie, csrf = self._student("Exam User")

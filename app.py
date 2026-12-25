@@ -64,6 +64,7 @@ from checker.solutions import SOLUTION_UNLOCK_FAILURES, build_solution, solution
 from checker.store import (
     AmbiguousJournalStudent,
     DuplicateSubmission,
+    ExamChanged,
     JournalFileError,
     JournalLoginConflict,
     StudentAuthError,
@@ -106,6 +107,7 @@ from checker.store import (
     revoke_student_session,
     revoke_teacher_session,
     start_exam,
+    student_exam,
     student_progress,
     summarize,
     update_exam,
@@ -726,7 +728,14 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path == "/api/site":
             state = {"practice": practice_open()}
-            if state["practice"] and query.get("assist") == ["1"]:
+            requested = query.get("exam_id", [""])[0]
+            if state["practice"] and requested:
+                session = self._student()
+                if session and len(requested) <= 16 and requested.isascii() and requested.isdecimal():
+                    exam = student_exam(session["student_id"], int(requested))
+                    if exam:
+                        state["exam"] = {key: exam[key] for key in ("id", "status", "solved_ids", "skipped_ids")}
+            elif state["practice"] and query.get("assist") == ["1"]:
                 session = self._student()
                 if session:
                     state["practice_assist"] = not active_assessment(session["student_id"])
@@ -1629,8 +1638,8 @@ class Handler(SimpleHTTPRequestHandler):
             if submission and (not exam or requested_exam == exam_id):
                 if self._replay_check(session, submission, problem_id, code, requested_exam):
                     return
-            if requested_exam != exam_id:
-                self._send_json({"detail": "Зачёт изменился. Обнови страницу."}, 409)
+            if requested_exam != exam_id or (exam and "exam_id" in payload and problem_id not in exam["problem_ids"]):
+                self._send_json({"detail": "Зачёт изменился. Обнови страницу.", "exam_changed": True}, 409)
                 return
             tries = problem_attempt_count(session["student"], problem_id, student_id=session["student_id"]) + 1
             gate = _gate()
@@ -1683,6 +1692,10 @@ class Handler(SimpleHTTPRequestHandler):
                 expected_exam_id=exam_id,
                 submission_id=submission, public_result=payload_out, restricted=restricted,
             )
+        except ExamChanged:
+            if not submission or not self._replay_check(session, submission, problem_id, code, exam_id):
+                self._send_json({"detail": "Зачёт завершён. Попытка не записана.", "exam_changed": True}, 409)
+            return
         except DuplicateSubmission:
             if not self._replay_check(session, submission, problem_id, code, exam_id):
                 self._send_json({"detail": "Повтори запрос через несколько секунд."}, 409)
@@ -1698,9 +1711,7 @@ class Handler(SimpleHTTPRequestHandler):
         if attempt_id is not None:
             payload_out["attempt_id"] = attempt_id
         if exam and result.status == "ok":
-            payload_out["exam"] = update_exam(
-                session["student"], student_id=session["student_id"], status="live", exam_id=exam_id,
-            )
+            payload_out["exam"] = student_exam(session["student_id"], exam_id)
         self._send_check_result(session, problem, code, payload_out, restricted, submission)
 
     def _replay_check(self, session, submission, problem_id, code, exam_id):
