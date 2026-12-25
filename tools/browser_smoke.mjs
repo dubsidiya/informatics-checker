@@ -139,8 +139,35 @@ async function openTab(send, browserContextId) {
   return { call, js, until, visit, reload };
 }
 
+async function checkBreakpointInput(page, editor, expected) {
+  await page.js(`
+    window.debugEl = selector => document.querySelector(selector);
+    ${editor}.setValue("n = sum(map(int, input().split()))\\nprint(n)");
+    ${editor}.setCursor(1, 0);
+    ${editor}.focus();
+  `);
+  const point = () => page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F8", code: "F8", modifiers: 2 });
+  await point();
+  await page.js('debugEl(".dbg-start").click()');
+  await page.until('debugEl(".dbg-status").textContent.includes("стр. 2") && !debugEl(".dbg-continue").disabled');
+  assert.equal(await page.js('debugEl(".dbg-value code").textContent'), String(expected));
+  assert(await page.js('debugEl(".dbg-prompt").hidden'));
+  await page.js('debugEl(".dbg-continue").click()');
+  await page.until('debugEl(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await page.js('debugEl(".dbg-terminal pre").textContent.trim()'), String(expected));
+  await page.js(`debugEl(".dbg-close").click(); ${editor}.setCursor(1, 0); ${editor}.focus()`);
+  await point();
+  assert(!await page.js('debugEl(".dbg-dot")'));
+}
+
 async function checkConsole(page, site) {
+  await page.visit(site + "/#sum-two");
+  await page.until('currentProblem?.id === "sum-two" && editor');
+  await checkBreakpointInput(page, "editor", 5);
   await page.visit(site + "/playground");
+  await page.js('stdin.value = "11 37"; stdin.dispatchEvent(new Event("input"))');
+  await checkBreakpointInput(page, "code", 48);
+  console.log("ok  first breakpoint uses the practice example and the playground input");
   await page.js('window.findEl = s => document.querySelector(s); window.realFetch = fetch');
   // Delay a completed response to emulate a reply already in flight on stop.
   await page.js('window.fetch = async (...args) => {const r = await realFetch(...args); if (args[0]==="/api/playground") await new Promise(resolve => window.resumeOld = resolve); return r}; code.setValue("print(input())"); stdin.value="one"; run.click()');
@@ -229,6 +256,8 @@ async function handIn(page, site) {
   await page.until('els.output.textContent.trim() === "74"');
   await page.js('els.stdin.value = "42"; els.stdin.dispatchEvent(new Event("input"));');
   assert(await page.js('els.output.textContent.includes("изменились")'));
+  await checkBreakpointInput(page, "editor", 42);
+  console.log("ok  control debugger consumes the current draft input before the first breakpoint");
   await page.js('editor.setValue("while True:\\n    pass"); els.run.click()');
   await page.until('!els.stop.hidden');
   await page.js('els.next.click()');

@@ -148,6 +148,18 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(s["status"], "done")
         self.assertEqual(s["stdout"], "b? два\nодиндва\n")
 
+    def test_prepared_breakpoint_preserves_multiline_input_until_exhausted(self):
+        opts = {"points": [{"line": 3}]}
+        source = "first=input()\nblank=input()\nlast=input()\nmore=input('Ещё? ')\nprint(first,blank,last,more)"
+        self.assertEqual(self.start(source, prepare=True, stdin="ёж\r\n\r\n73", **opts)["status"], "ready")
+        paused = self.command("continue", **opts)
+        self.assertEqual((paused["status"], paused["line"]), ("paused", 3))
+        self.assertEqual(values(paused["globals"]), {"first": "'ёж'", "blank": "''"})
+        waiting = self.command("continue", **opts)
+        self.assertEqual((waiting["status"], waiting["line"]), ("input", 4))
+        self.assertEqual(values(waiting["globals"])["last"], "'73'")
+        self.assertEqual(self.command("input", value="да")["stdout"], "Ещё? да\nёж  73 да\n")
+
     def test_upload_and_no_host_paths(self):
         self.start("print(open('x.txt').read())", filename="../../_launcher.py", file="ok")
         self.assertEqual(self.command("continue")["stdout"], "ok\n")

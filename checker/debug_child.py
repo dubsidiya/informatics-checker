@@ -230,13 +230,16 @@ class Debugger:
 
     def run(self):
         self.receive()
+        # A prepared start is followed by a continue command. Only the
+        # original start carries the pupil's preloaded input.
+        stdin = self.cmd["stdin"]
         # Give the UI a token before a long run to the first breakpoint, so
         # pause and stop already work while the first continue is in flight.
         if self.cmd["prepare"]:
             self.send("ready")
             self.receive()
         self.mode = "continue" if self.points else "step"
-        sys.stdin = sys.__stdin__ = io.StringIO(self.cmd["stdin"])
+        sys.stdin = sys.__stdin__ = io.StringIO(stdin)
         sys.stdout = sys.__stdout__ = sys.stderr = sys.__stderr__ = self.console
         builtins.input = self.read_input
         sys.settrace(self.trace)
