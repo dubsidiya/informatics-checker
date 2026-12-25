@@ -257,9 +257,22 @@ async function checkMentor(page) {
   await page.js('els.tutorChips.querySelector("[data-tutor-chip=start]").click()');
   await page.until('[...document.querySelectorAll(".practice-assist")].every(e=>!e.getClientRects().length)');
   assert(await page.js('!els.tutorHistory.textContent && !els.ideaList.textContent && !els.result.textContent'));
+  assert(await page.js('!els.practiceLock.hidden'));
+  await page.js('editor.setValue("print(39)"); window.fetch = () => Promise.reject(Error("offline")); els.practiceRefresh.click()');
+  await page.until('els.practiceLock.textContent.includes("Не удалось проверить доступ")');
+  assert(await page.js('!assistAllowed() && !els.tutorHistory.textContent'));
+  await page.js("window.fetch = realFetch");
   assert(await page.js('activeTest.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
-  await page.js('openProblem("sum-two", true)');
+  await page.js(`
+    window.fetch = (url, opts) => url.startsWith("/api/problems/") ? Promise.reject(Error("offline")) : realFetch(url, opts);
+    els.practiceRefresh.click()
+  `);
+  await page.until('els.practiceLock.textContent.includes("Не удалось проверить доступ")');
+  assert(await page.js('!assistAllowed() && editor.getValue() === "print(39)" && !els.run.disabled'));
+  await page.js("window.fetch = realFetch");
+  await page.js('els.practiceRefresh.click()');
   await page.until('assistAllowed() && !!els.tutorHistory.textContent');
+  assert(await page.js('els.practiceLock.hidden && editor.getValue() === "print(39)"'));
   console.log("ok  practice help locked by the server, available again after the exam");
 }
 

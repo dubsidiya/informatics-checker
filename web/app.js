@@ -12,6 +12,8 @@ const els = {
   fileBox: document.getElementById("file-box"),
   mistakeGuide: document.getElementById("mistake-guide"),
   readHelp: document.getElementById("read-help"),
+  practiceLock: document.getElementById("practice-lock"),
+  practiceRefresh: document.getElementById("practice-refresh"),
   code: document.getElementById("code"),
   draftWarning: document.getElementById("draft-warning"),
   run: document.getElementById("run"),
@@ -891,7 +893,13 @@ function showStatement(problem) {
   box.append(wrap, document.createTextNode(text.slice(table.index + table[0].length).trimStart()));
 }
 
-async function openProblem(id, updateHash) {
+async function fetchProblem(id, signal) {
+  const response = await fetch(`/api/problems/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+  if (!response.ok) throw new Error("missing");
+  return response.json();
+}
+
+async function openProblem(id, updateHash, loadedProblem = null) {
   if (examMode && !examIds.includes(id)) return;
   if (currentId && currentId !== id) {
     persistCode();
@@ -904,6 +912,7 @@ async function openProblem(id, updateHash) {
   const gen = ++openGen;
   currentId = id;
   currentProblem = null;
+  els.practiceLock.querySelector('[role="status"]').textContent = "Помощник и разборы закрыты до конца проверочной работы.";
   codeDrafts.close();
   clearAssistance();
   els.run.disabled = true;
@@ -921,9 +930,7 @@ async function openProblem(id, updateHash) {
   setResultOpen(false);
   els.result.innerHTML = "";
   try {
-    const response = await fetch(`/api/problems/${encodeURIComponent(id)}`);
-    if (!response.ok) throw new Error("missing");
-    const problem = await response.json();
+    const problem = loadedProblem || await fetchProblem(id);
     if (gen !== openGen) return;
     currentProblem = problem;
     els.level.innerHTML = `<span class="difficulty" data-level="${escapeAttr(problem.level)}">${escapeHtml(problem.level)}</span><span>${escapeHtml(problem.topic)}</span>`;
@@ -1103,6 +1110,8 @@ async function check() {
     if (!response.ok) {
       throw new Error(data.detail || "Ошибка проверки");
     }
+    // A separate response may already have locked the card during grading.
+    if (!examMode && !assistAllowed() && data.practice_assist !== false) return;
     if (data.status === "ok") {
       solvedIds.add(aliases.get(currentId) || currentId);
       if (examMode && data.exam?.id === examId) {
@@ -1937,6 +1946,7 @@ function clearAssistance() {
 
 function applyAssistPolicy(data) {
   if (data.practice_assist === false && !examMode && currentProblem && currentProblem.practice_assist !== false) {
+    ++tutorStatusGeneration;
     currentProblem.practice_assist = false;
     lastCheck = null;
     clearAssistance();
@@ -1956,6 +1966,7 @@ window.addEventListener("accountreset", () => {
 
 function syncAssistVisibility() {
   const show = assistAllowed();
+  els.practiceLock.hidden = examMode || currentProblem?.practice_assist !== false;
   document.querySelectorAll(".practice-assist").forEach((node) => {
     node.classList.toggle("hidden", !show);
   });
@@ -2109,20 +2120,52 @@ function localSeesLine() {
   return `Вижу: ${sees.join(" · ")}`;
 }
 
-async function refreshTutorChrome() {
+function refreshTutorChrome() {
   syncAssistVisibility();
   if (!assistAllowed() || !currentId) return;
-  const gen = openGen;
-  const statusGeneration = ++tutorStatusGeneration;
   if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
   renderTutorChips();
   if (!tutorRequest) renderTutorHistory();
+  return refreshTutorStatus();
+}
+
+async function refreshTutorStatus(manual = false) {
+  if (!currentProblem || examMode || window.studentAccount?.closing?.()) return;
   const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
   if (!loggedIn) return;
+  const gen = openGen;
+  const statusGeneration = ++tutorStatusGeneration;
+  const wasLocked = currentProblem.practice_assist === false;
+  const notice = els.practiceLock.querySelector('[role="status"]');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  if (manual) notice.textContent = "Проверяю доступ…";
   try {
-    const response = await fetch(`/api/tutor/status?problem_id=${encodeURIComponent(currentId)}`, { cache: "no-store" });
+    const response = await fetch(`/api/tutor/status?problem_id=${encodeURIComponent(currentId)}`, {
+      cache: "no-store", signal: controller.signal,
+    });
     const data = await response.json();
-    if (gen !== openGen || !applyAssistPolicy(data) || !response.ok || statusGeneration !== tutorStatusGeneration) return;
+    if (gen !== openGen || statusGeneration !== tutorStatusGeneration) return;
+    if (data.practice_assist === false) {
+      applyAssistPolicy(data);
+      notice.textContent = data.detail || "Помощник и разборы закрыты до конца проверочной работы.";
+      return;
+    }
+    if (!response.ok || !data.ok) throw new Error("status");
+    if (wasLocked) {
+      // Keep the draft in the editor until the complete practice card arrives.
+      const card = await fetchProblem(currentId, controller.signal);
+      if (gen !== openGen || statusGeneration !== tutorStatusGeneration) return;
+      if (card.id !== currentId || card.practice_assist !== true) throw new Error("locked");
+      if (checkController) {
+        notice.textContent = "Дождись проверки программы и обнови доступ.";
+        return;
+      }
+      persistCode();
+      await openProblem(currentId, false, card);
+      return;
+    }
+    if (!assistAllowed()) return;
     if (els.tutorDepth) {
       els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
     }
@@ -2131,9 +2174,19 @@ async function refreshTutorChrome() {
     if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
     renderTutorChips();
   } catch {
-    /* badge stays on the last local state */
+    if (gen === openGen && statusGeneration === tutorStatusGeneration && wasLocked) {
+      notice.textContent = "Не удалось проверить доступ. Попробуй ещё раз.";
+    }
+  } finally {
+    clearTimeout(timeout);
   }
 }
+
+// Other browsers and devices do not receive BroadcastChannel notifications.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshTutorStatus();
+});
+els.practiceRefresh.addEventListener("click", () => refreshTutorStatus(true));
 
 function openTutorPanel() {
   if (!assistAllowed() || !els.tutor) return;
