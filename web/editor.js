@@ -495,11 +495,17 @@ function hintFor(cm, analysis, files, manual) {
     hint(instance, data) {
       if (instance.getOption("readOnly")) return;
       if (item.snippet) return insertSnippet(instance, data, item);
-      const after = instance.getLine(pos.line).slice(pos.ch);
+      const rest = instance.getLine(pos.line).slice(pos.ch);
+      // Ctrl+Space can open mid-identifier. Keep arguments and punctuation
+      // after that identifier, instead of duplicating its remaining letters.
+      const replaceWord = item.kind !== "файл" && (match.prefix || left.endsWith("."));
+      const suffix = !replaceWord ? "" : rest.match(/^[\p{L}\p{N}_]+/u)?.[0] || "";
+      const end = suffix ? { line: pos.line, ch: pos.ch + suffix.length } : pos;
+      const after = rest.slice(suffix.length);
       const callable = ["функция", "метод", "класс"].includes(item.kind);
       const addParens = callable && !/^\s*\(/.test(after) && !/\b(?:map|filter)\(\s*$|\bkey\s*=\s*$/.test(left);
       const name = item.kind === "файл" ? item.name.replace(/[\\'"]/g, "\\$&") : item.name;
-      instance.replaceRange(name + (addParens ? "()" : ""), from, pos, "complete");
+      instance.replaceRange(name + (addParens ? "()" : ""), from, end, "complete");
       instance.setCursor(from.line, from.ch + name.length + (addParens ? 1 : 0));
     },
   }));
@@ -515,6 +521,7 @@ function bindAnalysis(cm, shell, files, settings) {
   tip.hidden = true;
   shell.append(tip);
   let analysis, lintTimer, signatureTimer;
+  let pendingMember = null;
   let errors = [], marks = [], selected = 0;
   let serverResult = null;
   function inspect() {
@@ -566,6 +573,7 @@ function bindAnalysis(cm, shell, files, settings) {
     cm.operation(() => {
       clearErrors();
       errors = serverResult || inspect().errors;
+      if (!serverResult && pendingMember != null) errors = errors.filter(error => error.at !== pendingMember);
       errors.forEach((error, i) => {
         const pos = cm.posFromIndex(error.at);
         const length = cm.getLine(pos.line).length;
@@ -646,8 +654,21 @@ function bindAnalysis(cm, shell, files, settings) {
   cm.on("cursorActivity", updateStatus);
   cm.on("blur", () => { tip.hidden = true; });
   cm.on("scroll", () => { tip.hidden = true; });
-  cm.on("startCompletion", () => { tip.hidden = true; });
-  cm.on("endCompletion", updateStatus);
+  cm.on("startCompletion", () => {
+    tip.hidden = true;
+    const cursor = cm.getCursor();
+    if (cm.getLine(cursor.line)[cursor.ch - 1] !== ".") return;
+    pendingMember = cm.indexFromPos(cursor);
+    if (!serverResult && errors.some(error => error.at === pendingMember)) lint();
+  });
+  cm.on("endCompletion", () => {
+    if (pendingMember != null) {
+      pendingMember = null;
+      clearTimeout(lintTimer);
+      lintTimer = setTimeout(lint, 180);
+    }
+    updateStatus();
+  });
   cm.on("changes", (_, changes) => {
     clearTimeout(lintTimer);
     if (changes.some(change => change.origin === "setValue")) cm.closeHint();
