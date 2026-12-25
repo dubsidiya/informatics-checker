@@ -48,14 +48,17 @@ def main() -> None:
     if "localStorage.getItem(\"solved\")" in app_js:
         errors.append("client still treats localStorage.solved as source of truth")
     scroll_calls = [line for line in app_js.splitlines() if ".scrollIntoView(" in line]
-    if len(scroll_calls) != 1 or not any("els.result.scrollIntoView" in line for line in scroll_calls):
+    if scroll_calls:
         errors.append("student page has unexpected automatic scrollIntoView calls")
     if "capturePagePosition" not in app_js or "preventScroll" not in app_js:
         errors.append("student check does not preserve page scroll")
     if "scrollToCard" in app_js:
         errors.append("check still auto-scrolls to the explanation card")
-    if 'id="show-result"' not in index or "scrollResultIntoView" not in app_js:
-        errors.append("missing explicit jump to the explanation card")
+    run_bar = index.partition('class="run-bar">')[2].partition("</div>")[0]
+    if 'id="result"' not in run_bar:
+        errors.append("student verdict must stay inside the run bar")
+    if "explain-card" in app_js or "data-show-tests" not in app_js or 'id="check-details"' not in index:
+        errors.append("keep the mentor review separate and show test details only on request")
     if "replaceAll(\"\\n\", \" ↵ \")" in app_js or "replaceAll('\\n', ' ↵ ')" in app_js:
         errors.append("preview still uses ↵ instead of a line break")
     if "function ruPlural" not in app_js or "function ruPlural" not in teacher_js:

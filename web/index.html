@@ -9,7 +9,7 @@
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/storage.js?v=20261225exam"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225compare">
+  <link rel="stylesheet" href="/static/style.css?v=20261225compact">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -189,11 +189,10 @@
           <div class="banner warn" role="status" id="draft-warning" hidden>Черновик доступен только в этой вкладке. Скопируй код перед выходом или обновлением страницы.</div>
           <div class="run-bar">
             <button id="tutor-open" type="button" class="ghost-btn practice-assist">Помощник</button>
-            <button id="show-result" type="button" class="ghost-btn hidden" data-show-result="1">К разбору</button>
+            <div id="result" class="result hidden" aria-live="polite" aria-atomic="true"></div>
             <button id="run" type="button" title="Проверить решение (Ctrl + Enter)">Проверить</button>
           </div>
         </section>
-        <section id="result" class="panel result hidden" aria-live="polite" aria-atomic="true"></section>
         <section id="tutor" class="panel tutor-panel practice-assist" aria-labelledby="tutor-title">
           <div class="tutor-head">
             <div>
@@ -222,6 +221,13 @@
     <footer class="app-version" id="app-version"><!--APP_VERSION--></footer>
   </div>
   <div id="copy-status" role="status"></div>
+  <dialog id="check-details" aria-labelledby="check-details-title">
+    <form method="dialog">
+      <h2 id="check-details-title"></h2>
+      <button class="ghost-btn" type="submit" autofocus>Закрыть</button>
+    </form>
+    <div id="check-details-body" tabindex="0"></div>
+  </dialog>
   <script src="/vendor/codemirror/lib/codemirror.min.js"></script>
   <script src="/vendor/codemirror/mode/python/python.min.js"></script>
   <script src="/vendor/codemirror/addon/edit/matchbrackets.min.js"></script>
@@ -240,6 +246,6 @@
   <script src="/static/python-tools.js?v=20261225ip"></script>
   <script src="/static/debugger.js?v=20261225step"></script>
   <script src="/static/editor.js?v=20261225ip"></script>
-  <script src="/static/app.js?v=20261225queue"></script>
+  <script src="/static/app.js?v=20261225compact"></script>
 </body>
 </html>

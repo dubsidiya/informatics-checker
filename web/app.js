@@ -17,7 +17,9 @@ const els = {
   code: document.getElementById("code"),
   draftWarning: document.getElementById("draft-warning"),
   run: document.getElementById("run"),
-  showResult: document.getElementById("show-result"),
+  details: document.getElementById("check-details"),
+  detailsTitle: document.getElementById("check-details-title"),
+  detailsBody: document.getElementById("check-details-body"),
   result: document.getElementById("result"),
   student: document.getElementById("student"),
   search: document.getElementById("task-search"),
@@ -98,7 +100,6 @@ let examTopic = "";
 let examIds = [];
 let examSkip = new Set();
 let problemStats = {};
-let solutionViewsByProblem = {};
 let studentCsrf = "";
 let solvedIds = new Set();
 let sessionName = "";
@@ -272,13 +273,22 @@ function resultMatchesCode(saved) {
   return Boolean(saved && saved.codeStamp && saved.codeStamp === codeStamp(getCode()));
 }
 
-function setResultOpen(open, verdict = "") {
-  if (!els.result) return;
+function closeDetails() {
+  if (els.details.open) els.details.close();
+  els.detailsBody.replaceChildren();
+}
+
+function showDetails(title, html) {
+  if (!assistAllowed()) return;
+  els.detailsTitle.textContent = title;
+  els.detailsBody.innerHTML = html;
+  els.details.showModal();
+  els.detailsBody.scrollTop = 0;
+}
+
+function setResultOpen(open) {
+  closeDetails();
   els.result.classList.toggle("hidden", !open);
-  if (els.showResult) {
-    els.showResult.classList.toggle("hidden", !open);
-    els.showResult.textContent = verdict ? verdict + " · К разбору" : "К разбору";
-  }
 }
 
 function forgetStaleResult() {
@@ -361,7 +371,6 @@ async function ensureSession() {
 function applyProgress(data) {
   solvedIds = new Set(data.solved || []);
   problemStats = data.problems || {};
-  solutionViewsByProblem = data.solution_views || {};
   renderLearningProgress();
 }
 
@@ -1113,8 +1122,10 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     } else if (previous && !resultMatchesCode(previous)) {
       if (codeDrafts.current(codeKey(id))) localCache.removeItem(resultKey(id));
     } else if (previous) {
-      if (previous.status === "solution_viewed" && previous.solution) {
-        renderSolution(previous.solution, { scroll: false });
+      if (previous.status === "solution_viewed") {
+        // Old drafts may contain a saved solution. Never open it on page load.
+        setResultOpen(assistAllowed());
+        els.result.innerHTML = assistAllowed() ? solutionButton() : "";
       } else {
         if (!examMode && previous.status !== "ok" && (problemStats[id]?.fails || 0) >= 10) {
           previous.solution_available = true;
@@ -1122,12 +1133,8 @@ async function openProblem(id, updateHash, loadedProblem = null) {
         renderResult(previous);
       }
     } else if (assistAllowed() && (problemStats[id]?.fails || 0) >= 10) {
-      const priorViews = Number(solutionViewsByProblem[id] || 0);
       setResultOpen(true);
-      els.result.innerHTML = `
-        <div class="banner warn">По этой задаче уже ${ruPlural(problemStats[id].fails, "неудачная попытка", "неудачные попытки", "неудачных попыток")}.${priorViews ? " Разбор уже открывали ранее." : ""}</div>
-        <button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>
-      `;
+      els.result.innerHTML = solutionButton();
     } else {
       setResultOpen(false);
     }
@@ -1319,41 +1326,45 @@ async function check() {
   }
 }
 
+function solutionButton() {
+  return `<button type="button" class="ghost-link" data-view-solution="1" aria-haspopup="dialog">Подробное решение</button>`;
+}
+
+function checkStatus(data) {
+  if (data.status === "ok") return "Принято";
+  const line = data.syntax?.line || data.line || data.explanation?.line;
+  if (Number.isInteger(line) && line > 0) return `Ошибка в строке ${line}`;
+  if (data.status === "syntax") return "Ошибка синтаксиса";
+  if (data.tests?.some(test => test.verdict === "TLE")) return "Превышено время";
+  if (data.tests?.some(test => test.verdict === "RE")) return "Ошибка выполнения";
+  return "Не принято";
+}
+
 function renderResult(data, savedPosition = capturePagePosition()) {
-  setResultOpen(true, data.status === "ok" ? "Принято" : "Есть ошибки");
+  setResultOpen(true);
   if (editor) editor.showRunResult(data);
   else els.code.classList.toggle("syntax-mark", data.status === "syntax");
 
-  const explain = explanationCard(data);
-  const examBit = examMode ? `<div data-exam-footer>${examFooter(data)}</div>` : examFooter(data);
-  const solutionBit = assistAllowed() && data.solution_available
-    ? `<button type="button" class="solution-button" data-view-solution="1">Посмотреть подробное решение</button>`
+  const passed = data.status === "ok";
+  const tests = !passed && assistAllowed() && data.tests?.some(test => !test.hidden)
+    ? `<button type="button" class="ghost-link" data-show-tests aria-haspopup="dialog">Тесты</button>`
     : "";
-
-  if (data.status === "ok") {
-    els.result.innerHTML = `${explain}${examBit}`;
-    restorePageScroll(savedPosition);
-    renderExamBar();
-    return;
-  }
-
-  const askBit = assistAllowed() && !data.explanation
-    ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_error">Уточнить по этой ошибке</button></p>`
-    : "";
-  els.result.innerHTML = `${explain}${askBit}${examBit}${solutionBit}`;
-  placeCursor(data);
+  const footer = examMode ? `<span data-exam-footer>${examFooter(data)}</span>` : examFooter(data);
+  const solution = !passed && assistAllowed() && data.solution_available ? solutionButton() : "";
+  els.result.innerHTML = `<strong class="check-status ${passed ? "passed" : ""}">${checkStatus(data)}</strong>${tests}${footer}${solution}`;
+  if (passed) renderExamBar();
+  else placeCursor(data);
   restorePageScroll(savedPosition);
 }
 
-function renderSolution(data, options = {}) {
+function renderSolution(data) {
   const extraTip = data.fast_path && !(data.steps || []).some(step => step.text === data.fast_path);
   const lines = (data.annotated_code || []).map((item) => `
     <div class="solution-line"><code>${escapeHtml(String(item.line).padStart(3, " "))}  ${escapeHtml(item.code)}</code><span>${escapeHtml(item.purpose)}</span></div>
   `).join("");
   const steps = (data.steps || []).map((step) => `<li><b>${escapeHtml(step.title)}</b><span>${escapeHtml(step.text)}</span></li>`).join("");
   const mistakes = (data.common_mistakes || []).map((item) => `<li><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.detail)}</span></li>`).join("");
-  setResultOpen(true);
-  els.result.innerHTML = `
+  showDetails("Подробное решение", `
     <article class="solution-card">
       <p class="explain-kicker">Подробное решение после 10 неудачных попыток</p>
       <h3>${escapeHtml(data.title || "Решение")}</h3>
@@ -1371,14 +1382,10 @@ function renderSolution(data, options = {}) {
       <ul class="solution-mistakes">${mistakes}</ul>
       ${extraTip ? `<div class="solution-fast">${escapeHtml(data.fast_path)}</div>` : ""}
     </article>
-  `;
-  if (options.scroll !== false) scrollResultIntoView();
+  `);
 }
 
-// Rendering a large result can change document height.  Do not let the
-// browser choose a new page position differently in different engines.  The
-// learner can use the explicit "Показать разбор" control when they want to
-// jump to the result.
+// Checking a program should never move the learner away from the editor.
 function capturePagePosition() {
   return { x: window.pageXOffset || window.scrollX || 0, y: window.pageYOffset || window.scrollY || 0 };
 }
@@ -1395,11 +1402,6 @@ function restorePageScroll(position) {
 
 function scrollBehavior() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
-}
-
-function scrollResultIntoView() {
-  if (editor) editor.exitFull();
-  els.result.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 function revealStatement() {
@@ -1438,10 +1440,6 @@ function placeCursor(data) {
   focusWithoutScrolling(editor);
 }
 
-function settleAfterCheck(savedPosition) {
-  restorePageScroll(savedPosition);
-}
-
 function focusWithoutScrolling(cm) {
   const field = cm && typeof cm.getInputField === "function" ? cm.getInputField() : null;
   if (field && typeof field.focus === "function") {
@@ -1452,20 +1450,6 @@ function focusWithoutScrolling(cm) {
       /* Older browsers do not accept focus options. */
     }
   }
-}
-
-function replacedLineBlock(data) {
-  if (!data || Number(data.sameErrorCount ?? data.tries) < 3 || !editor) return "";
-  const how = (data.explanation && data.explanation.how) || "";
-  const match = /Замени `([^`]+)` на `([^`]+)`/.exec(how);
-  if (!match) return "";
-  const lineNo = lineFromExplanation(data);
-  if (!lineNo) return "";
-  const sourceLine = editor.getLine(lineNo - 1);
-  if (!sourceLine || !sourceLine.includes(match[1])) return "";
-  const next = sourceLine.replace(match[1], match[2]);
-  if (!next || next === sourceLine) return "";
-  return `<div class="replaced-line"><span>Эта строка после замены</span><code>${escapeHtml(next)}</code></div>`;
 }
 
 function ladderKey() {
@@ -1485,38 +1469,6 @@ function sameErrorTries(data) {
   return tries;
 }
 
-function retryLine(exp) {
-  const text = ((exp && exp.retry) || "").trim();
-  if (!text) return "";
-  return `<p class="retry-note">${escapeHtml(text)}</p>`;
-}
-
-function shorterHint(exp) {
-  const text = ((exp && exp.next_step) || "").trim();
-  if (!/можно короче/i.test(text)) return "";
-  return `<p class="can-shorter">${escapeHtml(text)}</p>`;
-}
-
-function openFailure(data) {
-  return (data.tests || []).find((test) => !test.hidden && test.verdict && test.verdict !== "OK") || null;
-}
-
-function counterexampleBlock(test) {
-  if (!test) return "";
-  const row = (label, value) => `<span>${label}</span><code>${escapeHtml(preview(value))}</code>`;
-  return `<div class="counterexample">
-      ${row("Ввод", test.stdin)}
-      ${row("Нужно", test.expected)}
-      ${row("Получилось", test.got || test.error || "ничего")}
-    </div>`;
-}
-
-function explainBlock(label, text, extraClass) {
-  if (!text) return "";
-  const cls = extraClass ? `explain-block ${extraClass}` : "explain-block";
-  return `<div class="${cls}"><span>${label}</span><p>${escapeHtml(text)}</p></div>`;
-}
-
 function verdictLabel(verdict) {
   return { OK: "верно", WA: "неверно", RE: "ошибка", TLE: "время", SE: "ошибка" }[verdict] || verdict;
 }
@@ -1525,7 +1477,7 @@ function testsTable(data) {
   const rows = (data.tests || []).map((test) => `
     <tr>
       <td>${test.index + 1}${test.hidden ? " · скрытый" : ""}</td>
-      <td><span class="pill ${test.verdict}">${escapeHtml(verdictLabel(test.verdict))}</span></td>
+      <td><span class="pill ${escapeAttr(test.verdict)}">${escapeHtml(verdictLabel(test.verdict))}</span></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.stdin))}</code></td>
       <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.expected))}</code></td>
       <td><code>${test.hidden ? (test.verdict === "OK" ? "совпало" : escapeHtml(test.error || "не совпало")) : escapeHtml(test.verdict === "OK" ? (test.got || "").trim() : (test.got || test.error || "—"))}</code></td>
@@ -1538,106 +1490,27 @@ function testsTable(data) {
     </table>`;
 }
 
-function explainMore(exp, data, options = {}) {
+function testDetails(data) {
   const trace = (data.trace || []).map((step) => {
-    const locals = Object.entries(step.locals || {})
-      .map(([key, value]) => `${key} = ${value}`)
-      .join(", ");
-    return `<div class="trace"><b>стр. ${step.line}</b> ${escapeHtml(locals || "—")}</div>`;
+    const locals = Object.entries(step.locals || {}).map(([key, value]) => `${key} = ${value}`).join(", ");
+    return `<div class="trace"><b>стр. ${escapeHtml(step.line)}</b> ${escapeHtml(locals || "—")}</div>`;
   }).join("");
-  const snippet = !options.omitSnippet && data.syntax && data.syntax.snippet
-    ? `<pre class="snippet">${escapeHtml(data.syntax.snippet)}</pre>`
-    : "";
-  const inner = [
-    snippet,
-    testsTable(data),
-    trace ? `<h3 class="trace-head">Ход программы на упавшем тесте</h3>${trace}` : "",
-  ].join("");
-  if (!inner.trim()) return "";
-  return `<details class="explain-more"><summary>Подробнее: таблица тестов</summary>${inner}</details>`;
-}
-
-function syntaxSnippet(data) {
-  if (!data || !data.syntax || !data.syntax.snippet) return "";
-  return `<pre class="snippet">${escapeHtml(data.syntax.snippet)}</pre>`;
-}
-
-function mentorBlock(exp) {
-  const note = (exp && exp.mentor) || "";
-  if (!note.trim()) return "";
-  const dead = exp.mentor_path === "dead_end";
-  const mechanical = note.includes("Поменяй это на") || note.includes("не довести правкой");
-  const label = mechanical
-    ? (dead ? "Этот путь не довести до ответа" : "Путь можно поправить")
-    : "Что сделать";
-  const reason = ((exp && exp.mentor_reason) || "").trim();
-  const reasonHtml = reason
-    ? `<p class="mentor-reason"><b>Почему</b> ${escapeHtml(reason)}</p>`
-    : "";
-  return `<div class="explain-block mentor${dead ? " dead-end" : ""}"><span>${label}</span><p>${escapeHtml(note)}</p>${reasonHtml}</div>`;
-}
-
-function explanationCard(data) {
-  const exp = data.explanation;
-  const guided = currentProblem?.method && ["logic", "format"].includes(exp?.kind);
-  if (!exp) {
-    return `<div class="banner ${data.status === "ok" ? "ok" : data.status === "syntax" ? "warn" : "bad"}">${escapeHtml(data.message || "")}</div>`;
-  }
-  if (data.status === "ok") {
-    const next = (exp.how || "").trim();
-    return `
-      <article class="explain-card ok">
-        <h3>${escapeHtml(exp.headline || "Задача сдана")}</h3>
-        ${shorterHint(exp)}
-        ${next ? `<p>${escapeHtml(next)}</p>` : ""}
-      </article>
-    `;
-  }
-  const action = mentorBlock(exp) || `<div class="explain-block"><span>Что сделать</span><p>${escapeHtml(exp.how || data.message || "")}</p></div>`;
-  const snippet = data.status === "syntax" ? syntaxSnippet(data) : "";
-  const tries = data.tries > 1 ? `<p class="explain-kicker">${escapeHtml(ruPlural(data.tries, "попытка", "попытки", "попыток"))}</p>` : "";
-  return `
-    <article class="explain-card ${escapeAttr(exp.kind || "logic")}">
-      ${tries}
-      ${retryLine(exp)}
-      <h3>${escapeHtml(exp.headline || data.message || "Нужно поправить решение")}</h3>
-      ${snippet}
-      ${counterexampleBlock(openFailure(data))}
-      ${explainBlock("Что случилось", exp.what)}
-      ${explainBlock(guided ? "На что обратить внимание" : "Возможная мысль, которая подвела", exp.thought, "thought")}
-      ${action}
-      ${exp.question ? `<div class="coach-question"><span>${guided ? "Самопроверка" : "Вопрос преподавателя"}</span><p>${escapeHtml(exp.question)}</p></div>` : ""}
-      ${replacedLineBlock(data)}
-      ${explainMore(exp, data, { omitSnippet: Boolean(snippet) })}
-      ${assistAllowed() ? `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_error">Уточнить по этой ошибке</button></p>` : ""}
-    </article>
-  `;
-}
-
-function nextStepLabel() {
-  const next = nextUnsolvedItem();
-  if (!next) return "Следующая нерешённая";
-  return `Дальше: ${next.title}`;
+  return testsTable(data) + (trace ? `<h3 class="trace-head">Ход программы на тесте</h3>${trace}` : "");
 }
 
 function examFooter(data) {
   if (examClosed) {
     const { items, done } = examCounts();
     const status = examComplete() ? "сдан" : "завершён";
-    return `<p>Зачёт ${status} · ${done} из ${items.length}. <button type="button" class="ghost-link" data-exam-exit="1">К тренировкам</button></p>`;
+    return `Зачёт ${status} · ${done} из ${items.length} <button type="button" class="ghost-link" data-exam-exit="1">К тренировкам</button>`;
   }
   const skipBit = examMode && !examSolved.has(currentId)
     ? ` <button type="button" class="ghost-link" data-exam-skip="1">Пропустить</button>`
     : "";
-  const nextLabel = escapeHtml(nextStepLabel());
-  if (data.status !== "ok") {
-    return skipBit ? `<p>${skipBit}</p>` : "";
-  }
-  if (!examMode) {
-    return `<p><button type="button" class="ghost-link" data-next="1">${nextLabel}</button></p>`;
-  }
-  const { items, done } = examCounts();
-  return `<p>В зачёте сдано ${done} из ${items.length}. <button type="button" class="ghost-link" data-next="1">Дальше по теме</button>${skipBit}</p>`;
+  if (data.status !== "ok") return skipBit;
+  const next = nextUnsolvedItem();
+  if (!next) return "";
+  return `<button type="button" class="ghost-link" data-next="1" title="${escapeAttr(next.title)}">Дальше</button>`;
 }
 
 function readingGuide(problem) {
@@ -1783,9 +1656,12 @@ function ruPlural(n, one, few, many) {
 }
 
 let ansReviewTimer = null;
+let reviewBox = null;
 function stopReview() {
   clearTimeout(ansReviewTimer);
   ansReviewTimer = null;
+  reviewBox?.remove();
+  reviewBox = null;
   tutorReviewReady = false;
 }
 
@@ -1793,15 +1669,19 @@ function watchAnsReview(attemptId, problemId) {
   stopReview();
   const gen = openGen;
   const started = Date.now();
-  const box = document.createElement("div");
-  box.className = "explain-block ans-review";
+  const box = document.createElement("section");
+  box.className = "panel ans-review practice-assist";
+  box.setAttribute("aria-live", "polite");
+  box.setAttribute("aria-labelledby", "review-title");
   box.dataset.attempt = String(attemptId);
-  box.innerHTML = `<span>Разбор наставника</span><p>Наставник читает твоё решение. Разбор появится здесь через минуту-две.</p>`;
-  const old = els.result.querySelector(".ans-review");
-  if (old) old.remove();
-  els.result.appendChild(box);
+  box.innerHTML = `<h2 id="review-title">Разбор наставника</h2><p class="muted">Наставник читает твоё решение…</p>`;
+  box.addEventListener("click", event => {
+    if (event.target.closest("[data-tutor-ask]") && isCurrent()) askTutor("ask_review");
+  });
+  reviewBox = box;
+  els.tutor.before(box);
   const isCurrent = () => gen === openGen && problemId === currentId && assistAllowed()
-    && lastCheck?.attempt_id === attemptId && els.result.contains(box);
+    && lastCheck?.attempt_id === attemptId && reviewBox === box && box.isConnected;
   const tick = async () => {
     if (!isCurrent()) return;
     try {
@@ -1817,7 +1697,8 @@ function watchAnsReview(attemptId, problemId) {
         if (info.state === "done" && info.review) {
           tutorReviewReady = true;
           const ask = `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`;
-          box.innerHTML = `<span>Разбор наставника</span><p>${escapeHtml(info.review).replace(/\n/g, "<br>")}</p>${ask}`;
+          box.querySelector("p").replaceWith(Object.assign(document.createElement("p"), { textContent: info.review }));
+          box.insertAdjacentHTML("beforeend", ask);
           refreshTutorChrome();
           return;
         }
@@ -1829,7 +1710,7 @@ function watchAnsReview(attemptId, problemId) {
     } catch (err) { /* повторим позже */ }
     if (!isCurrent()) return;
     if (Date.now() - started > 8 * 60 * 1000) {
-      box.innerHTML = `<span>Разбор наставника</span><p>Разбор пока не пришёл. Посмотри подсказки выше и попробуй ещё раз.</p>`;
+      box.querySelector("p").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
       return;
     }
     ansReviewTimer = setTimeout(tick, 6000);
@@ -1986,7 +1867,9 @@ function openNextUnsolved() {
 if (els.copy) els.copy.addEventListener("click", copyCode);
 if (els.reset) els.reset.addEventListener("click", resetCode);
 if (els.next) els.next.addEventListener("click", openNextUnsolved);
-if (els.showResult) els.showResult.addEventListener("click", scrollResultIntoView);
+els.details.addEventListener("close", () => {
+  if (!els.details.open) els.detailsBody.replaceChildren();
+});
 if (els.examples) {
   els.examples.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-copy-sample]");
@@ -2005,22 +1888,17 @@ if (els.repeatErrors) els.repeatErrors.addEventListener("click", () => {
   renderList();
 });
 els.result.addEventListener("click", (event) => {
-  if (event.target.closest("[data-show-result]")) {
-    scrollResultIntoView();
+  if (event.target.closest("[data-show-tests]")) {
+    if (lastCheck && assistAllowed()) showDetails("Результаты тестов", testDetails(lastCheck));
     return;
   }
   if (event.target.closest("[data-retry-check]")) {
     check();
     return;
   }
-  const tutorAsk = event.target.closest("[data-tutor-ask]");
-  if (tutorAsk) {
-    askTutor(tutorAsk.dataset.tutorAsk);
-    return;
-  }
-  const solutionButton = event.target.closest("[data-view-solution]");
-  if (solutionButton) {
-    viewSolution(solutionButton);
+  const solution = event.target.closest("[data-view-solution]");
+  if (solution) {
+    viewSolution(solution);
     return;
   }
   if (event.target.closest("[data-next]")) openNextUnsolved();
@@ -2031,6 +1909,7 @@ els.result.addEventListener("click", (event) => {
 async function viewSolution(button) {
   if (!currentId || !assistAllowed()) return;
   const generation = openGen;
+  button.parentElement.querySelector("[data-solution-error]")?.remove();
   button.disabled = true;
   button.textContent = "Открываю решение…";
   try {
@@ -2042,13 +1921,15 @@ async function viewSolution(button) {
     const data = await response.json().catch(() => ({}));
     if (generation !== openGen || !applyAssistPolicy(data) || !button.isConnected) return;
     if (!response.ok) throw new Error(data.detail || "Не удалось открыть решение");
+    button.disabled = false;
+    button.textContent = "Подробное решение";
     renderSolution(data);
-    saveResult(currentId, { status: "solution_viewed", solution: data, tries: data.failed_attempts });
   } catch (error) {
     if (generation !== openGen || !assistAllowed() || !button.isConnected) return;
     button.disabled = false;
-    button.textContent = "Посмотреть подробное решение";
+    button.textContent = "Подробное решение";
     const note = document.createElement("p");
+    note.dataset.solutionError = "";
     note.className = "banner warn";
     note.textContent = error.message;
     button.insertAdjacentElement("afterend", note);
@@ -2095,6 +1976,7 @@ function assistAllowed() {
 function clearAssistance() {
   cancelTutorRequest();
   stopReview();
+  closeDetails();
   syncAssistVisibility();
   els.coach?.classList.add("hidden");
   els.readHelp?.classList.add("hidden");

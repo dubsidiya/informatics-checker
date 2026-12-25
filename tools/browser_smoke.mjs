@@ -1726,6 +1726,10 @@ async function checkMentorOutput(send) {
   await pupil.until('studentId && currentProblem?.id === "ege17-410" && !els.run.disabled');
   await pupil.js('editor.setValue("print(-1)"); els.run.click()');
   await pupil.until('lastCheck?.status === "fail" && document.querySelector(".ans-review [data-tutor-ask]")');
+  const compact = `els.result.closest(".run-bar") && !els.details.open &&
+    !document.querySelector(".explain-card") && !els.result.querySelector("[data-show-tests]") &&
+    document.querySelector(".editor-wrap + .ans-review + #tutor") === els.tutor`;
+  assert(await pupil.js(compact));
   const review = 'document.querySelector(".ans-review p").textContent';
   const question = async (action, n) => {
     await pupil.js(`document.querySelector('[data-tutor-chip="${action}"]').click()`);
@@ -1740,9 +1744,53 @@ async function checkMentorOutput(send) {
   assert(feedback && !feedback.includes("Ответ должен быть"));
   await pupil.reload();
   await pupil.until('document.querySelector(".ans-review [data-tutor-ask]") && els.tutorHistory.querySelectorAll(".assistant").length === 2');
+  assert(await pupil.js(compact));
   assert.equal(await pupil.js(review), feedback);
   assert(!(await pupil.js('els.tutorHistory.textContent')).includes("В ответе запиши"));
   console.log("ok  private result pairs withheld from both mentor replies, useful feedback survives a reload");
+}
+
+async function checkCompactResults(send) {
+  const site = await startServer("compact");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
+  await pupil.visit(site + "/#sum-two");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Ответ";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('currentProblem?.id === "sum-two" && studentId && !els.run.disabled');
+  async function submit(source, status) {
+    await pupil.js(`editor.setValue(${JSON.stringify(source)}); els.run.click()`);
+    await pupil.until(`!els.run.disabled && lastCheck?.status === "${status}"`);
+    assert(await pupil.js(`!!els.result.closest(".run-bar") && !els.details.open && !els.detailsBody.textContent &&
+      !document.querySelector(".explain-card") && document.documentElement.scrollWidth <= innerWidth`));
+  }
+  await submit("a = 1\nprint(a + )", "syntax");
+  assert(await pupil.js('els.result.textContent.includes("строке 2") && !!document.querySelector(".ide-error-pin")'));
+  await submit("print(91)", "fail");
+  await pupil.js('els.result.querySelector("[data-show-tests]").click()');
+  assert(await pupil.js('els.details.open && !!els.details.querySelector("table.tests")'));
+  await pupil.js('els.details.querySelector("button").click()');
+  await pupil.until('!els.details.open && !els.detailsBody.textContent');
+  for (let i = 2; i < 10; i++) {
+    assert(await pupil.js('!els.result.querySelector("[data-view-solution]")'));
+    await submit(`print(${i})`, "fail");
+  }
+  await pupil.js('els.result.querySelector("[data-view-solution]").click()');
+  await pupil.until('els.details.open && els.details.querySelector(".solution-card")');
+  await pupil.reload();
+  await pupil.until('currentProblem?.id === "sum-two" && !els.run.disabled && els.result.querySelector("[data-view-solution]")');
+  assert(await pupil.js('!els.details.open && !els.detailsBody.textContent && !document.querySelector(".solution-card")'));
+  await submit("print(sum(map(int, input().split())))", "ok");
+  assert(await pupil.js('els.result.textContent.includes("Принято") && !document.querySelector(".ans-review, [data-view-solution]")'));
+  await pupil.js('els.result.querySelector("[data-next]").click()');
+  await pupil.until('currentProblem && currentProblem.id !== "sum-two" && !els.run.disabled');
+  assert(await pupil.js('!els.result.textContent && !document.querySelector(".ans-review")'));
+  console.log("ok  compact verdicts, syntax location, tests and unlocked solution only by request at phone width");
 }
 
 async function checkNetworkCompletion(send) {
@@ -2312,6 +2360,7 @@ async function checkAssessments() {
   await checkExamTabs(send);
   await checkTeacherOutput(send);
   await checkNetworkCompletion(send);
+  await checkCompactResults(send);
   await checkMentorOutput(send);
   await checkLargeCopy(await openTab(send));
 }
