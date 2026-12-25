@@ -528,7 +528,7 @@ function renderTask() {
   const taskBad = mark && mark.ok === false;
   const reason = mark?.code_issue === "syntax" ? "Ошибка синтаксиса" : mark?.needs_code ? "Нужен код" : "Неверно";
   const file = task.file
-    ? `<p><a href="/api/control/file/${encodeURIComponent(task.file)}" download="${escapeHtml(task.file)}">Скачать файл к задаче</a></p>`
+    ? `<p><a href="${escapeHtml(taskFileUrl(task))}" download="${escapeHtml(task.file)}">Скачать файл к задаче</a></p>`
     : "";
   const saved = answers[task.id];
   const fields = Array.isArray(task.parts) && task.parts.length
@@ -856,13 +856,20 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
 }, true);
 
+function taskFileUrl(task) {
+  const version = task.file_version ? "?v=" + encodeURIComponent(task.file_version) : "";
+  return "/api/control/file/" + encodeURIComponent(task.file) + version;
+}
+
 async function taskFile(task, signal) {
   if (!task.file) return { filename: "", file: "" };
-  if (fileCache.has(task.file)) return fileCache.get(task.file);
-  const response = await fetch(`/api/control/file/${encodeURIComponent(task.file)}`, { signal });
+  const url = taskFileUrl(task);
+  if (fileCache.has(url)) return fileCache.get(url);
+  const response = await fetch(url, { signal });
+  if (response.status === 404) throw new Error("Файл этого варианта недоступен. Сообщи учителю.");
   if (!response.ok) throw new Error("Не удалось подставить файл задачи.");
   const packed = { filename: task.file, file: await response.text() };
-  fileCache.set(task.file, packed);
+  fileCache.set(url, packed);
   return packed;
 }
 
@@ -889,8 +896,8 @@ leaveStay.addEventListener("click", hideLeave);
 leaveDialog.addEventListener("keydown", (event) => {
   if (event.key === "Escape") hideLeave();
 });
-async function downloadTaskFile(name) {
-  const response = await fetch(`/api/control/file/${encodeURIComponent(name)}`);
+async function downloadTaskFile(url, name) {
+  const response = await fetch(url);
   if (!response.ok) {
     setStatus("Не удалось скачать файл.");
     return;
@@ -912,7 +919,7 @@ document.addEventListener("click", (event) => {
   if (url.origin === location.origin && url.pathname.startsWith("/api/control/file/")) {
     event.preventDefault();
     const name = decodeURIComponent(url.pathname.split("/").pop() || "");
-    downloadTaskFile(name);
+    downloadTaskFile(url.href, name).catch(() => setStatus("Не удалось скачать файл. Проверь связь и повтори попытку."));
     return;
   }
   if (link.target === "_blank" || link.hasAttribute("download")) return;

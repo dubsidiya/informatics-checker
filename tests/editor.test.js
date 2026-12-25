@@ -212,6 +212,22 @@ function draftPage() {
   return { ...state, entries, requests, timers, events, ctx, status: nodes["draft-status"], retry: nodes["retry-save"] };
 }
 
+test("the runner and debugger cache files by paper revision", async () => {
+  const { ctx } = draftPage();
+  const hits = [];
+  ctx.fetch = async url => {
+    hits.push(url);
+    return { ok: true, text: async () => String(hits.length) };
+  };
+  const a = { file: "1_3.txt", file_version: "first" }, b = { ...a, file_version: "second" };
+  assert.equal((await ctx.taskFile(a)).file, "1");
+  assert.equal((await ctx.taskFile(b)).file, "2");
+  assert.equal((await ctx.taskFile(a)).file, "1");
+  assert.deepEqual(hits, ["/api/control/file/1_3.txt?v=first", "/api/control/file/1_3.txt?v=second"]);
+  ctx.fetch = async () => ({ status: 404, ok: false });
+  await assert.rejects(ctx.taskFile({ ...a, file_version: "missing" }), /недоступен/);
+});
+
 test("student logout waits for the full control draft before revoking its session", async () => {
   const page = draftPage();
   page.edit("12");
@@ -396,6 +412,10 @@ test("the teacher can read one complete statement per game and download the pupi
   for (const key of [19, 20, 21]) assert.ok(html.includes("S &lt; " + key));
   assert.equal(ctx.controlQuestionHtml(undefined), "");
   const file = ctx.controlQuestionHtml({ statement: "Найди пару", file: "1_3.txt" });
+  assert.match(file, /текущего банка/);
+  const saved = ctx.controlQuestionHtml({ statement: "Пары", file: "1_3.txt", file_version: "original" }, true);
+  assert.match(saved, /Условие при сдаче/);
+  assert.ok(saved.includes("1_3.txt?v=original"));
   assert.match(file, /href="\/api\/control\/file\/1_3.txt" download="1_3.txt"/);
 });
 

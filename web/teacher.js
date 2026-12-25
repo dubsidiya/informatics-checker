@@ -1103,16 +1103,17 @@ function controlReviewGroups(review) {
   return groups;
 }
 
-function controlQuestionHtml(question) {
+function controlQuestionHtml(question, archived) {
   if (!question?.statement) return "";
   const prompts = (question.parts || []).map(part =>
     `<div><strong>${escapeHtml(part.label)}</strong>\n${escapeHtml(part.prompt)}</div>`
   ).join("");
+  const version = question.file_version ? "?v=" + encodeURIComponent(question.file_version) : "";
   const file = question.file
-    ? `<a href="/api/control/file/${encodeURIComponent(question.file)}" download="${escapeHtml(question.file)}">Скачать ${escapeHtml(question.file)}</a>`
+    ? `<a href="/api/control/file/${encodeURIComponent(question.file)}${version}" download="${escapeHtml(question.file)}">Скачать ${escapeHtml(question.file)}</a>`
     : "";
   return `<details class="control-question">
-    <summary>Условие из банка</summary>
+    <summary>${archived ? "Условие при сдаче" : "Условие из текущего банка"}</summary>
     <div>${escapeHtml(question.statement)}</div>${prompts}${file}
   </details>`;
 }
@@ -1124,15 +1125,16 @@ function controlReviewHtml(group) {
     : `<p class="muted">В редакторе кода не было.</p>`;
   const lines = group.rows.map(entry => {
     const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
+    const label = entry.archived ? "верный ответ" : "ответ в текущем банке";
     const right = entry.expected
-      ? ` · <span class="control-right">верный ответ — ${escapeHtml(entry.expected)}</span>`
+      ? ` · <span class="control-right">${label} — ${escapeHtml(entry.expected)}</span>`
       : "";
     const part = entry.part ? `№ ${escapeHtml(entry.part)} · ` : "";
     const answer = String(entry.answer ?? "").trim() || "пусто";
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}ответ ученика — ${escapeHtml(answer)}${right} · ${mark}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question)}${lines}${code}
+    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question, group.rows[0].archived)}${lines}${code}
   </li>`;
 }
 

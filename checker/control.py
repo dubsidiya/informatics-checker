@@ -1175,7 +1175,8 @@ def papers_text(records: list[dict]) -> str:
             lines.append("Ответ ученика: " + (str(row.get("answer") or "").strip() or "—"))
             right = expected_answer(row)
             if right:
-                lines.append("Верный ответ: " + right)
+                label = "Верный ответ" if isinstance(row.get("grading"), dict) else "Ответ в текущем банке"
+                lines.append(label + ": " + right)
             if row.get("code_issue") == "syntax":
                 lines.append("Не засчитано, ошибка синтаксиса")
             elif row.get("needs_code"):
