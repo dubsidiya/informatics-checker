@@ -47,7 +47,7 @@ class ApiTests(unittest.TestCase):
         extra = dict(headers or {})
         payload = None
         if body is not None:
-            payload = json.dumps(body).encode("utf-8")
+            payload = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
             extra.setdefault("Content-Type", "application/json")
             extra["Content-Length"] = str(len(payload))
         if cookie:
@@ -371,6 +371,21 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(result["restored"])
         self.assertEqual(result["inserted"], 0)
         self.assertEqual(upload("backup.json", {})[0], 401)
+
+    def test_upload_journal_files_without_double_encoding(self):
+        _, headers, auth = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        cookie = self._cookie(headers, "teacher")
+        path = "/api/teacher/import?format="
+        csv_file = "\ufeffвремя;ученик;задача;статус\n2026-01-02 12:00:00;CSV Pupil;sum-two;ok\n".encode()
+        mime = {"Content-Type": "text/csv; charset=utf-8"}
+        self.assertEqual(self._request("POST", path + "csv", csv_file, mime, cookie)[0], 403)
+        status, _, info = self._request("POST", path + "csv", csv_file, mime, cookie, auth["csrf"])
+        self.assertEqual((status, info.get("inserted")), (200, 1))
+        json_file = json.dumps([dict(student="JSON Pupil", problem_id="sum-two", ts=1770000000, status="ok")]).encode()
+        # A legal file at the byte limit cannot fit inside a second JSON envelope.
+        json_file = json_file.ljust(8_000_000, b"\n")
+        status, _, info = self._request("POST", path + "json", json_file, cookie=cookie, csrf=auth["csrf"])
+        self.assertEqual((status, info.get("inserted")), (200, 1))
 
     def test_teacher_login_and_export(self):
         record_attempt("Export User", "sum-two", "ok", 5, 5, "ok", "print(1)")

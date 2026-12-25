@@ -1403,8 +1403,9 @@ if (importInput && importOpen) {
         if (!confirm(`Добавить записи из файла «${file.name}»?\n${summary}\n\nУченикам и учителю потребуется войти заново. Дождитесь окончания урока перед восстановлением.`)) return;
       }
       note("Загружаю журнал…");
-      const result = await api(backup ? "/api/teacher/restore.json" : "/api/teacher/import", {
-        method: "POST", body: backup ? text : JSON.stringify({ format, text }),
+      const result = await api(backup ? "/api/teacher/restore.json" : `/api/teacher/import?format=${format}`, {
+        method: "POST", body: text,
+        headers: { "Content-Type": format === "csv" ? "text/csv" : "application/json" },
       });
       if (!result.ok) throw new Error("Сервер не подтвердил загрузку журнала.");
       if (result.restored) {
@@ -1447,6 +1448,7 @@ async function downloadExport(path, filename) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+  return blob.size;
 }
 
 function bindExport(id, path, filename) {
@@ -1454,8 +1456,11 @@ function bindExport(id, path, filename) {
   if (!button) return;
   button.addEventListener("click", async () => {
     try {
-      await downloadExport(path, filename);
-      note(`Скачан файл ${filename}.`);
+      const size = await downloadExport(path, filename);
+      if (size === undefined) return;
+      note(size > 8000000
+        ? `Скачан файл ${filename}. Он больше 8 МБ. Для переноса такого журнала обратитесь к администратору.`
+        : `Скачан файл ${filename}.`);
     } catch (error) {
       note(error.message || "Не удалось скачать файл.");
     }

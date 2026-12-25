@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import csv
+import io
 import json
 import os
 import sqlite3
@@ -21,6 +23,8 @@ from checker.solutions import solution_source
 from checker.migrations import CURRENT_SCHEMA_VERSION, _MIGRATIONS, migrate, schema_version
 from checker.store import (
     create_student_session,
+    export_attempts,
+    export_csv,
     get_attempt,
     get_student_session,
     import_journal,
@@ -303,6 +307,21 @@ class StoreClassroomTests(unittest.TestCase):
                 ])
             self.assertEqual(import_journal(raw, mode)["inserted"], 2)
             self.assertEqual(import_journal(raw, mode)["inserted"], 0)
+
+    def test_csv_and_json_export_the_same_complete_history(self):
+        create_student_session("Тест")
+        with sqlite3.connect(self.tmp.name) as conn:
+            conn.executemany(
+                """INSERT INTO attempts(ts, student, problem_id, status, passed, total, message, code)
+                   VALUES (1700000000, 'Тест', 'sum-two', 'ok', 5, 5, ?, 'private')""",
+                [(f"строка; {i}\nготово",) for i in range(4001)],
+            )
+        attempts = export_attempts()
+        rows = list(csv.DictReader(io.StringIO(export_csv().lstrip("\ufeff")), delimiter=";"))
+        self.assertEqual(len(rows), 4001)
+        self.assertEqual([row["сообщение"] for row in rows], [row["message"] for row in attempts])
+        self.assertEqual(rows[-1]["сообщение"], "строка; 0\nготово")
+        self.assertNotIn("private", export_csv(limit=2))
 
     def test_import_csv_roundtrip(self):
         header = "\u0432\u0440\u0435\u043c\u044f;\u0443\u0447\u0435\u043d\u0438\u043a;\u0437\u0430\u0434\u0430\u0447\u0430;\u0441\u0442\u0430\u0442\u0443\u0441;\u043f\u0440\u043e\u0439\u0434\u0435\u043d\u043e;\u0432\u0441\u0435\u0433\u043e;\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435"

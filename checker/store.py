@@ -528,7 +528,7 @@ def export_attempts(limit: int | None = None, include_code: bool = False) -> lis
     fields = "id, ts, student, problem_id, status, passed, total, message"
     if include_code:
         fields += ", code"
-    sql = f"SELECT {fields} FROM attempts ORDER BY ts DESC"
+    sql = f"SELECT {fields} FROM attempts ORDER BY ts DESC, id DESC"
     args: list[object] = []
     if limit is not None:
         sql += " LIMIT ?"
@@ -539,7 +539,7 @@ def export_attempts(limit: int | None = None, include_code: bool = False) -> lis
     return [dict(row) for row in rows]
 
 
-def export_csv(limit: int | None = 4000) -> str:
+def export_csv(limit: int | None = None) -> str:
     rows = export_attempts(limit, include_code=False)
     buf = io.StringIO()
     buf.write("\ufeff")

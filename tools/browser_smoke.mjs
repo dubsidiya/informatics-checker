@@ -153,24 +153,36 @@ async function login(page) {
 
 async function transferJournal(page, source, target) {
   const downloads = mkdtempSync(join(temp, "downloads-"));
-  const path = join(downloads, "backup.json");
+  async function upload(filename) {
+    const { root } = await page.call("DOM.getDocument", { depth: 1 });
+    const { nodeId } = await page.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#board-import" });
+    await page.call("DOM.setFileInputFiles", { files: [join(downloads, filename)], nodeId });
+  }
   await page.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   await page.visit(source + "/teacher");
   await login(page);
-  await page.js('document.getElementById("backup-json").click()');
-  for (let i = 0; i < 100 && !existsSync(path); i++) await pause(100);
-  assert(existsSync(path), "Missing journal download");
+  for (const [id, file] of [["backup-json", "backup.json"], ["export-csv", "attempts.csv"], ["export-json", "attempts.json"]]) {
+    await page.js(`document.getElementById("${id}").click()`);
+    const path = join(downloads, file);
+    for (let i = 0; i < 100 && !existsSync(path); i++) await pause(100);
+    assert(existsSync(path), "Missing journal download " + file);
+  }
   await page.visit(target + "/teacher");
   await login(page);
   await page.js("window.confirm = () => true");
   for (let i = 0; i < 2; i++) {
-    const { root } = await page.call("DOM.getDocument", { depth: 1 });
-    const { nodeId } = await page.call("DOM.querySelector", { nodeId: root.nodeId, selector: "#board-import" });
-    await page.call("DOM.setFileInputFiles", { files: [path], nodeId });
+    await upload("backup.json");
     await page.until('!restoreNote.hidden && board.classList.contains("hidden")');
     await login(page);
     assert.equal(await page.js("summary.total_attempts"), 1);
   }
+  for (const file of ["attempts.csv", "attempts.json"]) {
+    await page.js("clearNote()");
+    await upload(file);
+    await page.until('!importOpen.disabled && importNote.textContent.includes("Пропущено — 1")');
+    assert.equal(await page.js("summary.total_attempts"), 1);
+  }
+  console.log("ok  CSV and JSON files download and reimport without duplicates");
   await page.js('document.querySelector("[data-view=controls]").click(); document.querySelector("[data-control]").click()');
   await page.until('attemptBox.querySelectorAll(".control-code").length === 10');
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>

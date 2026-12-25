@@ -1096,8 +1096,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._bad_request()
             return
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        import_formats = parse_qs(parsed.query).get("format") if path == "/api/teacher/import" else None
         if path == "/api/teacher/restore.sqlite3":
             allowed_type = content_type in {"", "application/octet-stream", "application/vnd.sqlite3"}
+        elif import_formats == ["csv"]:
+            allowed_type = content_type == "text/csv"
         else:
             allowed_type = content_type in {"", "application/json"}
         if path not in {"/api/teacher/logout", "/api/student/logout"} and not allowed_type:
@@ -1202,16 +1205,25 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 403)
                 return
             try:
-                payload = json.loads(raw.decode("utf-8-sig"))
-                if not isinstance(payload, dict):
-                    raise ValueError("invalid journal")
+                text = raw.decode("utf-8-sig")
                 if path == "/api/teacher/restore.json":
-                    result = restore_backup_json(payload)
+                    result = restore_backup_json(json.loads(text))
                 else:
-                    kind = payload.get("format", "csv")
-                    text = payload.get("text")
-                    if not isinstance(text, str) or not isinstance(kind, str) or kind.lower() not in ("csv", "json"):
-                        raise ValueError("invalid import")
+                    # Send the file directly so quoting it a second time cannot
+                    # push a valid file over the upload limit. Older clients
+                    # still send the original {format, text} envelope.
+                    if import_formats is None:
+                        payload = json.loads(text)
+                        if not isinstance(payload, dict):
+                            raise ValueError("invalid journal")
+                        kind = payload.get("format", "csv")
+                        text = payload.get("text")
+                        if not isinstance(text, str) or not isinstance(kind, str) or kind.lower() not in ("csv", "json"):
+                            raise ValueError("invalid import")
+                    elif import_formats in (["csv"], ["json"]):
+                        kind = import_formats[0]
+                    else:
+                        raise ValueError("invalid journal format")
                     result = import_journal(text.lstrip("\ufeff"), kind)
                     if result.get("detail"):
                         raise ValueError("invalid journal")
