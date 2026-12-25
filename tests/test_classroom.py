@@ -29,6 +29,7 @@ from checker.store import (
     get_student_session,
     import_journal,
     record_attempt,
+    record_solution_view,
     reset_ready,
     revoke_student_session,
     start_exam,
@@ -148,6 +149,29 @@ class StoreClassroomTests(unittest.TestCase):
             record_attempt("Petya", "sum-two", "fail", 0, 2, "no", "print(1)")
         board = summarize()
         self.assertTrue(any(item["student"] == "Petya" for item in board["stuck"]))
+
+    def test_journal_counts_views_per_pupil_and_period_beyond_the_activity_feed(self):
+        first, second = [create_student_session("Саша")["student_id"] for _ in range(2)]
+        for sid in (first, second):
+            record_attempt("Саша", "sum-two", "fail", 0, 2, "no", "print(0)", student_id=sid, ts=100)
+        start_exam("Саша", "ЕГЭ 17", student_id=first)
+        record_solution_view("Саша", "sum-two", student_id=first, ts=50)
+        for i in range(201):
+            record_solution_view("Саша", "sum-two", student_id=second, ts=101 + i)
+
+        def counts(board):
+            return {p["id"]: p["problems"]["sum-two"]["solution_views"] for p in board["students"]}
+
+        board = summarize()
+        self.assertEqual(counts(board), {first: 1, second: 201})
+        labels = {p["id"]: p["name"] for p in board["students"]}
+        self.assertNotEqual(labels[first], labels[second])
+        self.assertEqual(board["exams"]["live"][0]["student"], labels[first])
+        self.assertEqual(board["exams"]["live"][0]["student_id"], first)
+        self.assertEqual(len(board["solution_views"]), 200)
+        self.assertEqual({v["student"] for v in board["solution_views"]}, {labels[second]})
+        self.assertEqual(counts(summarize(since=100)), {first: 0, second: 201})
+        self.assertEqual(len(summarize(since=300)["solution_views"]), 2)
 
     def test_same_name_sessions_do_not_share_progress(self):
         first = create_student_session("Саша")

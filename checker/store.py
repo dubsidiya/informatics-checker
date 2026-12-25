@@ -594,6 +594,21 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
         ).fetchall()
         labels = _student_display_labels(conn)
         total_attempts = len(rows)
+        # The activity feed is capped. Count the whole selected period for the grid.
+        view_rows = conn.execute(
+            """SELECT student_id, student, problem_id, COUNT(*) AS n FROM solution_views
+               WHERE ts >= ? GROUP BY student_id, student, problem_id""",
+            (since,),
+        ).fetchall()
+        recent_views = conn.execute(
+            """SELECT id, ts, student, problem_id, student_id FROM solution_views
+               WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 200""",
+            (since,),
+        ).fetchall()
+    view_counts = Counter()
+    for row in view_rows:
+        key = row["student_id"] or f"name:{row['student']}"
+        view_counts[key, canonical_id(row["problem_id"])] += row["n"]
     students: dict[str, dict[str, Any]] = {}
     for row in rows:
         sid = str(row["student_id"] or "")
@@ -618,6 +633,7 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
             pid,
             {
                 "problem_id": pid,
+                "solution_views": view_counts[key, pid],
                 "attempts": 0,
                 "failures": 0,
                 "status": row["status"],
@@ -727,7 +743,7 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
             "ts": row["ts"],
             "student_id": row["student_id"] or "",
             "student": labels.get(row["student_id"], row["student"]),
-            "problem_id": row["problem_id"],
+            "problem_id": canonical_id(row["problem_id"]),
             "status": row["status"],
             "passed": row["passed"],
             "total": row["total"],
@@ -745,7 +761,10 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
         "archived_problems": archived_summaries(pid for student in roster for pid in student["problems"]),
         "inactive": inactive[:40],
         "exams": exam_board(),
-        "solution_views": list_solution_views(200),
+        "solution_views": [
+            dict(row, student=labels.get(row["student_id"], row["student"]), problem_id=canonical_id(row["problem_id"]))
+            for row in recent_views
+        ],
         "controls": control_report(since=since),
         "recent": recent,
     }
@@ -875,9 +894,10 @@ def exam_board() -> dict[str, Any]:
     now = time.time()
     with _LOCK:
         conn = _connect()
+        labels = _student_display_labels(conn)
         live_rows = conn.execute(
             """
-            SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
+            SELECT id, ts, student, student_id, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
             FROM exams
             WHERE status = 'live' AND updated >= ?
             ORDER BY updated DESC
@@ -887,17 +907,19 @@ def exam_board() -> dict[str, Any]:
         ).fetchall()
         recent_rows = conn.execute(
             """
-            SELECT id, ts, student, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
+            SELECT id, ts, student, student_id, topic, status, solved, total, skipped, problem_ids, skipped_ids, updated
             FROM exams
             WHERE status IN ('done', 'left')
             ORDER BY updated DESC
             LIMIT 40
             """
         ).fetchall()
-    return {
-        "live": [_exam_row(row) for row in live_rows],
-        "recent": [_exam_row(row) for row in recent_rows],
-    }
+
+    def entry(row: sqlite3.Row) -> dict[str, Any]:
+        sid = row["student_id"] or ""
+        return dict(_exam_row(row), student_id=sid, student=labels.get(sid, row["student"]))
+
+    return {"live": [entry(row) for row in live_rows], "recent": [entry(row) for row in recent_rows]}
 
 
 def pick_exam_ids(topic: str, student_id: str, seed: str) -> list[str]:

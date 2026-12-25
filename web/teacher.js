@@ -713,17 +713,17 @@ function renderNow() {
   const liveControlHtml = listOrEmpty(
     liveControls,
     "Сейчас никто не пишет контрольную.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · осталось ${clockLeft(item.deadline)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · осталось ${clockLeft(item.deadline)}</li>`,
   );
   const liveExamHtml = listOrEmpty(
     liveExams,
     "Сейчас никто не пишет зачёт.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button> · ${escapeHtml(item.topic)} · ${item.solved}/${item.total}</li>`,
   );
   const stuckHtml = listOrEmpty(
     stuck,
     "Нет учеников с тремя и больше неудачами на одной задаче.",
-    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${triesLabel(item.attempts)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${triesLabel(item.attempts)}</li>`,
   );
   const recentHtml = recent.length
     ? `<ol class="activity-list">${recent.map((item) => {
@@ -735,12 +735,12 @@ function renderNow() {
   const viewsHtml = listOrEmpty(
     views,
     "Пока никто не открывал подробное решение.",
-    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ago(item.ts)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-open-cell="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${ago(item.ts)}</li>`,
   );
   const quietHtml = listOrEmpty(
     quiet,
     period === "all" ? "Все недавно были в журнале." : "В этом срезе никто не затих.",
-    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button> · ${ago(item.last_ts)}</li>`,
+    (item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.name)}</button> · ${ago(item.last_ts)}</li>`,
   );
 
   box.innerHTML = `
@@ -800,7 +800,7 @@ function renderControls() {
     ? `<table class="board-table control-board">
         <thead><tr><th>Ученик</th><th>Начал</th><th>Осталось</th></tr></thead>
         <tbody>${controlLive.map((item) => `<tr>
-          <td><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}">${escapeHtml(item.student)}</button></td>
+          <td><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button></td>
           <td>${when(item.started)}</td>
           <td>${clockLeft(item.deadline)}</td>
         </tr>`).join("")}</tbody>
@@ -912,7 +912,7 @@ function renderAnalytics() {
     </article>
     <article class="classroom-card">
       <h3>Нет активности 45+ минут</h3>
-      ${quiet.length ? `<ul>${quiet.map((item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
+      ${quiet.length ? `<ul>${quiet.map((item) => `<li><button type="button" class="ghost-link" data-student-card="${escapeHtml(item.name)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.name)}</button></li>`).join("")}</ul>` : `<p class="muted">Все ученики активны.</p>`}
     </article>
   `;
 }
@@ -937,11 +937,6 @@ function renderGrid() {
     return;
   }
   const head = cols.map((problem) => `<th title="${escapeHtml(problem.topic)} · ${escapeHtml(problem.title)}"><button type="button" class="col-head" data-find-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)}</button><small>${escapeHtml(problem.topic)}</small></th>`).join("");
-  const viewCounts = new Map();
-  for (const item of solutionViews.filter((entry) => inPeriod(entry.ts))) {
-    const key = `${item.student}\u0000${item.problem_id}`;
-    viewCounts.set(key, (viewCounts.get(key) || 0) + 1);
-  }
   const rows = rowsData.map((student) => {
     const cells = cols.map((problem) => {
       const cell = student.problems[problem.id];
@@ -952,7 +947,7 @@ function renderGrid() {
       const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
       const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
       const attemptId = cell.best_attempt_id || cell.attempt_id;
-      const views = viewCounts.get(`${student.name}\u0000${problem.id}`) || 0;
+      const views = cell.solution_views || 0;
       const viewMark = views ? `<small class="solution-view-mark">решение ×${views}</small>` : "";
       return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${triesLabel(cell.attempts)}</small>${viewMark}</td>`;
     }).join("");
@@ -972,8 +967,7 @@ function renderGrid() {
 }
 
 function showStudent(name, studentId) {
-  const student = (studentId && summary.students.find((item) => item.id === studentId))
-    || summary.students.find((item) => item.name === name);
+  const student = summary.students.find((item) => studentId ? item.id === studentId : item.name === name);
   openStudent = student ? student.name : name;
   openStudentId = student ? (student.id || "") : (studentId || "");
   openCell = null;
@@ -1307,8 +1301,10 @@ document.addEventListener("click", async (event) => {
   if (openCellBtn) {
     const student = openCellBtn.dataset.openCell;
     const problemId = openCellBtn.dataset.problem;
-    const cell = summary.students.find((item) => item.name === student)?.problems?.[problemId];
-    openAttempt(student, problemId, cell?.best_attempt_id || cell?.attempt_id || "", openCellBtn.dataset.studentId);
+    const studentId = openCellBtn.dataset.studentId;
+    const pupil = summary.students.find((item) => studentId ? item.id === studentId : item.name === student);
+    const cell = pupil?.problems?.[problemId];
+    openAttempt(student, problemId, cell?.best_attempt_id || cell?.attempt_id || "", studentId);
     return;
   }
   const recent = event.target.closest("[data-attempt]");
