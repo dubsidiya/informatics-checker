@@ -192,6 +192,10 @@ async function checkRecursiveFrames(page, site) {
     assert.deepEqual(values.slice(0, 2), [["n", String(n), ""], ["n", String(n), ""]]);
     assert.equal(values[2][2], ""); // New local alias, even though the shared list changed.
     if (n === 0) {
+      assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".dbg select option"), o => o.textContent)'),
+        ["#0 f() · 2", "#1 f() · 3", "#2 f() · 3", "main.py · 6"]);
+      assert.deepEqual(await page.js('Array.from(document.querySelectorAll(".dbg-stack button"), b => b.title)'),
+        ["#0 f()", "#1 f()", "#2 f()", "main.py"]);
       await page.js('document.querySelectorAll(".dbg-stack button")[2].click()');
       assert.deepEqual(await rows(), [
         ["n", "2", ""], ["n", "2", ""],

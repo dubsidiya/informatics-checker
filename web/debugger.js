@@ -70,7 +70,7 @@ window.PythonDebugger = (() => {
           </div>
           <form class="dbg-watch">
             <input aria-label="Выражение для наблюдения" maxlength="120" spellcheck="false"
-              placeholder="Наблюдать за выражением, например a[i] или len(a)" autocomplete="off">
+              placeholder="Выражение, например a[i]" autocomplete="off">
             <button type="submit" title="Добавить выражение" aria-label="Добавить выражение">+</button>
           </form>
         </div>
@@ -235,11 +235,17 @@ window.PythonDebugger = (() => {
       }
     }
 
+    function frameLabel(frame, index, frames) {
+      if (frame.name === "<module>") return "main.py";
+      const repeated = frames.some((other, i) => i !== index && other.name === frame.name);
+      return (repeated ? `#${index} ` : "") + frame.name + "()";
+    }
+
     function renderValues() {
       list.replaceChildren();
       calls.replaceChildren(node("div", "dbg-label", "Стек вызовов"));
       for (const [index, frame] of (current?.frames || []).entries()) {
-        const name = frame.name === "<module>" ? "main.py" : frame.name + "()";
+        const name = frameLabel(frame, index, current.frames);
         const call = node("button", "", name);
         call.type = "button";
         call.title = name;
@@ -320,7 +326,7 @@ window.PythonDebugger = (() => {
       output.textContent = (result.stdout || "") + (error ? (result.stdout ? "\n" : "") + detail : "");
       tabs.terminal.classList.toggle("unread", !!output.textContent && !error && !ended && !waiting);
       stack.replaceChildren(...frames.map((f, index) => {
-        const name = f.name === "<module>" ? "main.py" : f.name + "()";
+        const name = frameLabel(f, index, frames);
         return new Option(`${name} · ${f.line}`, index);
       }));
       stack.selectedIndex = selected;
