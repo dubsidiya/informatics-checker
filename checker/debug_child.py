@@ -1,6 +1,7 @@
 """Live debugger, embedded in the isolated Python launcher, never run in the HTTP process."""
 import ast
 import builtins
+import dis
 import io
 import itertools
 import json
@@ -31,7 +32,11 @@ def preview(value, depth=0):
     if kind in (list, tuple, dict, set, frozenset):
         if depth >= 2:
             return f"<{kind.__name__}, {len(value)}>"
+        if kind in (set, frozenset) and not value:
+            return kind.__name__ + "()"
         left, right = {list: "[]", tuple: "()"}.get(kind, "{}")
+        if kind is frozenset:
+            left, right = "frozenset({", "})"
         if kind is dict:
             parts = [preview(k, depth+1) + ": " + preview(v, depth+1)
                      for k, v in itertools.islice(value.items(), 8)]
@@ -62,6 +67,10 @@ def evaluate(text, frame):
         if isinstance(node, ast.Name) and not node.id.startswith("__"):
             if node.id in frame.f_locals:
                 return frame.f_locals[node.id]
+            code = frame.f_code
+            if node.id in code.co_varnames or node.id in code.co_cellvars or node.id in code.co_freevars:
+                # The local or enclosing binding exists, but has no value at this stop.
+                raise ValueError
             return frame.f_globals[node.id]
         if isinstance(node, ast.Constant) and type(node.value) in SCALARS:
             return node.value
@@ -182,7 +191,10 @@ class Debugger:
             if frame.f_code.co_name == "<module>":
                 self.module = frame
         if event == "return" and frame is self.anchor and self.mode == "out":
-            self.returned = describe(frame.f_code.co_name + "()", arg)
+            # CPython emits "return" on an exception or a suspended generator too.
+            opcode = frame.f_code.co_code[frame.f_lasti]
+            if dis.opname[opcode] in ("RETURN_VALUE", "RETURN_CONST"):
+                self.returned = describe(frame.f_code.co_name + "()", arg)
         if event != "line":
             return self.trace
         self.steps += 1

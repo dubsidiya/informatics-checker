@@ -102,6 +102,44 @@ class DebugTests(unittest.TestCase):
                          ["2", "3", "недоступно", "недоступно", "недоступно"])
         self.assertEqual(self.command("continue")["stdout"], "[1, 2]\n")
 
+    def test_unbound_local_does_not_inherit_the_value_of_a_global(self):
+        opts = {"watches": ["n", "base"]}
+        result = self.start("n=9\nbase=2\ndef f():\n n=4\n return n+base\nprint(f())",
+                            points=[{"line": 4}], **opts)
+        local, outer = result["frames"]
+        self.assertEqual(values(local["watches"]), {"n": "недоступно", "base": "2"})
+        self.assertEqual(values(outer["watches"])["n"], "9")
+        self.assertEqual(values(self.command("next", **opts)["frames"][0]["watches"])["n"], "4")
+        self.assertEqual(self.command("continue")["stdout"], "6\n")
+
+    def test_step_out_distinguishes_failure_from_a_none_return(self):
+        point = [{"line": 2}]
+        failing = "def f():\n return 1/0\n"
+        self.start(failing + "f()", points=point)
+        result = self.command("out")
+        self.assertEqual(result["status"], "error")
+        self.assertNotIn("returned", result)
+        self.start(failing + "try:\n f()\nexcept ZeroDivisionError:\n print('ok')", points=point)
+        result = self.command("out")
+        self.assertEqual(result["status"], "paused")
+        self.assertNotIn("returned", result)
+        self.assertEqual(self.command("continue")["stdout"], "ok\n")
+        self.start("def f():\n return None\nf()", points=point)
+        self.assertEqual(self.command("out")["returned"]["value"], "None")
+
+    def test_step_out_does_not_show_yield_as_a_function_return(self):
+        self.start("def f():\n yield 5\nfor x in f():\n print(x)", points=[{"line": 2}])
+        result = self.command("out")
+        self.assertNotIn("returned", result)
+        self.assertEqual(self.command("continue")["stdout"], "5\n")
+
+    def test_empty_sets_are_distinct_from_dictionaries(self):
+        self.start("a={}\nb=set()\nc=frozenset()\nd=frozenset({1})\nprint(a,b,c,d)")
+        result = self.command("continue")
+        snapshot = values(result["globals"])
+        self.assertEqual(snapshot, {"a": "{}", "b": "set()", "c": "frozenset()", "d": "frozenset({1})"})
+        self.assertEqual(" ".join(snapshot.values()), result["stdout"].strip())
+
     def test_prompt_and_preloaded_input(self):
         self.start("a=input()\nb=input('b? ')\nprint(a+b)", stdin="один")
         self.assertEqual(self.command("continue")["status"], "input")
