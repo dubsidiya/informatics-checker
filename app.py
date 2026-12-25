@@ -767,6 +767,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not session:
                 self._send_json({"ok": False}, head=method == "HEAD")
                 return
+            if query.get("session_only") == ["1"]:
+                self._send_json({"ok": True, "student_id": session["student_id"]}, head=method == "HEAD")
+                return
             exam = live_exam(session["student_id"])
             progress = student_progress(session["student"], student_id=session["student_id"])
             self._send_json({"ok": True, "student": session["student"], "student_id": session["student_id"], "exam": exam, "progress": progress}, head=method == "HEAD")

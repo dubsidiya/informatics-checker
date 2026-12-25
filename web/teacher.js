@@ -382,6 +382,9 @@ function syncTeacherSession() {
 }
 
 watchSessionChanges(teacherChannel, syncTeacherSession);
+watchRemoteSession("/api/teacher/me",
+  () => !signingOut && !board.classList.contains("hidden") && teacherCsrf,
+  () => endTeacherSession(false));
 if (teacherChannel) teacherChannel.onmessage = ({ data }) => {
   if (data === "pending" && !signingOut) showPendingLogout();
   if (data === "ended" && !sharedLogoutPending(logoutKey)) endTeacherSession(false);

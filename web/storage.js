@@ -41,6 +41,33 @@ function watchSessionChanges(channel, check) {
   if (!channel && window.setInterval) window.setInterval(visible, 2000);
 }
 
+// Password changes and journal restores on another computer leave the local
+// cookies unchanged. A failed connection is not proof of a revoked session.
+function watchRemoteSession(url, currentKey, onExpired) {
+  let pending = false;
+  async function check() {
+    const key = currentKey();
+    if (!key || pending || document.hidden) return;
+    pending = true;
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: window.AbortSignal?.timeout?.(8000) });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (currentKey() !== key) return;
+      if (data?.ok === false || (data?.ok === true && data.student_id && data.student_id !== key)) onExpired();
+    } catch {
+      // Keep local work available while offline. Retry on reconnect or return.
+    } finally {
+      pending = false;
+    }
+  }
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+  window.addEventListener("online", check);
+  // Spread requests from an entire classroom. Hidden or signed-out tabs skip them.
+  window.setInterval?.(check, 45000 + Math.floor(Math.random() * 15000));
+}
+
 // A draft can be open in two editors. Compare with the last version this
 // editor actually saw, including on browsers that delay storage events.
 function studentDrafts(warning, replaceCode) {

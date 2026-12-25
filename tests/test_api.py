@@ -501,6 +501,12 @@ class ApiTests(unittest.TestCase):
         cookie = self._cookie(headers, "student")
         status, _, me = self._request("GET", "/api/student/me", cookie=cookie)
         self.assertTrue(me["ok"])
+        probe = "/api/student/me?session_only=1"
+        with patch("app.live_exam") as exam, patch("app.student_progress") as progress:
+            self.assertEqual(self._request("GET", probe, cookie=cookie)[2],
+                             {"ok": True, "student_id": me["student_id"]})
+            exam.assert_not_called()
+            progress.assert_not_called()
         status, _, denied = self._request(
             "POST", "/api/student/login", {"student": "Аккаунт", "password": "wrong"}
         )
@@ -518,6 +524,7 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(saved["created"])
         status, _, me = self._request("GET", "/api/student/me", cookie=cookie)
         self.assertFalse(me.get("ok"))
+        self.assertEqual(self._request("GET", probe, cookie=cookie)[2], {"ok": False})
         status, _, again = self._request(
             "POST", "/api/student/login", {"student": "Аккаунт", "password": "bravo"}
         )

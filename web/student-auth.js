@@ -54,6 +54,9 @@
     }
   }
   watchSessionChanges(channel, syncSession);
+  watchRemoteSession("/api/student/me?session_only=1",
+    () => !reloading && !closing && session.ok && session.student_id,
+    resetPage);
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (data === "pending") lockPage();

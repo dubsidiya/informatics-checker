@@ -26,6 +26,41 @@ test("temporary storage keeps edits and deletions ahead of an older disk copy, t
   assert.equal(local.getItem("a"), "another tab");
 });
 
+test("remote session checks skip hidden tabs and ignore failures or responses from a previous login", async () => {
+  const events = {};
+  const dom = {
+    hidden: true,
+    addEventListener(name, fn) { events[name] = fn; },
+    setInterval(fn, ms) { events.timer = fn; assert(ms >= 45000 && ms < 60000); },
+  };
+  let identity = "first", expired = 0, calls = 0, release;
+  const ctx = { window: dom, document: dom, fetch: () => {
+    calls++;
+    return new Promise(resolve => { release = resolve; });
+  }};
+  const watch = require("node:vm").runInNewContext(storage + "\nwatchRemoteSession", ctx);
+  watch("/session", () => identity, () => expired++);
+  await events.timer();
+  assert.equal(calls, 0);
+  dom.hidden = false;
+  const old = events.visibilitychange();
+  await events.focus();
+  assert.equal(calls, 1);
+  identity = "second";
+  release({ ok: true, json: async () => ({ ok: false }) });
+  await old;
+  ctx.fetch = async () => { throw Error("offline"); };
+  await events.focus();
+  ctx.fetch = async () => ({ ok: false, json: async () => ({ ok: false }) });
+  await events.online();
+  ctx.fetch = async () => ({ ok: true, json: async () => ({}) });
+  await events.timer();
+  assert.equal(expired, 0);
+  ctx.fetch = async () => ({ ok: true, json: async () => ({ ok: false }) });
+  await events.timer();
+  assert.equal(expired, 1);
+});
+
 test("delayed storage events and account lookup cannot overwrite another draft", () => {
   const entries = new Map([["a", "newer"]]);
   const notice = { setAttribute() {}, querySelector: () => ({}) }, warning = { after() {} };

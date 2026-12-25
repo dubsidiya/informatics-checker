@@ -94,8 +94,8 @@ function launchChrome() {
   });
 }
 
-async function openTab(send) {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+async function openTab(send, browserContextId) {
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
   async function js(expression) {
@@ -682,6 +682,72 @@ async function mergeClassrooms(page, source, target, expectedId) {
   console.log("ok  CSV then JSON then full backup, cancel and retry, separate logins with original passwords");
 }
 
+async function checkRevocation(send, site) {
+  // Isolated browser contexts do not share cookies, storage or BroadcastChannel.
+  const profile = async () => (await send("Target.createBrowserContext")).browserContextId;
+  const studentProfile = await profile(), teacherProfile = await profile();
+  const student = await openTab(send, studentProfile);
+  async function signIn(password) {
+    await student.js(`
+      document.getElementById("student").value = "Ученик Б";
+      document.getElementById("student-password").value = "${password}";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await student.until('studentAccount.loggedIn() && currentProblem?.id === "sum-two"');
+  }
+  await student.visit(site + "/#sum-two");
+  await signIn("test-local");
+  await student.js(`
+    editor.setValue("print(87654321)");
+    window.oldDocument = true;
+    window.realFetch = fetch;
+    window.fetch = (url, opts) => {
+      if (url !== "/api/student/me?session_only=1") return realFetch(url, opts);
+      window.offlineProbe = true;
+      return Promise.reject(Error("offline"));
+    };
+  `);
+  await student.until('loadSavedCode("sum-two")?.includes("87654321")');
+  const teacher = await openTab(send, teacherProfile);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  await teacher.js('boardAuto.checked = false; boardAuto.dispatchEvent(new Event("change")); document.getElementById("tab-accounts").click()');
+  await teacher.until('accountsCache.length > 0');
+  const studentCover = await openTab(send, studentProfile);
+  await studentCover.call("Page.bringToFront");
+  await student.until("document.hidden");
+  await teacher.js(`
+    const form = accountList.querySelector('[data-account-reset="Ученик Б"]');
+    form.elements.namedItem("password").value = "test-reset";
+    form.requestSubmit();
+  `);
+  await teacher.until('!savingAccount && accountNote.textContent.includes("обновлён")');
+  await student.call("Page.bringToFront");
+  await student.until('!document.hidden && window.offlineProbe');
+  assert(await student.js('studentAccount.loggedIn() && editor.getValue().includes("87654321")'));
+  await student.js('window.fetch = realFetch; window.dispatchEvent(new Event("online"))');
+  await student.until('!window.oldDocument && editor && currentProblem?.id === "sum-two" && !studentAccount.loggedIn()');
+  assert(await student.js('!editor.getValue().includes("87654321") && !document.getElementById("account-name").textContent'));
+  await signIn("test-reset");
+  await student.until('editor.getValue().includes("87654321")');
+  console.log("ok  remote password change, offline return, revoked session and original draft after fresh login");
+
+  const restoring = await openTab(send, await profile());
+  await restoring.visit(site + "/teacher");
+  await login(restoring);
+  const upload = await downloadJournal(restoring);
+  const teacherCover = await openTab(send, teacherProfile);
+  await teacherCover.call("Page.bringToFront");
+  await teacher.until("document.hidden && !boardAuto.checked && accountsCache.length");
+  await restoring.js("window.confirm = () => true");
+  await upload("backup.json");
+  await restoring.until("!restoreNote.hidden");
+  await teacher.call("Page.bringToFront");
+  await teacher.until('!document.hidden && !loginForm.hidden && !loginPanel.classList.contains("hidden") && board.classList.contains("hidden")');
+  assert(await teacher.js('!accountsCache.length && !accountList.textContent && !grid.textContent'));
+  console.log("ok  remote restore ends the teacher session even with automatic refresh disabled");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -700,7 +766,9 @@ async function run() {
   const accounts = await startServer("accounts");
   const teacher = await openTab(send);
   const id = await checkAccounts(teacher, accounts);
-  await mergeClassrooms(teacher, accounts, await startServer("merge"), id);
+  const merged = await startServer("merge");
+  await mergeClassrooms(teacher, accounts, merged, id);
+  await checkRevocation(send, merged);
 }
 
 let timer;
