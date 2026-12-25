@@ -1453,14 +1453,19 @@ async function checkExamTabs(send) {
       const response = await realFetch(url, opts);
       if (url === "/api/exam" && JSON.parse(opts.body).action === "leave") {
         leaves++;
+        window.recoveringLeave = true;
         throw TypeError("disconnected");
+      }
+      if (window.recoveringLeave && url.startsWith("/api/site?exam_id=")) {
+        window.recoveringLeave = false;
+        window.dispatchEvent(new Event("focus"));
       }
       return response;
     };
     els.examExit.click();
   `);
   await pupil.until("!examMode && currentProblem && assistAllowed()");
-  assert.equal(await pupil.js("leaves"), 1);
+  assert.deepEqual(await pupil.js("[leaves, recoveringLeave]"), [1, false]);
   await sibling.call("Page.bringToFront");
   await sibling.until('els.examStatus.textContent.includes("в другой вкладке") && els.run.disabled');
   assert(await sibling.js('editor.getValue() === "print(301)" && els.examExit.textContent === "К тренировкам"'));

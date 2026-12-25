@@ -522,6 +522,19 @@ function validExamProgress(exam) {
     && [exam.solved_ids, exam.skipped_ids].every(ids => Array.isArray(ids) && ids.every(id => examIds.includes(id)));
 }
 
+// A focus event can supersede an automatic site poll. Settle an explicit
+// command independently, even if its tab has just lost focus.
+async function confirmExamAction() {
+  if (!examMode || examClosed || window.studentAccount?.closing?.()) return;
+  try {
+    const response = await fetch(`/api/site?exam_id=${examId}`, {
+      cache: "no-store", signal: window.AbortSignal?.timeout?.(6000),
+    });
+    const state = response.ok && await response.json();
+    if (state?.practice === true && !window.studentAccount?.closing?.()) syncExamProgress(state.exam);
+  } catch { /* Leave the editor intact so the pupil can retry. */ }
+}
+
 function syncExamProgress(exam) {
   if (!validExamProgress(exam) || examClosed) return;
   // Replies can arrive out of order. In one sitting only a successful
@@ -618,7 +631,7 @@ async function stopExam() {
     const reply = await pingExam("leave");
     if (leaving !== examId) return;
     if (!validExamProgress(reply) || reply.status !== "left") {
-      await checkPractice();
+      await confirmExamAction();
       if (leaving !== examId) return;
       if (!examClosed) {
         els.examStatus.textContent = "Не удалось подтвердить выход. Попробуй ещё раз.";
@@ -665,13 +678,15 @@ async function skipExamTask() {
   const updated = await pingExam("skip", { problem_id: previous });
   if (sitting !== examId || examClosed) return;
   if (!validExamProgress(updated)) {
-    await checkPractice();
-    if (sitting === examId && !examClosed && previous === currentId && !examSkip.has(previous)) {
-      els.examStatus.textContent = "Не удалось пропустить задачу. Попробуй ещё раз.";
+    await confirmExamAction();
+    if (sitting !== examId || examClosed || examSolved.has(previous)) return;
+    if (!examSkip.has(previous)) {
+      if (previous === currentId) els.examStatus.textContent = "Не удалось пропустить задачу. Попробуй ещё раз.";
+      return;
     }
-    return;
+  } else {
+    syncExamProgress(updated);
   }
-  syncExamProgress(updated);
   assessmentChannel?.postMessage(studentId);
   if (previous === currentId && !examClosed && !examSolved.has(previous)) openNextUnsolved();
 }
@@ -1221,7 +1236,7 @@ async function check() {
     const key = pendingCheckKey(currentId);
     if (!response.ok) {
       if (data?.submission_conflict) sessionCache.removeItem(key);
-      if (data?.exam_changed) await checkPractice();
+      if (data?.exam_changed) await (examMode ? confirmExamAction() : checkPractice());
       throw new Error(data?.detail || "Не удалось получить результат проверки.");
     }
     if (!checkConfirmed(data, submission, examId)) {
