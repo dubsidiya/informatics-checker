@@ -137,6 +137,38 @@ class IdeaAndFallbackTests(unittest.TestCase):
         self.assertNotIn("ignore previous", why["reply"].lower())
         self.assertIn("не читает", why["reply"].lower())
 
+    @mock.patch("checker.tutor_live.webhook_configured", return_value=False)
+    @mock.patch("checker.tutor._ask_llm", return_value=None)
+    def test_tutor_only_uses_the_checked_version_of_this_students_problem(self, *_):
+        def attempt(account, message, pid="sum-two"):
+            return record_attempt(account["student"], pid, "fail", 0, 2, message,
+                                  "print(1)\n", ts=123, student_id=account["student_id"])
+
+        def ask(**draft):
+            return ask_tutor(self.session, self.problem, {"action": "why_fail", **draft})
+
+        first = attempt(self.session, "ПЕРВАЯ")
+        second = attempt(self.session, "ВТОРАЯ")
+        foreign = attempt(register_student("Tutor Other", "tutor-pass"), "ЧУЖАЯ")
+        unrelated = attempt(self.session, "ДРУГАЯ", "another-task")
+        self.assertIn("ПЕРВАЯ", ask(attempt_id=first, code="print(1)\r\n")["reply"])
+        self.assertIn("ВТОРАЯ", ask()["reply"])
+        for draft in ({"attempt_id": second, "code": "print(2)\n"},
+                      {"attempt_id": 0, "code": "print(1)\n"},
+                      {"attempt_id": foreign}, {"attempt_id": unrelated},
+                      {"code": " print(1)\n"}, {"code": ""}):
+            with self.subTest(draft=draft), mock.patch("checker.tutor.read_review") as review:
+                data = ask(**draft)
+                self.assertNotIn("последняя проверка", data["sees"])
+                self.assertNotRegex(data["reply"], "ПЕРВАЯ|ВТОРАЯ|ЧУЖАЯ|ДРУГАЯ")
+                self.assertEqual(data["failed_attempts"], 2)
+                if not draft.get("code"):
+                    self.assertNotIn("код", data["sees"])
+                review.assert_not_called()
+        for invalid in (True, -1, 2**63, [], None, "1"):
+            with self.assertRaises(ValueError):
+                ask(attempt_id=invalid)
+
     def test_missing_or_unknown_action_is_rejected(self):
         with self.assertRaises(ValueError):
             ask_tutor(self.session, self.problem, {"question": "С чего начать?", "code": "print(1)\n"})
@@ -319,6 +351,7 @@ class TutorApiTests(unittest.TestCase):
         status, _, after = self._request("GET", "/api/tutor/status?problem_id=sum-two", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual(after.get("failed_attempts"), 3)
+        self.assertEqual(after["attempt_id"], checked["attempt_id"])
         self.assertEqual(after.get("hint_level"), 3)
         status, _, asked = self._request(
             "POST",
@@ -792,6 +825,21 @@ class TutorLiveAnsTests(unittest.TestCase):
             self.assertNotIn("question", body)
             self.assertNotIn((solution_source("sum-two") or "").strip(), json.dumps(body, ensure_ascii=False))
         self.assertEqual({hook["body"]["request_id"] for hook in self.hooks}, set(ids))
+
+    def test_webhook_excludes_reviews_for_edited_or_cleared_code(self):
+        account = register_student("Tutor Draft", "tutor-pass")
+        attempt = record_attempt(account["student"], "sum-two", "fail", 0, 1, "СТАРАЯ",
+                                 "print(1)", student_id=account["student_id"])
+        with mock.patch("checker.tutor.read_review", return_value={"state": "done", "review": "РАЗБОР"}):
+            for index, code in enumerate(("print(1)", "print(2)", ""), 1):
+                ask_tutor(account, get_problem("sum-two"),
+                          {"action": "why_fail", "attempt_id": attempt, "code": code})
+                self._wait_hooks(index)
+                body = self.hooks[-1]["body"]
+                self.assertEqual(body["code"], code)
+                self.assertEqual(body["latest_message"], "СТАРАЯ" if index == 1 else "")
+                self.assertEqual(body["latest_review"], "РАЗБОР" if index == 1 else "")
+                self.assertEqual(body["latest_status"], "fail" if index == 1 else "")
 
     def test_callback_requires_token_and_status_returns_ans_reply(self):
         cookie, csrf = self._student("Tutor Live Two")

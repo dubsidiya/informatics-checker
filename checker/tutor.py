@@ -17,7 +17,7 @@ from checker.facts import extract_facts
 from checker.llm import complete as llm_complete
 from checker.models import GradeResult, Hint, Problem, TestResult
 from checker.solutions import solution_source
-from checker.store import failed_attempt_count, latest_attempt
+from checker.store import failed_attempt_count, get_attempt, latest_attempt
 from checker.syntax import explain_syntax, russian_traceback
 from checker.topics import topic_brief
 from checker.tutor_guide import (
@@ -98,6 +98,7 @@ def tutor_status(session: dict, problem: Problem) -> dict[str, Any]:
         "anti_spoiler": ANTI_SPOILER,
         "sees": _sees(problem, latest, review, code="", selection=""),
         "has_attempt": bool(latest),
+        "attempt_id": (latest or {}).get("id"),
         "last_status": (latest or {}).get("status") or "",
         "review_ready": bool(review),
     }
@@ -113,25 +114,43 @@ def require_preset_action(payload: dict) -> str:
     return action
 
 
+def _draft_attempt(session: dict, problem: Problem, payload: dict) -> dict | None:
+    # Older clients omit the id. Zero explicitly means an unchecked draft.
+    if "attempt_id" not in payload:
+        attempt = latest_attempt(session["student"], problem.id, student_id=session["student_id"])
+    else:
+        attempt_id = payload["attempt_id"]
+        if type(attempt_id) is not int or not 0 <= attempt_id < 2**63:
+            raise ValueError("bad attempt_id")
+        if not attempt_id:
+            return None
+        attempt = get_attempt(attempt_id)
+        if not attempt or attempt["student_id"] != session["student_id"] or attempt["problem_id"] != problem.id:
+            return None
+    if attempt and "code" in payload:
+        if payload["code"].replace("\r\n", "\n") != attempt["code"].replace("\r\n", "\n"):
+            return None
+    return attempt
+
+
 def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     # Free-text questions from the client are ignored. The prompt is derived
     # only from an allowlisted preset action.
     action = require_preset_action(payload)
     question = _action_question(action)
-    code = str(payload.get("code") or "")
-    if len(code) > MAX_CODE:
+    code = payload.get("code", "")
+    if not isinstance(code, str) or len(code) > MAX_CODE:
         raise ValueError("bad code")
     selection = _clip(str(payload.get("selection") or ""), MAX_SELECTION)
 
-    latest_preview = latest_attempt(session["student"], problem.id, student_id=session["student_id"])
-    if not code.strip() and latest_preview:
-        code = str(latest_preview.get("code") or "")
+    latest = _draft_attempt(session, problem, payload)
+    if "code" not in payload and latest:
+        code = latest["code"]
 
     failed = failed_attempt_count(
         session["student"], problem.id, student_id=session["student_id"]
     )
     level = hint_level_for(failed)
-    latest = latest_attempt(session["student"], problem.id, student_id=session["student_id"])
     review = _done_review(latest, session["student_id"])
     context = _gather_context(problem, code, selection, latest, review, question, action)
     fallback = local_reply(problem, context, level)

@@ -369,7 +369,7 @@ def latest_attempt(
                        student_id, explanation_json
                 FROM attempts
                 WHERE student_id = ? AND problem_id = ?
-                ORDER BY ts DESC LIMIT 1
+                ORDER BY ts DESC, id DESC LIMIT 1
                 """,
                 (student_id, problem_id),
             ).fetchone()
@@ -380,7 +380,7 @@ def latest_attempt(
                        student_id, explanation_json
                 FROM attempts
                 WHERE student = ? AND problem_id = ?
-                ORDER BY ts DESC LIMIT 1
+                ORDER BY ts DESC, id DESC LIMIT 1
                 """,
                 (student, problem_id),
             ).fetchone()
