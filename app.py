@@ -25,6 +25,7 @@ from checker.control import (
     ControlDraftChanged,
     ControlError,
     capture_paper,
+    compare_output,
     paper_bank,
     progress_reply,
     public_task,
@@ -38,6 +39,7 @@ from checker.control import (
     papers_text,
     past_grace,
     resume_variant,
+    review_program,
     task_file,
     validate_submission,
     variant_bank,
@@ -130,8 +132,7 @@ _PLAY_CLASS_WAIT = 1.5
 _PLAY_TIMEOUT = 8.0
 
 
-def _playground_response(raw: bytes, cancel=None) -> dict:
-    payload = json.loads(raw.decode("utf-8"))
+def _playground_response(payload: dict, cancel=None) -> dict:
     if not isinstance(payload, dict):
         raise TypeError("expected an object")
     source = str(payload.get("code") or "").replace("\r\n", "\n")
@@ -163,6 +164,29 @@ def _playground_response(raw: bytes, cancel=None) -> dict:
         "detail": result.error_message,
         "elapsed_ms": round(elapsed * 1000),
     }
+
+
+def _review_response(payload: dict, cancel) -> dict:
+    if not isinstance(payload, dict) or set(payload) != {"attempt_id", "task_id"}:
+        raise ValueError
+    attempt_id, task_id = payload["attempt_id"], payload["task_id"]
+    if (type(attempt_id) is not int or not 0 < attempt_id < 2**63
+            or not isinstance(task_id, str) or not task_id):
+        raise ValueError
+    attempt = get_attempt(attempt_id)
+    if not attempt or attempt["problem_id"] != "control":
+        raise ControlError("Сданная контрольная не найдена.")
+    program, answer = review_program(attempt["code"], task_id)
+    version = program.pop("file_version")
+    if version:
+        data = control_file_copy(program["filename"], version)
+        if not isinstance(data, bytes) or hashlib.sha256(data).hexdigest() != version:
+            raise ControlError("Файл из сданной работы недоступен. Запуск отменён.")
+        program["file"] = data.decode("utf-8")
+    result = _playground_response(program, cancel)
+    if result.get("status") == "ok":
+        result["comparison"] = compare_output(result["stdout"], answer)
+    return result
 
 
 def _gate() -> threading.BoundedSemaphore:
@@ -591,12 +615,21 @@ class Handler(SimpleHTTPRequestHandler):
         status = 403 if result.pop("access_denied", False) else 200
         self._send_json(result, status)
 
-    def _playground(self, raw: bytes) -> None:
-        session = self._student()
+    def _playground(self, raw: bytes, *, review: bool = False) -> None:
+        session = self._teacher() if review else self._student()
         scope = self.headers.get("X-Control-Token", "")
-        if not self._editor_allowed(session, scope):
-            return
-        who = session["student_id"] if session else self._client_ip()
+        if review:
+            if not session:
+                self._send_json({"detail": "Нужен вход учителя"}, 401)
+                return
+            if not self._csrf_ok(session["csrf_hash"]):
+                self._send_json({"detail": "Обновите страницу и повторите запуск."}, 403)
+                return
+            who = "teacher:" + session["session_id"]
+        else:
+            if not self._editor_allowed(session, scope):
+                return
+            who = session["student_id"] if session else self._client_ip()
         # One class often shares a single address, so the personal cap is what
         # stops a single student. The shared caps still keep thirty people
         # from starting hundreds of programs at once.
@@ -621,16 +654,19 @@ class Handler(SimpleHTTPRequestHandler):
                     return
                 # The teacher may have closed practice, or a deadline may
                 # have passed since this request joined the queue.
-                current = self._student()
-                if session and not current:
+                current = self._teacher() if review else self._student()
+                if session and (not current or current["session_id"] != session["session_id"]):
                     self._send_json({"ok": False, "detail": "Войди в аккаунт ещё раз."}, 401)
                     return
-                if not self._editor_allowed(current, scope):
+                if not review and not self._editor_allowed(current, scope):
                     return
             try:
-                result = _playground_response(raw, lambda: peer_closed(self.connection))
+                run = _review_response if review else _playground_response
+                result = run(json.loads(raw.decode("utf-8")), lambda: peer_closed(self.connection))
                 status = 200
-            except (UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+            except ControlError as exc:
+                result, status = {"ok": False, "detail": str(exc)}, 409
+            except (UnicodeError, json.JSONDecodeError, TypeError, ValueError, RecursionError):
                 result, status = {"ok": False, "detail": "Не удалось прочитать запрос."}, 400
             except Exception:
                 if peer_closed(self.connection):
@@ -1562,8 +1598,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/debug":
             self._debug(raw)
             return
-        if path == "/api/playground":
-            self._playground(raw)
+        if path in {"/api/playground", "/api/teacher/control-run"}:
+            self._playground(raw, review=path == "/api/teacher/control-run")
             return
         if path == "/api/tutor/ask":
             self._tutor_ask(raw)

@@ -20,6 +20,7 @@ from checker.control import (
     BY_ID,
     annotate_review,
     clean_progress,
+    compare_output,
     expected_answer,
     grade_variant,
     new_variant,
@@ -27,6 +28,7 @@ from checker.control import (
     papers_text,
     public_task,
     reject_bare_answers,
+    review_program,
     tasks,
     validate_submission,
 )
@@ -40,6 +42,40 @@ def _numbers(name: str) -> list[int]:
 
 
 class ControlBankTests(unittest.TestCase):
+    def test_compare_only_complete_numeric_output_with_the_pupils_fields(self):
+        self.assertEqual(compare_output(" +0003, 11; 012\n19\n", "3 11 12 19"), "match")
+        self.assertEqual(compare_output("12 11 19 3", "3 11 12 19"), "different")
+        self.assertEqual(compare_output("12 13 14", "13 14"), "different")
+        self.assertEqual(compare_output("42", ""), "incomplete")
+        self.assertEqual(compare_output("  \n", "12"), "empty")
+        for value in ("Ответ 42", "Ответ: 42", "42.0", "[42]", "4_2"):
+            self.assertEqual(compare_output(value, "42"), "manual")
+
+    def test_review_uses_archived_data_for_each_task_and_ignores_the_key(self):
+        from checker.control import ControlError
+        for task in tasks():
+            question = public_task(task["id"])
+            if task["file"]:
+                question["file_version"] = "0" * 64
+            parts = task.get("parts") or [{}]
+            answers = task["answer"] if task.get("parts") else [task["answer"]]
+            rows = [{"id": task["id"], "part": part.get("key"), "answer": value}
+                    for part, value in zip(parts, answers)]
+            rows[0].update(code="print(input())", stdin="\n42", grading={"expected": "999", "question": question})
+            run, fields = review_program(json.dumps(rows), task["id"])
+            self.assertEqual(fields, " ".join(answers))
+            self.assertEqual(run["stdin"], "\n42")
+            self.assertNotIn("expected", run)
+            self.assertEqual(run["filename"], task["file"] or "")
+            if task.get("parts"):
+                rows[1]["answer"] = ""
+                self.assertEqual(review_program(json.dumps(rows), task["id"])[1], "")
+                with self.assertRaises(ControlError):
+                    review_program(json.dumps(rows[:-1]), task["id"])
+            del rows[0]["stdin"]
+            with self.assertRaises(ControlError):
+                review_program(json.dumps(rows), task["id"])
+
     def test_every_statement_is_readable(self):
         import re
 
@@ -764,6 +800,71 @@ class ControlApiTests(unittest.TestCase):
         self.assertNotIn("я" * 8000, json.dumps(export_attempts(), ensure_ascii=False))
         restored = next(r for r in export_backup_json()["attempts"] if r["id"] == attempt_id)
         self.assertEqual(json.loads(annotate_review(restored["code"])), review)
+
+    def test_teacher_can_compare_a_saved_control_run_without_regrading(self):
+        from checker.store import list_attempts
+        _, headers, account = self._request("POST", "/api/student/register",
+                                            {"student": "Сверка вывода", "password": "test-pass"})
+        pupil = self._cookie(headers, "student"), account["csrf"]
+        _, _, paper = self._request("POST", "/api/control/start", {}, *pupil)
+        simple = [t["id"] for t in paper["tasks"] if not t.get("parts") and not t["file"]]
+        game = next(t["id"] for t in paper["tasks"] if t.get("parts"))
+        file = next(t for t in paper["tasks"] if t["file"])
+        name = file["file"]
+        programs = {
+            simple[0]: {"code": "print(int(input()) + 1)", "stdin": BY_ID[simple[0]]["answer"]},
+            simple[1]: {"code": "print(1 // 0)"},
+            simple[2]: {"code": "print("},
+            simple[3]: {"code": "print(4)"},
+            file["id"]: {"code": f"print(len(open('{name}').read().split()), input())", "stdin": "1"},
+            game: {"code": "print(3, 11)\nprint(12, 19)"},
+        }
+        answers = {key: BY_ID[key]["answer"] for key in simple[:3]}
+        answers[game] = ["03", "11,12", "19"]
+        answers[file["id"]] = f"{len(_numbers(name))} 1"
+        with patch("app.run_playground") as run:
+            status, _, grade = self._request("POST", "/api/control/grade",
+                {"token": paper["token"], "answers": answers, "drafts": programs}, *pupil)
+            self.assertEqual(status, 200)
+            self.assertTrue(next(r for r in grade["results"] if r["id"] == simple[0])["ok"])
+            run.assert_not_called()
+        before = list_attempts(student_id=account["student_id"])
+        _, headers, login = self._request("POST", "/api/teacher/login", {"pin": "test-teacher-pin"})
+        teacher = self._cookie(headers, "teacher"), login["csrf"]
+        path = "/api/teacher/control-run"
+        body = {"attempt_id": before[0]["id"], "task_id": simple[0]}
+
+        def replay(key):
+            status, _, result = self._request("POST", path, dict(body, task_id=key), *teacher)
+            self.assertEqual(status, 200, result)
+            self.assertNotIn("expected", result)
+            return result
+
+        with patch("app.run_playground") as run:
+            self.assertEqual(self._request("POST", path, body, *pupil)[0], 401)
+            self.assertEqual(self._request("POST", path, body, teacher[0])[0], 403)
+            self.assertEqual(self._request("POST", path, dict(body, code="print(1)"), *teacher)[0], 400)
+            self.assertEqual(self._request("POST", path, dict(body, task_id="other"), *teacher)[0], 409)
+            with patch("app.control_file_copy", return_value=b"123\n"):
+                self.assertEqual(self._request("POST", path, dict(body, task_id=file["id"]), *teacher)[0], 409)
+            with patch("app._PLAY_GATE") as gate, patch("app.get_teacher_session") as read:
+                from checker.auth import hash_token
+                read.side_effect = [{"session_id": "test", "csrf_hash": hash_token(teacher[1])}, None]
+                gate.acquire.side_effect = [False, True]
+                self.assertEqual(self._request("POST", path, body, *teacher)[0], 401)
+                gate.release.assert_called_once_with()
+            run.assert_not_called()
+        with patch("app.practice_open", return_value=False), patch("app.task_file", side_effect=AssertionError):
+            self.assertEqual(replay(simple[0])["comparison"], "different")
+            error = replay(simple[1])
+            self.assertEqual(error["status"], "error")
+            self.assertNotIn("comparison", error)
+            self.assertEqual(replay(simple[2])["status"], "syntax")
+            self.assertEqual(replay(simple[3])["comparison"], "incomplete")
+            self.assertEqual(replay(file["id"])["comparison"], "match")
+            self.assertEqual(replay(game)["comparison"], "match")
+        self.assertEqual(list_attempts(student_id=account["student_id"]), before)
+        self.assertEqual(self._request("POST", "/api/control/grade", {"token": paper["token"]}, *pupil)[2], grade)
 
     def test_parallel_question_edits_keep_both_programs_and_grade_the_combined_paper_once(self):
         from checker.store import list_attempts

@@ -708,6 +708,11 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 :is(.control-question, .control-input) summary:hover { text-decoration: underline; }
 .control-question > div { margin-block: 8px; white-space: pre-wrap; }
 .control-question a { display: inline-block; margin-bottom: 6px; color: var(--info); }
+.control-check { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ink); font-size: 14px; font-weight: 500; }
+.control-check span { flex: 1 1 180px; overflow-wrap: anywhere; }
+.control-check span.attention { color: var(--warn); }
+.teacher-drawer-panel .control-check pre.snippet { width: 100%; margin-top: 0; overflow-wrap: anywhere; }
+.control-check button { min-height: 40px; }
 .only-wrong .control-review :is(li, .control-answer).ok { display: none; }
 .example-tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
 .example-tools button { font-size: 12px; }

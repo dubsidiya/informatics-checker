@@ -1180,6 +1180,49 @@ def _saved_question(row: dict) -> dict | None:
     return public_task(task["id"], {task["id"]: dict(task, file=name)})
 
 
+def review_program(raw: str, task_id: str) -> tuple[dict, str]:
+    """Reconstruct only the submitted program, input, file reference and pupil's numbers."""
+    rows = [row for row in review_rows(raw) if row.get("id") == task_id]
+    if not rows or not isinstance(rows[0].get("grading"), dict):
+        raise ControlError("В работе нет сохранённой задачи.")
+    row = rows[0]
+    question = _saved_question(row)
+    code, stdin = row.get("code"), row.get("stdin")
+    if (not question or not isinstance(code, str) or not code.strip() or not isinstance(stdin, str)
+            or len(code) > FIELD_LIMITS["code"] or len(stdin) > FIELD_LIMITS["stdin"]
+            or re.search(r"[\x00\ud800-\udfff]", code + stdin)):
+        raise ControlError("Код или ввод не сохранились. Сверьте решение вручную.")
+    name = question.get("file") or ""
+    version = question.get("file_version") or ""
+    if bool(name) != bool(version):
+        raise ControlError("Неизвестна версия файла при сдаче.")
+    parts = [part["key"] for part in question.get("parts", [])] or [None]
+    if parts not in ([None], ["19", "20", "21"]) or parts != [r.get("part") for r in rows]:
+        raise ControlError("Не удалось сопоставить части задачи.")
+    numbers = []
+    for key, entry in zip(parts, rows):
+        value = entry.get("answer")
+        # Do not let an omitted part shift the other answers into its place.
+        if (not isinstance(value, str) or len(value) > FIELD_LIMITS["field"]
+                or _field_issue(value, pair=bool(name) or key == "20", ascending=False)):
+            numbers = []
+            break
+        numbers.append(normalize_answer(value))
+    return {"code": code, "stdin": stdin, "filename": name, "file_version": version}, " ".join(numbers)
+
+
+def compare_output(stdout: str, answer: str) -> str:
+    """Compare the complete output with the submitted fields, never with the grading key."""
+    if not stdout.strip():
+        return "empty"
+    if not answer:
+        return "incomplete"
+    output = normalize_answer(stdout)
+    if not re.fullmatch(r"-?[0-9]+(?: -?[0-9]+)*", output):
+        return "manual"
+    return "match" if output == answer else "different"
+
+
 def annotate_review(raw: str) -> str:
     """Add the statement and expected answer for the teacher's copy only."""
     rows = review_rows(raw)

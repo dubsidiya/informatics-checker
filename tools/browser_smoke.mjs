@@ -1088,7 +1088,80 @@ async function transferJournal(page, source, target) {
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>
     block.textContent === ("#" + "я".repeat(29978) + "\\nprint(" + i + ")").padEnd(30000, " "))`));
   assert.deepEqual(await page.js('[...attemptBox.querySelectorAll(".control-input pre")].map(el => el.textContent === "ф".repeat(8000))'), Array(10).fill(true));
+  await page.js('attemptBox.querySelector(".control-question a").closest("li").querySelector("[data-check-output]").click()');
+  await page.until('!reviewRun && [...attemptBox.querySelectorAll(".control-check")].some(el => el.querySelector("span").textContent.includes("заполнение"))');
   console.log("ok  backup upload twice, two attempts, all ten programs identical");
+}
+
+async function checkTeacherOutput(send) {
+  const site = await startServer("comparison");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const page = await openTab(send, profile);
+  await page.visit(site + "/control");
+  await page.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Сверка вывода";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-pass";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await page.until("tokenKey && !els.start.disabled");
+  await page.js("els.start.click()");
+  await page.until("examLive() && tasks.length === 10");
+  await page.js(`{
+    const fill = (i, answers, source, input = "") => {
+      showTask(i);
+      [...els.taskView.querySelectorAll("input[name]")].forEach((el,k) => {
+        el.value = answers[k];
+        el.dispatchEvent(new Event("input", {bubbles:true}));
+      });
+      els.stdin.value = input;
+      els.stdin.dispatchEvent(new Event("input"));
+      editor.setValue(source);
+    };
+    const plain = tasks.flatMap((t, i) => !t.parts && !t.file ? [i] : []);
+    fill(plain[0], ["32"], "print(sum(map(int, input().split())))", "13 28");
+    fill(plain[1], ["1"], "print(1//0)");
+    fill(plain[2], ["5"], "print('<b>5</b>')");
+    fill(plain[3], ["7"], "a=7");
+    fill(plain[4], ["2"], "while True: pass");
+    fill(tasks.findIndex(t => t.parts), ["3", "11 12", "19"], "print(3, 11, 12, 19)");
+    window.confirm = () => true;
+    els.handIn.click();
+  }`);
+  await page.until("finished && locked");
+  await page.visit(site + "/teacher");
+  await login(page);
+  await page.js('document.getElementById("tab-controls").click(); document.querySelector("[data-control]").click()');
+  await page.until('attemptBox.querySelector(".control-code")');
+  await page.js(`
+    window.findRow = s => [...attemptBox.querySelectorAll(".control-code")].find(el => el.textContent.includes(s)).closest("li");
+    window.check = s => findRow(s).querySelector("[data-check-output]").click();
+    window.readCheck = s => {
+      const box = findRow(s).querySelector(".control-check");
+      return [box.querySelector("span").textContent, box.querySelector("pre").textContent.trim()];
+    };
+    findRow("print(sum").querySelector(".control-input summary").click();
+  `);
+  assert.equal(await page.js('findRow("print(sum").querySelector(".control-input pre").innerText'), "13 28");
+  for (const [source, message, printed] of [
+    ["print(sum", "отличается", "41"], ["print(1//0)", "Ошибка в строке 1"],
+    ["<b>5", "вручную", "<b>5</b>"], ["a=7", "ничего", ""], ["print(3,", "совпал", "3 11 12 19"],
+  ]) {
+    await page.js(`check(${JSON.stringify(source)})`);
+    await page.until("!reviewRun");
+    const [label, output] = await page.js(`readCheck(${JSON.stringify(source)})`);
+    assert(label.includes(message), label);
+    if (printed !== undefined) assert.equal(output, printed);
+  }
+  assert(await page.js('!findRow("<b>5").querySelector("pre b")'));
+  await page.js('check("while True")');
+  await page.until("!!reviewRun");
+  await page.js('check("while True")');
+  await page.until('!reviewRun && readCheck("while True")[0].includes("остановлен")');
+  await page.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 760, deviceScaleFactor: 1, mobile: true });
+  await page.until("document.documentElement.scrollWidth <= innerWidth && attemptBox.scrollWidth <= attemptBox.clientWidth + 1");
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+  console.log("ok  teacher replays submitted inputs, grouped numbers, different output, errors, plain text and cancellation");
 }
 
 async function checkLogout(first, second, site) {
@@ -2114,6 +2187,7 @@ async function run() {
   await checkLostVerdict(send, target);
   await checkGradingQueue(send);
   await checkExamTabs(send);
+  await checkTeacherOutput(send);
   await checkLargeCopy(await openTab(send));
   await checkExpiredDraft(send);
 }

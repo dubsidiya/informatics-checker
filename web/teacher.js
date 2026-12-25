@@ -60,6 +60,7 @@ let sortMode = "recent";
 let query = "";
 let view = "now";
 let openCell = null;
+let reviewRun = null;
 let openStudent = "";
 let openStudentId = "";
 let refreshTimer = 0;
@@ -231,6 +232,7 @@ function loadPrefs() {
 }
 
 function closeDrawer() {
+  reviewRun?.abort();
   openCell = null;
   openStudent = "";
   openStudentId = "";
@@ -243,6 +245,7 @@ function closeDrawer() {
 }
 
 function openDrawer() {
+  reviewRun?.abort();
   if (!drawer) return;
   drawer.classList.remove("hidden");
   drawer.hidden = false;
@@ -1173,15 +1176,23 @@ function controlQuestionHtml(question, archived) {
   </details>`;
 }
 
-function controlReviewHtml(group) {
+function controlReviewHtml(group, attemptId) {
   const title = escapeHtml(group.title);
-  const stdin = group.rows[0].stdin;
+  const { stdin, id, question, archived } = group.rows[0];
   const input = typeof stdin === "string" && stdin
     ? `<details class="control-input"><summary>Ввод для input()</summary><pre class="snippet"><code>${escapeHtml(stdin)}</code></pre></details>`
     : "";
   const code = group.code === undefined ? "" : group.code.trim()
     ? `<pre class="snippet control-code" data-title="${title}"><code>${escapeHtml(group.code)}</code></pre>`
     : `<p class="muted">В редакторе кода не было.</p>`;
+  const canRun = archived && question && (!question.file || question.file_version) && typeof stdin === "string";
+  const check = !group.code?.trim() ? "" : canRun
+    ? `<div class="control-check">
+        <button type="button" class="ghost-link" data-check-output="${escapeHtml(id)}" data-paper="${escapeHtml(attemptId)}">Сверить вывод</button>
+        <span role="status"></span>
+        <pre class="snippet" hidden></pre>
+      </div>`
+    : `<p class="muted">Для запуска не хватает данных, сохранённых при сдаче.</p>`;
   const lines = group.rows.map(entry => {
     const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
     const label = entry.archived ? "Верный ответ" : "Ответ в текущем банке";
@@ -1193,8 +1204,79 @@ function controlReviewHtml(group) {
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}<span>Ответ ученика — ${escapeHtml(answer)} · ${mark}</span>${right}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question, group.rows[0].archived)}${lines}${input}${code}
+    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(question, archived)}${lines}${input}${code}${check}
   </li>`;
+}
+
+function comparisonMessage(result) {
+  if (result.ok === false && result.detail) throw Error(result.detail);
+  if (result.ok !== true || typeof result.stdout !== "string" || typeof result.stderr !== "string") {
+    throw Error("Сервер не подтвердил запуск. Повторите сверку.");
+  }
+  if (result.status === "timeout") return "Время запуска истекло.";
+  if (result.status === "error") return result.line ? `Ошибка в строке ${result.line}.` : "Ошибка при запуске.";
+  const messages = new Map([
+    ["match", "Вывод совпал с ответом ученика."],
+    ["different", "Вывод отличается от ответа ученика."],
+    ["manual", "В выводе есть текст. Сверьте числа вручную."],
+    ["incomplete", "Проверьте заполнение полей ответа."],
+    ["empty", "Программа ничего не вывела."],
+  ]);
+  if (result.status !== "ok" || !messages.has(result.comparison)) {
+    throw Error("Сверка не завершена. Повторите запуск.");
+  }
+  return messages.get(result.comparison);
+}
+
+async function checkControlOutput(button) {
+  const stop = button === reviewRun?.button;
+  reviewRun?.abort();
+  if (stop) return;
+  const box = button.closest(".control-check");
+  const status = box.querySelector("[role=status]");
+  const output = box.querySelector("pre");
+  const controller = new AbortController();
+  // Stop immediately, even if a slow response settles after another run.
+  const job = { button, abort: () => {
+    controller.abort();
+    reviewRun = null;
+    status.textContent = "Запуск остановлен.";
+    button.textContent = "Сверить вывод";
+  } };
+  reviewRun = job;
+  const timer = setTimeout(() => controller.abort("timeout"), 20000);
+  button.textContent = "Остановить";
+  status.textContent = "Запуск…";
+  status.className = "";
+  output.hidden = true;
+  output.textContent = "";
+  try {
+    const result = await api("/api/teacher/control-run", {
+      method: "POST",
+      signal: controller.signal,
+      body: JSON.stringify({ attempt_id: Number(button.dataset.paper), task_id: button.dataset.checkOutput }),
+    });
+    if (reviewRun !== job) return;
+    if (controller.signal.aborted) throw Error();
+    status.textContent = comparisonMessage(result);
+    if (result.comparison !== "match") status.className = "attention";
+    output.textContent = [result.stdout, result.translation || result.detail || result.stderr].filter(Boolean).join("\n");
+    output.hidden = !output.textContent.trim();
+  } catch (error) {
+    if (reviewRun !== job) return;
+    status.className = "attention";
+    if (controller.signal.aborted) {
+      status.textContent = "Сервер не ответил вовремя.";
+    } else {
+      status.textContent = error instanceof TypeError ? "Проверьте соединение и повторите запуск." : error.message;
+    }
+  } finally {
+    clearTimeout(timer);
+    if (reviewRun === job) {
+      button.textContent = "Сверить вывод";
+      reviewRun = null;
+    }
+  }
 }
 
 async function openAttempt(student, problemId, attemptId, studentId) {
@@ -1233,7 +1315,9 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     const onlyWrong = wrongCount && groups.some(group => group.rows.some(row => row.ok))
       ? `<button type="button" class="ghost-btn" data-only-wrong="1" aria-pressed="false">Только ошибки · ${wrongCount}</button>`
       : "";
-    const answersHtml = groups.map(controlReviewHtml).join("");
+    const answersHtml = groups.map(group => controlReviewHtml(group, item.id)).join("");
+    const checkNote = groups.some(group => group.code?.trim() && typeof group.rows[0].stdin === "string")
+      ? '<p class="muted">«Сверить вывод» запустит одну программу с данными при сдаче. Балл не изменится.</p>' : "";
     const currentId = String(item.id);
     const historyHtml = (history || []).filter((entry) => inPeriod(entry.ts)).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
@@ -1270,7 +1354,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       <div class="editor-actions spacing">
         <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
       </div>
-      ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
+      ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${checkNote}${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
       <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
     `;
   } catch (error) {
@@ -1501,10 +1585,16 @@ document.addEventListener("click", async (event) => {
 });
 
 attemptBox.addEventListener("click", async (event) => {
+  const checkOutput = event.target.closest("[data-check-output]");
+  if (checkOutput) {
+    await checkControlOutput(checkOutput);
+    return;
+  }
   const onlyWrong = event.target.closest("[data-only-wrong]");
   if (onlyWrong) {
     if (!onlyWrong.dataset.label) onlyWrong.dataset.label = onlyWrong.textContent;
     const on = attemptBox.classList.toggle("only-wrong");
+    if (on && reviewRun?.button.closest("li.ok")) reviewRun.abort();
     onlyWrong.textContent = on ? "Показать все ответы" : onlyWrong.dataset.label;
     onlyWrong.setAttribute("aria-pressed", String(on));
     const copy = attemptBox.querySelector("[data-copy-code]");

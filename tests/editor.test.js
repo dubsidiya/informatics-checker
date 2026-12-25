@@ -709,6 +709,48 @@ test("the teacher sees the shared game code for a mistake in question 20", () =>
   assert.match(ctx.controlReviewHtml(groups[1]), /ученика — 0/);
 });
 
+test("the teacher can only rerun programs with a known input and original file", () => {
+  const { ctx } = teacherPage();
+  const row = { id: "p", code: "\nprint(input())", archived: true, question: { file: "a.txt" } };
+  const html = () => ctx.controlReviewHtml(ctx.controlReviewGroups([row])[0], 24);
+  assert.doesNotMatch(html(), /data-check-output/);
+  row.stdin = "\n<file>";
+  assert.doesNotMatch(html(), /data-check-output/);
+  row.question.file_version = "a".repeat(64);
+  assert.match(html(), /data-check-output="p" data-paper="24"/);
+  assert.match(html(), /<code>\n&lt;file&gt;/);
+  row.stdin = "";
+  assert.match(html(), /data-check-output/);
+  delete row.stdin;
+  assert.doesNotMatch(html(), /data-check-output/);
+});
+
+test("an interrupted replay cannot replace the output of the next one", async () => {
+  const { ctx, nodes } = teacherPage();
+  const button = ctx.document.getElementById("run");
+  button.dataset = { paper: "17", checkOutput: "p" };
+  button.closest = () => button;
+  const requests = [];
+  Object.assign(ctx, { AbortController, setTimeout, clearTimeout });
+  ctx.fetch = (url, opts) => new Promise(resolve => requests.push({ opts, reply: data =>
+    resolve({ ok: true, json: async () => data }) }));
+  const old = ctx.checkControlOutput(button);
+  await ctx.checkControlOutput(button);
+  assert.ok(requests[0].opts.signal.aborted);
+  assert.match(nodes["run [role=status]"].textContent, /остановлен/);
+  const current = ctx.checkControlOutput(button);
+  requests[0].reply({ ok: true, stdout: "17", stderr: "", status: "ok", comparison: "match" });
+  await old;
+  assert.equal(button.textContent, "Остановить");
+  assert.equal(nodes["run pre"].textContent, "");
+  requests[1].reply({ ok: true, stdout: "41", stderr: "", status: "ok", comparison: "different" });
+  await current;
+  assert.equal(nodes["run pre"].textContent, "41");
+  assert.match(nodes["run [role=status]"].textContent, /отличается/);
+  assert.throws(() => ctx.comparisonMessage({ ok: true, status: "ok", comparison: "match" }));
+  assert.throws(() => ctx.comparisonMessage({ ok: true, status: "ok", stdout: "1", stderr: "" }));
+});
+
 test("the teacher can read one complete statement per game and download the pupil file", () => {
   const { ctx } = teacherPage();
   const parts = [19, 20, 21].map(key => ({ label: "Задание " + key, prompt: "S < " + key }));
