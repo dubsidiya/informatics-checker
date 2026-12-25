@@ -348,6 +348,30 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(data["failed_attempts"], 0)
 
+    def test_journal_upload_distinguishes_invalid_files_and_successful_restore(self):
+        _, headers, auth = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        cookie = self._cookie(headers, "teacher")
+
+        def upload(path, body):
+            status, _, data = self._request(
+                "POST", "/api/teacher/" + path, body, cookie=cookie, csrf=auth["csrf"]
+            )
+            return status, data
+
+        for bad in ([], {"format": "json", "text": "not JSON"}, {"format": "csv", "text": "a;b\n1;2"},
+                    {"format": "json", "text": '{"format":"informatics-checker-backup","attempts":{}}'}):
+            status, error = upload("import", bad)
+            self.assertEqual(status, 400)
+            self.assertIn("журнал", error["detail"])
+        status, backup = upload("backup.json", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(upload("restore.json", dict(backup, exams=[{"ts": "oops"}]))[0], 400)
+        status, result = upload("restore.json", backup)
+        self.assertEqual(status, 200)
+        self.assertTrue(result["restored"])
+        self.assertEqual(result["inserted"], 0)
+        self.assertEqual(upload("backup.json", {})[0], 401)
+
     def test_teacher_login_and_export(self):
         record_attempt("Export User", "sum-two", "ok", 5, 5, "ok", "print(1)")
         status, headers, data = self._request("POST", "/api/teacher/login", {"pin": self.pin})

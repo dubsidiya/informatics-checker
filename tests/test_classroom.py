@@ -291,6 +291,19 @@ class StoreClassroomTests(unittest.TestCase):
         self.assertEqual(done["status"], "done")
         self.assertFalse(summarize()["exams"]["live"])
 
+    def test_import_retains_multiple_attempts_in_a_single_second(self):
+        for mode in ("csv", "json"):
+            if mode == "csv":
+                line = "2024-01-02 10:00:00;CSV Pupil;sum-two;fail;0;5;error\n"
+                raw = "время;ученик;задача;статус;пройдено;всего;сообщение\n" + line + line
+            else:
+                raw = json.dumps([
+                    dict(ts=1704189600.1 + i * 0.1, student="JSON Pupil", problem_id="sum-two", status="fail")
+                    for i in range(2)
+                ])
+            self.assertEqual(import_journal(raw, mode)["inserted"], 2)
+            self.assertEqual(import_journal(raw, mode)["inserted"], 0)
+
     def test_import_csv_roundtrip(self):
         header = "\u0432\u0440\u0435\u043c\u044f;\u0443\u0447\u0435\u043d\u0438\u043a;\u0437\u0430\u0434\u0430\u0447\u0430;\u0441\u0442\u0430\u0442\u0443\u0441;\u043f\u0440\u043e\u0439\u0434\u0435\u043d\u043e;\u0432\u0441\u0435\u0433\u043e;\u0441\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435"
         csv_text = "\ufeff" + header + "\n2024-01-02 10:00:00;CSV User;sum-two;ok;5;5;ok\n"

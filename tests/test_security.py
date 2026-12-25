@@ -98,6 +98,56 @@ class BackupTests(unittest.TestCase):
         restore_backup_json(payload)
         self.assertTrue(any(item["student"] == "View User" for item in list_solution_views()))
 
+    def test_json_restore_keeps_large_reviews_same_name_pupils_and_linked_exams(self):
+        from checker.store import record_solution_view, start_exam
+
+        one = create_student_session("Тёзка")["student_id"]
+        two = create_student_session("Тёзка")["student_id"]
+        self.assertNotEqual(one, two)
+        review = json.dumps([{"code": "x" * 30000} for _ in range(10)])
+        for sid in (one, two):
+            record_attempt("Тёзка", "control", "ok", 10, 10, "сдано", review, student_id=sid)
+            exam = start_exam("Тёзка", "ЕГЭ 17", student_id=sid)
+            for value in (1, 2):
+                record_attempt("Тёзка", exam["problem_ids"][0], "fail", 0, 1, "ошибка", f"print({value})",
+                               student_id=sid, expected_exam_id=exam["id"])
+                record_solution_view("Тёзка", "sum-two", student_id=sid)
+        payload = export_backup_json()
+        # A restore merges with the destination, whose exam IDs can differ.
+        with tempfile.TemporaryDirectory() as target:
+            os.environ["CHECKER_DB"] = str(Path(target) / "target.sqlite3")
+            reset_ready()
+            start_exam("Местный", "ЕГЭ 17")
+            restore_backup_json(payload)
+            self.assertEqual(restore_backup_json(payload)["inserted"], 0)
+            after = export_backup_json()
+            self.assertEqual(len(after["attempts"]), 6)
+            self.assertEqual(len(after["solution_views"]), 4)
+            self.assertEqual(len(after["exams"]), 3)
+            for sid in (one, two):
+                papers = [row for row in after["attempts"] if row["student_id"] == sid and row["problem_id"] == "control"]
+                self.assertEqual(len(papers), 1)
+                self.assertTrue(papers[0]["code"] == review)
+                exam = next(row for row in after["exams"] if row["student_id"] == sid)
+                self.assertEqual(exam["status"], "left")
+                self.assertEqual([row["code"] for row in after["attempts"] if row["exam_id"] == exam["id"]],
+                                 ["print(1)", "print(2)"])
+            reset_ready()
+
+    def test_bad_json_restore_rolls_back_rows_and_keeps_current_session(self):
+        session = create_student_session("Ученица")
+        payload = export_backup_json()
+        payload["students"].extend([
+            {"id": "test1", "display_name": "Временный"},
+            {"id": "test2", "display_name": "Ошибка", "created_at": "bad-date"},
+        ])
+        with self.assertRaises(ValueError):
+            restore_backup_json(payload)
+        self.assertIsNotNone(get_student_session(session["token"]))
+        record_attempt("Ученица", "sum-two", "ok", 2, 2, "ok", "print(3)")
+        reset_ready()
+        self.assertEqual([r["display_name"] for r in export_backup_json()["students"]], ["Ученица"])
+
     def test_sqlite_backup_roundtrip(self):
         record_attempt("Oleg", "sum-two", "fail", 0, 2, "no", "print(0)")
         dest = Path(self.tmp.name + ".copy")

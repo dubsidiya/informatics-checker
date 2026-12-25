@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -1192,7 +1193,7 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
 
-        if path == "/api/teacher/import":
+        if path in {"/api/teacher/import", "/api/teacher/restore.json"}:
             teacher = self._teacher()
             if not teacher:
                 self._send_json({"detail": "Нужен вход учителя"}, 401)
@@ -1201,32 +1202,24 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Нужен вход учителя"}, 403)
                 return
             try:
-                payload = json.loads(raw.decode("utf-8"))
-                kind = payload.get("format", "csv")
-                text = payload.get("text", "")
-            except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
-                self._send_json({"detail": "Некорректный запрос"}, 400)
+                payload = json.loads(raw.decode("utf-8-sig"))
+                if not isinstance(payload, dict):
+                    raise ValueError("invalid journal")
+                if path == "/api/teacher/restore.json":
+                    result = restore_backup_json(payload)
+                else:
+                    kind = payload.get("format", "csv")
+                    text = payload.get("text")
+                    if not isinstance(text, str) or not isinstance(kind, str) or kind.lower() not in ("csv", "json"):
+                        raise ValueError("invalid import")
+                    result = import_journal(text.lstrip("\ufeff"), kind)
+                    if result.get("detail"):
+                        raise ValueError("invalid journal")
+            except (TypeError, ValueError, OverflowError, RecursionError, csv.Error, sqlite3.IntegrityError):
+                self._send_json({"detail": "Не удалось прочитать журнал. Проверь формат и содержимое файла."}, 400)
                 return
-            if not isinstance(text, str) or not isinstance(kind, str):
-                self._send_json({"detail": "Некорректный запрос"}, 400)
-                return
-            result = import_journal(text, kind)
-            self._send_json({"ok": True, **result})
-            return
-
-        if path == "/api/teacher/restore.json":
-            teacher = self._teacher()
-            if not teacher:
-                self._send_json({"detail": "Нужен вход учителя"}, 401)
-                return
-            if not self._csrf_ok(teacher["csrf_hash"]):
-                self._send_json({"detail": "Нужен вход учителя"}, 403)
-                return
-            try:
-                payload = json.loads(raw.decode("utf-8"))
-                result = restore_backup_json(payload)
-            except (json.JSONDecodeError, TypeError, UnicodeDecodeError, ValueError):
-                self._send_json({"detail": "Некорректный журнал"}, 400)
+            except sqlite3.Error:
+                self._send_json({"detail": "Не удалось записать журнал. Попробуй ещё раз."}, 503)
                 return
             self._send_json({"ok": True, **result})
             return

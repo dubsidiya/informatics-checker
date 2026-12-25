@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -302,30 +303,6 @@ def _insert_attempt(
         ),
     )
     return int(cursor.lastrowid)
-
-
-def _attempt_exists(conn: sqlite3.Connection, student: str, problem_id: str, status: str, ts: float) -> bool:
-    row = conn.execute(
-        """
-        SELECT id FROM attempts
-        WHERE student = ? AND problem_id = ? AND status = ? AND abs(ts - ?) < 1.5
-        LIMIT 1
-        """,
-        (student, problem_id, status, ts),
-    ).fetchone()
-    return row is not None
-
-
-def _solution_view_exists(conn: sqlite3.Connection, student: str, problem_id: str, ts: float) -> bool:
-    row = conn.execute(
-        """
-        SELECT id FROM solution_views
-        WHERE student = ? AND problem_id = ? AND abs(ts - ?) < 1.5
-        LIMIT 1
-        """,
-        (student, problem_id, ts),
-    ).fetchone()
-    return row is not None
 
 
 def list_attempts(
@@ -1449,28 +1426,84 @@ def _parse_ts(value: object) -> float | None:
         return None
 
 
+def _backup_stamp(value: object) -> float:
+    stamp = _parse_ts(value)
+    if stamp is None or not 0 < stamp < 253402300800:
+        raise ValueError("invalid backup timestamp")
+    return stamp
+
+
+def _restore_exams(conn: sqlite3.Connection, exams: list) -> tuple[dict[tuple[str, int], int], int]:
+    # Source row IDs can already belong to a different exam on this machine.
+    links: dict[tuple[str, int], int] = {}
+    added = 0
+    for item in exams:
+        if not isinstance(item, dict):
+            raise ValueError("invalid exam")
+        student = clean_student_name(item.get("student") or "")
+        if student == "без имени":
+            raise ValueError("missing exam owner")
+        sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
+        stamp = _backup_stamp(item.get("ts"))
+        topic = str(item.get("topic") or "")[:80]
+        seed = str(item.get("exam_seed") or item.get("seed") or "")
+        match = conn.execute(
+            """SELECT id FROM exams WHERE student_id = ? AND ts = ? AND topic = ?
+               AND COALESCE(exam_seed, '') = ? LIMIT 1""", (sid, stamp, topic, seed),
+        ).fetchone()
+        if match:
+            target_id = match["id"]
+        else:
+            ids = item.get("problem_ids") or []
+            skipped_ids = item.get("skipped_ids") or []
+            result = conn.execute(
+                """
+                INSERT INTO exams (
+                    ts, student, topic, status, solved, total, skipped, problem_ids, updated,
+                    student_id, exam_seed, skipped_ids, finished_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    stamp, student, topic,
+                    "left" if item.get("status") == "live" else str(item.get("status") or "left")[:20],
+                    int(item.get("solved") or 0), int(item.get("total") or 0), int(item.get("skipped") or 0),
+                    ids if isinstance(ids, str) else json.dumps(ids, ensure_ascii=False),
+                    _backup_stamp(item.get("updated") or stamp), sid, seed,
+                    skipped_ids if isinstance(skipped_ids, str) else json.dumps(skipped_ids, ensure_ascii=False),
+                    item.get("finished_at"),
+                ),
+            )
+            target_id = result.lastrowid
+            added += 1
+        if item.get("id") is not None:
+            links[sid, int(item["id"])] = int(target_id)
+    return links, added
+
+
 def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict) or payload.get("format") != "informatics-checker-backup":
         raise ValueError("bad backup")
     version = int(payload.get("version") or 0)
     if version > CURRENT_SCHEMA_VERSION:
         raise ValueError("backup newer than schema")
-    attempts = payload.get("attempts") or []
-    solution_views = payload.get("solution_views") or []
-    exams = payload.get("exams") or []
-    students = payload.get("students") or []
+    attempts = payload.get("attempts", [])
+    solution_views = payload.get("solution_views", [])
+    exams = payload.get("exams", [])
+    students = payload.get("students", [])
     if (
         not isinstance(attempts, list)
         or not isinstance(solution_views, list)
         or not isinstance(exams, list)
         or not isinstance(students, list)
+        or not any(name in payload for name in ("students", "attempts", "exams", "solution_views"))
     ):
         raise ValueError("bad backup")
     init_store()
     inserted = 0
     skipped = 0
-    with _LOCK:
-        conn = _connect()
+    seen = Counter()
+    with _LOCK, _connect() as conn:
         for item in students:
             if not isinstance(item, dict):
                 skipped += 1
@@ -1481,7 +1514,7 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 skipped += 1
                 continue
             _, normalised = _normalise_name(display)
-            created = float(item.get("created_at") or item.get("created") or time.time())
+            created = _backup_stamp(item.get("created_at") or item.get("created") or time.time())
             legacy = int(item.get("legacy") or 0)
             password_hash = item.get("password_hash")
             if password_hash is not None:
@@ -1501,6 +1534,7 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                     """,
                     (password_hash, sid),
                 )
+        exam_links, exams_added = _restore_exams(conn, exams)
         for item in attempts:
             if not isinstance(item, dict):
                 skipped += 1
@@ -1511,10 +1545,7 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             if student == "без имени" or not problem_id or status not in {"ok", "fail", "syntax"}:
                 skipped += 1
                 continue
-            stamp = _parse_ts(item.get("ts")) or time.time()
-            if _attempt_exists(conn, student, problem_id, status, stamp):
-                skipped += 1
-                continue
+            stamp = _backup_stamp(item.get("ts"))
             try:
                 passed = int(item.get("passed") or 0)
                 total = int(item.get("total") or 0)
@@ -1522,6 +1553,18 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 skipped += 1
                 continue
             sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
+            # Keep closely spaced retries and pupils with the same display name.
+            # Count exact repeats so a second import is idempotent even on ties.
+            key = (sid, problem_id, status, stamp)
+            seen[key] += 1
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM attempts WHERE student_id = ? AND problem_id = ? AND status = ? AND ts = ?",
+                key,
+            ).fetchone()[0]
+            if existing >= seen[key]:
+                skipped += 1
+                continue
+            exam_id = exam_links.get((sid, int(item["exam_id"]))) if item.get("exam_id") is not None else None
             row = conn.execute(
                 "SELECT COALESCE(MAX(attempt_no), 0) AS n FROM attempts WHERE student_id = ? AND problem_id = ?",
                 (sid, problem_id),
@@ -1531,9 +1574,9 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 """
                 INSERT INTO attempts (
                     ts, student, problem_id, status, passed, total, message, code,
-                    student_id, attempt_no, explanation_json
+                    student_id, attempt_no, explanation_json, exam_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     stamp,
@@ -1543,10 +1586,11 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                     passed,
                     total,
                     str(item.get("message") or status)[:400],
-                    str(item.get("code") or "")[:80_000],
+                    str(item.get("code") or ""),
                     sid,
                     attempt_no,
                     _dump_explanation(item.get("explanation_json") or item.get("explanation")),
+                    exam_id,
                 ),
             )
             inserted += 1
@@ -1559,11 +1603,17 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             if student == "без имени" or not problem_id:
                 skipped += 1
                 continue
-            stamp = _parse_ts(item.get("ts")) or time.time()
-            if _solution_view_exists(conn, student, problem_id, stamp):
+            stamp = _backup_stamp(item.get("ts"))
+            sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
+            view_key = (sid, problem_id, stamp)
+            seen[view_key] += 1
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM solution_views WHERE student_id = ? AND problem_id = ? AND ts = ?",
+                view_key,
+            ).fetchone()[0]
+            if existing >= seen[view_key]:
                 skipped += 1
                 continue
-            sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
             conn.execute(
                 """
                 INSERT INTO solution_views
@@ -1573,44 +1623,11 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
                 (stamp, student, problem_id, sid),
             )
             inserted += 1
-        for item in exams:
-            if not isinstance(item, dict):
-                continue
-            student = clean_student_name(item.get("student") or "")
-            if student == "без имени":
-                continue
-            sid = str(item.get("student_id") or "") or _get_or_create_student(conn, student)
-            conn.execute(
-                """
-                INSERT INTO exams (
-                    ts, student, topic, status, solved, total, skipped, problem_ids, updated,
-                    student_id, exam_seed, skipped_ids, finished_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    float(item.get("ts") or time.time()),
-                    student,
-                    str(item.get("topic") or "")[:80],
-                    "left" if item.get("status") == "live" else str(item.get("status") or "left")[:20],
-                    int(item.get("solved") or 0),
-                    int(item.get("total") or 0),
-                    int(item.get("skipped") or 0),
-                    json.dumps(item.get("problem_ids") or [], ensure_ascii=False)
-                    if not isinstance(item.get("problem_ids"), str)
-                    else item.get("problem_ids"),
-                    float(item.get("updated") or time.time()),
-                    sid,
-                    str(item.get("exam_seed") or item.get("seed") or ""),
-                    json.dumps(item.get("skipped_ids") or [], ensure_ascii=False)
-                    if not isinstance(item.get("skipped_ids"), str)
-                    else item.get("skipped_ids") or "[]",
-                    item.get("finished_at"),
-                ),
-            )
-        conn.commit()
-    revoke_restored_sessions()
-    return {"inserted": inserted, "skipped": skipped}
+        # No session may outlive a successful restore. A failed one changes nothing.
+        now = time.time()
+        conn.execute("UPDATE teacher_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
+        conn.execute("UPDATE student_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
+    return {"inserted": inserted, "skipped": skipped, "exams_added": exams_added, "restored": True}
 
 
 def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
@@ -1628,7 +1645,7 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
             return restore_backup_json(payload)
         if isinstance(payload, dict) and isinstance(payload.get("students"), list) and "attempts" not in payload:
             return {"inserted": 0, "skipped": 0, "detail": "need attempt list"}
-        items = payload if isinstance(payload, list) else payload.get("attempts") if isinstance(payload, dict) else []
+        items = payload if isinstance(payload, list) else payload.get("attempts") if isinstance(payload, dict) else None
         if not isinstance(items, list):
             return {"inserted": 0, "skipped": 0, "detail": "need attempt list"}
         for item in items:
@@ -1637,7 +1654,8 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
     else:
         sample = raw.lstrip("\ufeff")
         reader = csv.DictReader(io.StringIO(sample), delimiter=";")
-        if not reader.fieldnames:
+        headings = set(reader.fieldnames or ())
+        if not ({"student", "problem_id", "status"} <= headings or {"ученик", "задача", "статус"} <= headings):
             return {"inserted": 0, "skipped": 0, "detail": "empty csv"}
         for item in reader:
             rows.append(item)
@@ -1645,8 +1663,8 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
     inserted = 0
     skipped = 0
     init_store()
-    with _LOCK:
-        conn = _connect()
+    seen = Counter()
+    with _LOCK, _connect() as conn:
         for item in rows:
             student = clean_student_name(item.get("student") or item.get("ученик") or "")
             problem_id = str(item.get("problem_id") or item.get("задача") or "").strip()[:80]
@@ -1661,9 +1679,26 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
                 skipped += 1
                 continue
             message = str(item.get("message") or item.get("сообщение") or status)[:400]
-            code = str(item.get("code") or "")[:80_000]
-            stamp = _parse_ts(item.get("ts") or item.get("время")) or time.time()
-            if _attempt_exists(conn, student, problem_id, status, stamp):
+            code = str(item.get("code") or "")
+            stamp = _parse_ts(item.get("ts") or item.get("время"))
+            if stamp is None or not 0 < stamp < 253402300800:
+                skipped += 1
+                continue
+            # CSV timestamps are rounded down to seconds. JSON preserves
+            # fractional timestamps. Retain the number of rows in either case.
+            key = (student, problem_id, status, stamp)
+            seen[key] += 1
+            if mode == "csv":
+                existing = conn.execute(
+                    """SELECT COUNT(*) FROM attempts WHERE student = ? AND problem_id = ?
+                       AND status = ? AND ts >= ? AND ts < ?""", (*key, stamp + 1),
+                ).fetchone()[0]
+            else:
+                existing = conn.execute(
+                    "SELECT COUNT(*) FROM attempts WHERE student = ? AND problem_id = ? AND status = ? AND ts = ?",
+                    key,
+                ).fetchone()[0]
+            if existing >= seen[key]:
                 skipped += 1
                 continue
             sid = _get_or_create_student(conn, student)
@@ -1695,7 +1730,6 @@ def import_journal(text: str, kind: str = "csv") -> dict[str, Any]:
                 ),
             )
             inserted += 1
-        conn.commit()
     return {"inserted": inserted, "skipped": skipped}
 
 
