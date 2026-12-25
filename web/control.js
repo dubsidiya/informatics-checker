@@ -4,6 +4,8 @@ const els = {
   status: document.getElementById("status"),
   clock: document.getElementById("clock"),
   filled: document.getElementById("filled"),
+  draftStatus: document.getElementById("draft-status"),
+  retrySave: document.getElementById("retry-save"),
   paper: document.getElementById("paper"),
   switcher: document.getElementById("task-switch"),
   taskView: document.getElementById("task-view"),
@@ -91,9 +93,8 @@ function loadDrafts() {
   }
 }
 
-function saveDrafts() {
-  if (!token) return;
-  localStorage.setItem(draftStorageKey(), JSON.stringify(drafts));
+function storedToken() {
+  try { return localStorage.getItem(tokenKey) || ""; } catch { return ""; }
 }
 
 function loadAnswers() {
@@ -105,12 +106,37 @@ function loadAnswers() {
   }
 }
 
-function saveAnswers() {
-  if (!token) return;
-  localStorage.setItem(answerStorageKey(), JSON.stringify(answers));
+function writeLocal(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let progressTimer = null;
+let pendingProgress = null;
+let sendingProgress = null;
+let lastEditAt = 0;
+let savedLocally = false;
+let gradeUnconfirmed = false;
+
+function draftStatus(message, warning = false, retry = false) {
+  if (els.draftStatus.textContent !== message) els.draftStatus.textContent = message;
+  els.draftStatus.className = warning ? "warn" : "";
+  els.retrySave.hidden = !retry;
+}
+
+function resetProgress() {
+  clearTimeout(progressTimer);
+  progressTimer = pendingProgress = sendingProgress = null;
+  lastEditAt = 0;
+  savedLocally = false;
+  gradeUnconfirmed = false;
+  draftStatus("");
+}
 
 function loadProgressBlob() {
   try {
@@ -139,53 +165,86 @@ function readAnswerFields() {
 
 function snapshotProgress() {
   readAnswerFields();
-  if (editor && tasks[current] && !silent) {
-    drafts[tasks[current].id] = { code: editor.getValue(), stdin: els.stdin.value };
-  }
+  if (!silent) rememberDraft();
   return {
-    answers,
-    drafts,
+    answers: { ...answers },
+    drafts: { ...drafts },
     current,
-    savedAt: Date.now(),
+    savedAt: lastEditAt,
   };
 }
 
-function sendProgress(progress, keepalive) {
-  if (!token) return;
-  localStorage.setItem(progressStorageKey(), JSON.stringify(progress));
-  saveAnswers();
-  saveDrafts();
-  const request = fetch("/api/control/progress", {
+function postProgress(progress, keepalive = false) {
+  return fetch("/api/control/progress", {
     method: "POST",
     headers: headers(),
     body: JSON.stringify(Object.assign({ token }, progress)),
-    keepalive: Boolean(keepalive),
+    keepalive,
+    signal: keepalive ? undefined : window.AbortSignal?.timeout?.(8000),
   });
-  if (keepalive) {
-    request.catch(() => {});
-    return;
+}
+
+function scheduleProgress(delay) {
+  if (progressTimer === null) progressTimer = setTimeout(() => sendProgress(), delay);
+}
+
+async function sendProgress(keepalive = false) {
+  const progress = pendingProgress;
+  if (!token || locked || finished || !progress || sendingProgress === progress) return;
+  clearTimeout(progressTimer);
+  progressTimer = null;
+  sendingProgress = progress;
+  try {
+    const response = await postProgress(progress, keepalive);
+    const data = await response.json();
+    if (pendingProgress !== progress || locked || finished) return;
+    if (response.ok && data.ok === true) {
+      pendingProgress = null;
+      if (gradeUnconfirmed) draftStatus("Черновик сохранён. Чтобы сдать работу, повтори отправку.", true);
+      else draftStatus("Черновик сохранён");
+    } else if (data.expired) {
+      finishByTimer();
+    } else if (data.state === "finished") {
+      pendingProgress = null;
+      draftStatus("Работа уже сдана. Загружаю результат…");
+      await loadVariant(false, false);
+      if (!finished) draftStatus("Работа сдана. Обнови страницу, чтобы увидеть результат.", true);
+    } else if (data.state === "stale") {
+      pendingProgress = null;
+      draftStatus("Есть более свежий черновик. Обнови страницу перед продолжением.", true);
+    } else if (data.state === "missing" || response.status === 401 || response.status === 403) {
+      draftStatus("Не удалось сохранить. Проверь вход в аккаунт и обнови страницу.", true);
+    } else if (response.status === 413) {
+      draftStatus("Черновик слишком большой. Сократи код или данные для ввода.", true);
+    } else {
+      throw new Error("Save failed");
+    }
+  } catch {
+    if (pendingProgress !== progress || locked || finished) return;
+    draftStatus(savedLocally ? "Копия только в этом браузере. Повторю отправку."
+      : "Не удалось сохранить. Не закрывай вкладку.", true, true);
+    scheduleProgress(10000);
+  } finally {
+    if (sendingProgress === progress) sendingProgress = null;
   }
-  request.then(async (response) => {
-    const data = await response.json().catch(() => ({}));
-    if (data && data.expired) finishByTimer();
-  }).catch(() => {});
 }
 
 function persistProgress() {
   if (!token || locked || finished) return;
-  const progress = snapshotProgress();
-  localStorage.setItem(progressStorageKey(), JSON.stringify(progress));
-  saveAnswers();
-  saveDrafts();
-  clearTimeout(progressTimer);
-  progressTimer = setTimeout(() => sendProgress(progress, false), 2000);
+  lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
+  pendingProgress = snapshotProgress();
+  savedLocally = writeLocal(progressStorageKey(), JSON.stringify(pendingProgress));
+  if (els.retrySave.hidden) draftStatus("Сохраняю…");
+  else if (!savedLocally) draftStatus("Не удалось сохранить. Не закрывай вкладку.", true, true);
+  scheduleProgress(2000);
 }
 
 function flushProgress() {
-  if (!token || locked || finished) return;
-  clearTimeout(progressTimer);
-  sendProgress(snapshotProgress(), true);
+  sendProgress(true);
 }
+
+els.retrySave.addEventListener("click", () => sendProgress());
+window.addEventListener("online", () => gradeUnconfirmed && locked ? submitGrade() : sendProgress());
 
 function pickProgress(remote) {
   const local = loadProgressBlob();
@@ -193,7 +252,15 @@ function pickProgress(remote) {
   let localAt = Number(local.savedAt) || 0;
   const serverNow = Date.now() + clockOffset;
   if (localAt > serverNow + 60000) localAt = 0;
-  return localAt > remoteAt ? local : (remote || local);
+  lastEditAt = Math.max(remoteAt, Math.min(localAt, serverNow));
+  if (localAt > remoteAt) {
+    pendingProgress = { ...local, answers: { ...local.answers }, drafts: { ...local.drafts }, savedAt: lastEditAt };
+    savedLocally = true;
+    draftStatus("Отправляю черновик из браузера…");
+    scheduleProgress(2000);
+    return local;
+  }
+  return remote || local;
 }
 
 function formatLeft(ms) {
@@ -231,7 +298,7 @@ function armTimer(data) {
   deadline = Number(data.deadline || Date.now());
   stopClock();
   renderClock();
-  if (!finished) clockHandle = setInterval(renderClock, 250);
+  if (!finished && !finishing) clockHandle = setInterval(renderClock, 250);
 }
 
 function ensureEditor() {
@@ -245,7 +312,6 @@ function ensureEditor() {
   });
   editor.on("change", () => {
     if (silent || !tasks[current]) return;
-    rememberDraft();
     persistProgress();
   });
 }
@@ -261,7 +327,6 @@ function rememberDraft() {
   const task = tasks[current];
   if (!task || !editor) return;
   drafts[task.id] = { code: editor.getValue(), stdin: els.stdin.value };
-  saveDrafts();
 }
 
 function applyDraft(task) {
@@ -305,7 +370,7 @@ function renderTabs() {
   els.next.disabled = current === tasks.length - 1;
   if (els.run) els.run.disabled = locked || runBusy;
   if (editor) editor.setOption("readOnly", locked);
-  if (els.handIn) els.handIn.disabled = locked;
+  if (els.handIn) els.handIn.disabled = finished || finishing || (locked && !gradeUnconfirmed);
 }
 
 function renderTask() {
@@ -356,7 +421,8 @@ function showTask(index) {
   readAnswerFields();
   current = next;
   renderTask();
-  persistProgress();
+  // Browsing an older tab must not turn its answers into the latest edit.
+  if (!locked && pendingProgress) pendingProgress.current = current;
 }
 
 async function ensureSession() {
@@ -389,16 +455,17 @@ function showVariant(data) {
   const same = token && token === data.token;
   token = data.token;
   tasks = data.tasks || [];
-  if (!same) {
+  if (!same || data.finished) {
+    resetProgress();
     const progress = data.finished ? (data.progress || {}) : pickProgress(data.progress);
     answers = progress.answers && typeof progress.answers === "object" ? progress.answers : {};
     drafts = progress.drafts && typeof progress.drafts === "object" ? progress.drafts : {};
-    current = Math.max(0, Math.min(Math.max(tasks.length - 1, 0), Number(progress.current) || 0));
+    current = Math.max(0, Math.min(Math.max(tasks.length - 1, 0), Math.trunc(Number(progress.current)) || 0));
     marks = {};
     finished = false;
     locked = false;
   }
-  localStorage.setItem(tokenKey, token);
+  writeLocal(tokenKey, token);
   assessmentChannel?.postMessage(window.studentAccount.session().student_id);
   els.paper.classList.remove("hidden");
   document.body.classList.add("paper-open");
@@ -421,9 +488,8 @@ function showVariant(data) {
   els.result.classList.add("hidden");
   els.start.textContent = "Собрать вариант";
   renderTask();
-  armTimer(data);
   setStatus("");
-  if (data.expired || remainingMs() <= 0) finishByTimer();
+  armTimer(data);
 }
 
 async function loadVariant(fresh, restart) {
@@ -431,7 +497,7 @@ async function loadVariant(fresh, restart) {
   els.start.disabled = true;
   setStatus(fresh ? "Собираю вариант…" : "Открываю вариант…");
   const path = fresh ? "/api/control/start" : "/api/control/resume";
-  const body = fresh ? { restart: Boolean(restart) } : { token: localStorage.getItem(tokenKey) || "" };
+  const body = fresh ? { restart: Boolean(restart) } : { token: token || storedToken() };
   try {
     const response = await fetch(path, {
       method: "POST",
@@ -440,7 +506,7 @@ async function loadVariant(fresh, restart) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (!fresh) localStorage.removeItem(tokenKey);
+      if (!fresh && response.status === 400) writeLocal(tokenKey, null);
       setStatus(data.detail || "Не удалось собрать вариант.");
       return;
     }
@@ -493,45 +559,50 @@ async function submitGrade() {
   if (runAbort) runAbort.abort();
   finishing = true;
   clearTimeout(progressTimer);
+  progressTimer = null;
   const progress = snapshotProgress();
+  const submittedToken = token;
   locked = true;
   stopClock();
   renderTask();
   const button = els.handIn;
   if (button) button.disabled = true;
   setStatus("Проверяю ответы…");
+  draftStatus("Сдаю работу…");
   try {
     if (!(await ensureSession())) {
-      locked = false;
-      renderTask();
-      if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
+      draftStatus("Сначала войди в аккаунт.", true);
       return false;
     }
     // Keepalive has a small shared byte budget in browsers. Reserve it for
     // pagehide, since the combined drafts can easily exceed that budget.
     try {
-      await fetch("/api/control/progress", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify(Object.assign({ token }, progress)),
-      });
+      const saved = await postProgress(progress);
+      if (saved.ok && (await saved.json()).state === "finished") {
+        await loadVariant(false, false);
+        if (!finished) draftStatus("Работа сдана. Обнови страницу, чтобы увидеть результат.", true);
+        return finished;
+      }
     } catch (error) {
       /* grade still sends the code that was in the editor */
     }
+    if (submittedToken !== token) return false;
     const response = await fetch("/api/control/grade", {
       method: "POST",
       headers: headers(),
-      body: JSON.stringify({ token, answers: collectAnswers(), drafts: progress.drafts }),
+      body: JSON.stringify({ token, answers: collectAnswers(), drafts: progress.drafts, savedAt: progress.savedAt }),
+      signal: window.AbortSignal?.timeout?.(30000),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      locked = false;
-      setStatus(data.detail || "Не удалось проверить.");
-      renderTask();
-      if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
+    if (submittedToken !== token) return false;
+    if (!response.ok || !data.finished || !Array.isArray(data.results)) {
+      const message = data.detail || "Не удалось сдать работу. Повтори отправку.";
+      setStatus(message);
+      draftStatus(message, true);
       return false;
     }
     finished = true;
+    resetProgress();
     assessmentChannel?.postMessage(window.studentAccount.session().student_id);
     stopClock();
     renderClock();
@@ -545,16 +616,24 @@ async function submitGrade() {
       setStatus(data.expired ? "Время вышло." : "");
     }
     els.result.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (data.expired) await loadVariant(false, false);
     return true;
   } catch (error) {
-    locked = false;
-    setStatus("Нет связи с проверяльщиком.");
-    renderTask();
-    if (remainingMs() > 0) armTimer({ now: Date.now() + clockOffset, deadline });
+    setStatus("Нет подтверждения сдачи. Проверь связь и повтори отправку.");
+    draftStatus(els.status.textContent, true);
     return false;
   } finally {
     finishing = false;
-    if (button && finished) button.disabled = true;
+    if (!finished && token === submittedToken) {
+      gradeUnconfirmed = true;
+      locked = remainingMs() <= 0;
+      renderTask();
+      if (!locked) {
+        armTimer({ now: Date.now() + clockOffset, deadline });
+        if (pendingProgress) scheduleProgress(2000);
+      }
+      if (button) button.disabled = false;
+    }
   }
 }
 
@@ -764,7 +843,8 @@ window.addEventListener("beforestudentlogout", flushProgress);
 window.addEventListener("accountreset", () => {
   allowLeave = true;
   locked = true;
-  clearTimeout(progressTimer);
+  token = "";
+  resetProgress();
   stopClock();
   runAbort?.abort();
 });
@@ -773,5 +853,5 @@ window.addEventListener("pagehide", flushProgress);
   const me = await window.studentAccount.ready;
   if (!me?.ok) return;
   tokenKey = "control-token:" + me.student_id;
-  if (localStorage.getItem(tokenKey)) loadVariant(false, false);
+  if (storedToken()) loadVariant(false, false);
 })();

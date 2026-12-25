@@ -14,7 +14,7 @@ test("submitting a large control paper sends all drafts without the keepalive li
     document: dom, window: dom, clearTimeout, clearInterval,
     fetch: async (url, opts) => {
       if (opts) requests.push([url, opts]);
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ({ finished: true, results: [] }) };
     },
   };
   const graded = await require("node:vm").runInNewContext(control + `
@@ -32,6 +32,108 @@ test("submitting a large control paper sends all drafts without the keepalive li
     assert.ok(!opts.keepalive);
     assert.equal(Object.keys(JSON.parse(opts.body).drafts).length, 10);
   }
+});
+
+function draftPage() {
+  const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
+  const entries = new Map(), requests = [], timers = new Map();
+  const nodes = {}, events = {};
+  const dom = {
+    cookie: "", studentAccount: { ready: Promise.resolve(null) },
+    getElementById(id) {
+      return nodes[id] ??= { hidden: true, addEventListener() {}, querySelectorAll: () => [] };
+    },
+    addEventListener(name, fn) { events[name] = fn; },
+  };
+  const ctx = {
+    document: dom, window: dom,
+    localStorage: {
+      getItem: key => entries.get(key),
+      setItem: (key, value) => entries.set(key, value),
+    },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    async fetch(url, opts) {
+      if (url === "/api/site") return { json: async () => ({}) };
+      return new Promise((resolve, reject) => {
+        requests.push({
+          body: JSON.parse(opts.body),
+          fail: reject, reply: (data, status = 200) => resolve({ ok: status === 200, status, json: async () => data }),
+        });
+      });
+    },
+  };
+  const state = require("node:vm").runInNewContext(control + `
+    token = "example";
+    clockOffset = -86400000;
+    tasks = [{ id: "q" }];
+    function renderTask() {}
+    ({
+      edit(value) { answers.q = value; persistProgress(); },
+      sendProgress, pickProgress, showTask, resetProgress,
+    });
+  `, ctx);
+  return { ...state, entries, requests, timers, events, ctx, status: nodes["draft-status"], retry: nodes["retry-save"] };
+}
+
+test("typing does not postpone autosaves and an old acknowledgement cannot clear the new edit", async () => {
+  const page = draftPage();
+  page.showTask(0);
+  page.events.pagehide();
+  assert.equal(page.requests.length, 0);
+  page.edit("1");
+  const firstTimer = page.timers.keys().next().value;
+  for (let i = 2; i < 50; i++) page.edit(String(i));
+  assert.equal(page.timers.size, 1);
+  assert.equal(page.timers.get(firstTimer), 2000);
+  const first = firstTimer();
+  assert.equal(page.requests[0].body.answers.q, "49");
+  assert.ok(page.requests[0].body.savedAt < Date.now() - 86000000);
+  page.edit("50");
+  page.requests[0].reply({ ok: true });
+  await first;
+  assert.doesNotMatch(page.status.textContent, /сохранён/);
+  const second = page.sendProgress();
+  assert.equal(page.requests[1].body.answers.q, "50");
+  page.requests[1].reply({ ok: true });
+  await second;
+  assert.match(page.status.textContent, /сохранён/);
+  page.events.pagehide();
+  assert.equal(page.requests.length, 2);
+});
+
+test("autosave retries the same draft after disconnection and works without local storage", async () => {
+  const page = draftPage();
+  page.ctx.localStorage.setItem = () => { throw Error("full"); };
+  page.edit("0");
+  const first = page.sendProgress();
+  page.requests[0].fail(Error("offline"));
+  await first;
+  assert.equal(page.retry.hidden, false);
+  assert.match(page.status.textContent, /Не закрывай/);
+  assert.deepEqual([...page.timers.values()], [10000]);
+  const retry = page.events.online();
+  assert.deepEqual(page.requests[1].body, page.requests[0].body);
+  page.requests[1].reply({ ok: true });
+  await retry;
+  assert.equal(page.retry.hidden, true);
+  assert.equal(page.timers.size, 0);
+  assert.match(page.status.textContent, /сохранён/);
+});
+
+test("restored local edits keep their timestamp and a stale save stops retrying", async () => {
+  const page = draftPage();
+  page.entries.set("control-progress:example", JSON.stringify({ answers: { q: "11" }, savedAt: 200 }));
+  assert.equal(page.pickProgress({ savedAt: 123 }).answers.q, "11");
+  const attempt = page.sendProgress();
+  assert.equal(page.requests[0].body.savedAt, 200);
+  page.requests[0].reply({ ok: false, state: "stale" });
+  await attempt;
+  assert.match(page.status.textContent, /свежий черновик/);
+  await page.events.online();
+  page.events.pagehide();
+  assert.equal(page.requests.length, 1);
+  assert.equal(page.timers.size, 0);
 });
 
 test("table starter and reading help use the same delimiter, file and cell type", () => {

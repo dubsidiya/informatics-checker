@@ -1583,6 +1583,10 @@ summary { cursor: pointer; }
 .control-tab[aria-pressed=true]:not(.is-wrong,.is-right) { background: var(--accent); color: white; border-color: var(--accent); }
 .control-tab.is-filled { box-shadow: inset 0 -4px 0 #72b89d; }
 .control-status-side { flex-direction: row; align-items: center; gap: 20px; }
+.control-save { display: flex; flex: 1 1 225px; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
+.control-save .warn { color: var(--warn); }
+.control-save button { padding: 7px 10px; font-size: inherit; }
+.paper-done .control-save { display: none; }
 .control-clock { font-size: 22px; color: var(--info); }
 .control-lab .editor-bar, .playground .editor-bar { margin-bottom: 12px; flex-wrap: wrap; }
 .control-statement { font-size: 16px; overflow-wrap: anywhere; }
@@ -1697,6 +1701,7 @@ summary { cursor: pointer; }
   .control-switch { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px; }
   .control-tab { height: 38px; }
   .control-switch-row { padding: 12px; }
+  .control-save { flex-basis: 100%; }
   .control-nav-row > button, .control-actions > button { flex: 1 1 auto; }
   #hand-in { width: 100%; }
   .classroom-card { padding: 14px; }
