@@ -95,11 +95,25 @@ function draftPage() {
     function renderTask() {}
     ({
       edit(value) { answers.q = value; persistProgress(); },
+      acceptEdit,
       sendProgress, pickProgress, showTask, resetProgress,
     });
   `, ctx);
   return { ...state, entries, requests, timers, events, ctx, status: nodes["draft-status"], retry: nodes["retry-save"] };
 }
+
+test("control field limits count Unicode characters and do not accept partial or invalid edits", () => {
+  const page = draftPage();
+  const notice = {};
+  for (const [kind, size] of [["field", 200], ["code", 30000], ["stdin", 8000]]) {
+    assert.equal(page.acceptEdit("я".repeat(size) + "!", kind, notice), false);
+    assert.equal(notice.hidden, false);
+    assert.match(notice.textContent, /Изменение отменено/);
+    assert.equal(page.acceptEdit("🎓".repeat(size), kind, notice), true);
+    assert.equal(notice.hidden, true);
+    assert.equal(page.acceptEdit("print(\u0000)", kind, notice), false);
+  }
+});
 
 test("typing does not postpone autosaves and an old acknowledgement cannot clear the new edit", async () => {
   const page = draftPage();

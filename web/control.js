@@ -6,6 +6,8 @@ const els = {
   filled: document.getElementById("filled"),
   draftStatus: document.getElementById("draft-status"),
   retrySave: document.getElementById("retry-save"),
+  codeLimit: document.getElementById("code-limit"),
+  inputLimit: document.getElementById("input-limit"),
   paper: document.getElementById("paper"),
   switcher: document.getElementById("task-switch"),
   taskView: document.getElementById("task-view"),
@@ -26,6 +28,7 @@ let tokenKey = "";
 let csrf = "";
 let token = "";
 let tasks = [];
+let limits = { field: 200, code: 30000, stdin: 8000 };
 let current = 0;
 let answers = {};
 let drafts = {};
@@ -206,6 +209,8 @@ async function sendProgress(keepalive = false) {
       draftStatus("Не удалось сохранить. Проверь вход в аккаунт и обнови страницу.", true);
     } else if (response.status === 413) {
       draftStatus("Черновик слишком большой. Сократи код или данные для ввода.", true);
+    } else if (response.status === 400 && data.detail) {
+      draftStatus("Не сохранено. " + data.detail, true);
     } else {
       throw new Error("Save failed");
     }
@@ -291,6 +296,25 @@ function armTimer(data) {
   if (!finished && !finishing) clockHandle = setInterval(renderClock, 250);
 }
 
+// Match Python's character count, including characters outside the BMP.
+function withinLimit(text, max) {
+  if (text.length <= max) return true;
+  return text.length <= 2 * max && Array.from(text).length <= max;
+}
+
+function acceptEdit(text, kind, notice) {
+  const max = limits[kind];
+  const valid = withinLimit(text, max) && !/[\u0000\ud800-\udfff]/u.test(text);
+  notice.hidden = valid;
+  if (!valid) {
+    const label = { code: "В программе", field: "В поле ответа", stdin: "Во вводе для программы" }[kind];
+    notice.textContent = withinLimit(text, max)
+      ? "Изменение отменено. В тексте есть недопустимый символ."
+      : `Изменение отменено. ${label} может быть до ${max.toLocaleString("ru-RU")} символов.`;
+  }
+  return valid;
+}
+
 function ensureEditor() {
   if (editor) {
     editor.refresh();
@@ -299,6 +323,16 @@ function ensureEditor() {
   editor = PythonEditor.create(document.getElementById("code"), {
     debugInput: async () => ({ stdin: els.stdin.value, ...await taskFile(tasks[current]) }),
     files: () => [tasks[current]?.file],
+  });
+  editor.on("beforeChange", (cm, change) => {
+    if (silent || locked || !tasks[current]) return;
+    const previous = cm.getValue();
+    const from = cm.indexFromPos(change.from);
+    const to = cm.indexFromPos(change.to);
+    const next = previous.slice(0, from) + change.text.join("\n") + previous.slice(to);
+    // Let pupils shorten an oversized draft left by an older browser.
+    if (next.length < previous.length && !withinLimit(previous, limits.code)) return;
+    if (!acceptEdit(next, "code", els.codeLimit)) change.cancel();
   });
   editor.on("change", () => {
     if (silent || !tasks[current]) return;
@@ -365,6 +399,8 @@ function renderTabs() {
 
 function renderTask() {
   const task = tasks[current];
+  els.codeLimit.hidden = els.inputLimit.hidden = true;
+  els.stdin.disabled = locked;
   const mark = marks[task.id];
   const taskOk = mark && mark.ok === true;
   const taskBad = mark && mark.ok === false;
@@ -397,7 +433,8 @@ function renderTask() {
     <h2>${escapeHtml(task.title)}</h2>
     <div class="control-statement">${escapeHtml(task.statement)}</div>
     ${file}
-    ${fields}`;
+    ${fields}
+    <p class="banner warn" id="field-limit" role="alert" hidden></p>`;
   applyDraft(task);
   renderTabs();
   editor.refresh();
@@ -456,6 +493,7 @@ function showVariant(data) {
   const same = token && token === data.token;
   token = data.token;
   tasks = data.tasks || [];
+  if (data.limits) limits = data.limits;
   if (!same || data.finished) {
     resetProgress();
     const progress = data.finished ? (data.progress || {}) : pickProgress(data.progress);
@@ -537,13 +575,24 @@ function collectAnswers() {
 }
 
 els.paper.addEventListener("input", (event) => {
-  if (locked || !event.target.name) return;
+  const field = event.target;
+  if (locked || !field.name) return;
+  if (!acceptEdit(field.value, "field", document.getElementById("field-limit"))) {
+    const old = answers[field.name];
+    field.value = (field.dataset.part ? old?.[field.dataset.part] : old) ?? "";
+    return;
+  }
   readAnswerFields();
   renderTabs();
   persistProgress();
 });
 els.stdin.addEventListener("input", () => {
-  if (!locked) persistProgress();
+  if (locked) return;
+  if (!acceptEdit(els.stdin.value, "stdin", els.inputLimit)) {
+    els.stdin.value = drafts[tasks[current].id]?.stdin ?? "";
+    return;
+  }
+  persistProgress();
 });
 
 els.switcher.addEventListener("click", (event) => {

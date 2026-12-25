@@ -98,11 +98,13 @@
               <button id="run" type="button">Запустить</button>
             </div>
             <p class="muted">Запусти код перед сдачей и перенеси результат в поле ответа. Учитель увидит ответ и программу.</p>
+            <p class="banner warn" id="code-limit" role="alert" hidden></p>
             <div class="editor-wrap">
               <textarea id="code" spellcheck="false" autocomplete="off"></textarea>
             </div>
             <label class="control-field">Ввод для input()
               <textarea id="stdin" aria-label="Ввод для input()" class="plain-input" placeholder="Если программа читает input()"></textarea>
+              <span class="banner warn" id="input-limit" role="alert" hidden></span>
             </label>
             <p id="file-note" class="muted"></p>
             <p id="timer" class="muted">Время: —</p>
@@ -151,6 +153,6 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261224dbg"></script>
   <script src="/static/editor.js?v=20261224dbg"></script>
-  <script src="/static/control.js?v=20261225report"></script>
+  <script src="/static/control.js?v=20261225limits"></script>
 </body>
 </html>
