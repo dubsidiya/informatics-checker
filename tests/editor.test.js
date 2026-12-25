@@ -175,14 +175,46 @@ test("restored local edits keep their timestamp and a stale save stops retrying"
   assert.equal(page.timers.size, 0);
 });
 
-test("the teacher sees the shared game code for a mistake in question 20", () => {
+function teacherPage() {
   const teacher = require("node:fs").readFileSync(require.resolve("../web/teacher.js"), "utf8");
+  const nodes = {};
   const dom = {
-    addEventListener() {}, getElementById() { return this; }, querySelector() { return this; },
-    querySelectorAll: () => [],
+    cookie: "", body: { classList: { remove() {} } },
+    addEventListener() {}, querySelector() { return this; }, querySelectorAll: () => [],
+    getElementById(id) {
+      return nodes[id] ??= {
+        addEventListener() {}, focus() {}, reset() {}, removeAttribute() {},
+        classList: { add() {}, remove() {} },
+      };
+    },
   };
-  const ctx = { document: dom, window: dom };
-  require("node:vm").runInNewContext(teacher + "\nfunction boot() {}", ctx);
+  const ctx = { document: dom, window: dom, clearInterval };
+  require("node:vm").runInNewContext(storage + teacher + "\nfunction boot() {}", ctx);
+  return { ctx, nodes };
+}
+
+test("teacher logout immediately clears private work and waits for a confirmed retry", async () => {
+  const { ctx, nodes } = teacherPage();
+  nodes.attempt.innerHTML = "paper";
+  nodes["account-list"].innerHTML = "name";
+  ctx.fetch = async () => { throw new Error("offline"); };
+  await ctx.signOut();
+  assert.equal(nodes.attempt.innerHTML, "");
+  assert.equal(nodes["account-list"].innerHTML, "");
+  assert.equal(nodes["login-form"].hidden, true);
+  assert.equal(nodes["retry-logout"].hidden, false);
+  assert.match(nodes["login-error"].textContent, /не подтверждён/);
+  ctx.fetch = async () => ({ ok: true, json: async () => ({}) });
+  await ctx.signOut();
+  assert.equal(nodes["login-form"].hidden, true);
+  ctx.fetch = async () => ({ ok: true, json: async () => ({ok: true}) });
+  await ctx.signOut();
+  assert.equal(nodes["retry-logout"].hidden, true);
+  assert.equal(nodes["login-form"].hidden, false);
+});
+
+test("the teacher sees the shared game code for a mistake in question 20", () => {
+  const { ctx } = teacherPage();
   const groups = ctx.controlReviewGroups([
     { id: "g1", title: "Игра · Задание 19", part: "19", code: "print(19)", ok: true },
     { id: "g1", title: "Игра · Задание 20", part: "20", answer: "<20>", ok: false },

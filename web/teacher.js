@@ -5,6 +5,11 @@ const grid = document.getElementById("grid");
 const attemptBox = document.getElementById("attempt");
 const drawer = document.getElementById("teacher-drawer");
 const logout = document.getElementById("logout");
+const retryLogout = document.getElementById("retry-logout");
+const teacherChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-teacher") : null;
+const logoutKey = "teacher-logout-pending";
+let sessionGeneration = 0;
+let signingOut = false;
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
 const pin = document.getElementById("pin");
@@ -194,13 +199,18 @@ function openDrawer() {
 }
 
 function clearTeacherState() {
+  sessionGeneration += 1;
   summaryGeneration += 1;
+  lastLoadedAt = 0;
   loadingSummary = false;
   board.removeAttribute("aria-busy");
   boardPeriod.value = period;
   loadedSince = 0;
   solutionViews = [];
   teacherCsrf = "";
+  pin.value = "";
+  loginError.textContent = "";
+  loginError.classList.add("hidden");
   accountsCache = [];
   document.getElementById("account-create")?.reset();
   restoreNote.hidden = true;
@@ -219,17 +229,17 @@ function clearTeacherState() {
 }
 
 async function api(url, options) {
+  const session = sessionGeneration;
   const opts = options || {};
   if (opts.method && opts.method !== "GET") {
     opts.headers = csrfHeaders(opts.headers);
   }
   const response = await fetch(url, opts);
-  if (response.status === 401) {
-    stopAuto();
-    clearTeacherState();
-    showLogin();
-  }
   const data = await response.json().catch(() => ({}));
+  if (session !== sessionGeneration) throw new Error("Сеанс завершён");
+  if (response.status === 401) {
+    endTeacherSession();
+  }
   if (!response.ok) {
     const error = new Error(data.detail || "Ошибка запроса");
     error.status = response.status;
@@ -240,6 +250,10 @@ async function api(url, options) {
 
 async function boot() {
   loadPrefs();
+  if (readCookie(logoutKey) || localCache.getItem(logoutKey)) {
+    showPendingLogout();
+    return;
+  }
   teacherCsrf = readCookie("teacher_csrf");
   try {
     const me = await api("/api/teacher/me");
@@ -277,16 +291,90 @@ function showLogin() {
   logout.classList.add("hidden");
 }
 
+function endTeacherSession(broadcast = true) {
+  document.cookie = `${logoutKey}=; Path=/teacher; SameSite=Lax; Max-Age=0`;
+  localCache.removeItem(logoutKey);
+  clearTeacherState();
+  showLogin();
+  loginForm.hidden = false;
+  retryLogout.hidden = true;
+  if (broadcast) teacherChannel?.postMessage("ended");
+}
+
+function showPendingLogout() {
+  clearTeacherState();
+  showLogin();
+  loginForm.hidden = true;
+  retryLogout.hidden = false;
+  retryLogout.disabled = signingOut;
+  loginError.textContent = signingOut ? "Завершаю сеанс…"
+    : "Выход не подтверждён. Не оставляйте компьютер без присмотра. Проверьте соединение и повторите выход.";
+  loginError.classList.remove("hidden");
+}
+
+async function signOut() {
+  if (signingOut) return;
+  signingOut = true;
+  // Only the initiating tab writes this marker. A delayed message from
+  // another tab cannot put it back after the server has confirmed logout.
+  if (!localCache.setItem(logoutKey, "1")) {
+    document.cookie = `${logoutKey}=1; Path=/teacher; SameSite=Lax`;
+  }
+  showPendingLogout();
+  teacherChannel?.postMessage("pending");
+  const session = sessionGeneration;
+  try {
+    const response = await fetch("/api/teacher/logout", {
+      method: "POST", headers: csrfHeaders(), signal: window.AbortSignal?.timeout?.(10000),
+    });
+    const data = await response.json();
+    if (!response.ok || data.ok !== true) throw new Error("Logout not confirmed");
+    endTeacherSession();
+  } catch {
+    if (session === sessionGeneration) {
+      signingOut = false;
+      showPendingLogout();
+      retryLogout.focus();
+    }
+  } finally {
+    signingOut = false;
+    retryLogout.disabled = false;
+  }
+}
+
+if (teacherChannel) teacherChannel.onmessage = ({ data }) => {
+  if (data === "pending" && !signingOut) showPendingLogout();
+  if (data === "ended") endTeacherSession(false);
+};
+else window.addEventListener("storage", event => {
+  if (event.key !== logoutKey) return;
+  if (event.newValue) showPendingLogout();
+  else endTeacherSession(false);
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) {
+    clearTeacherState();
+    showLogin();
+    location.reload();
+  }
+});
+
 async function showBoard() {
+  const session = sessionGeneration;
   loginPanel.classList.add("hidden");
   board.classList.remove("hidden");
   logout.classList.remove("hidden");
   problems = await api("/api/problems");
   fillTopicFilter();
   const me = await api("/api/teacher/me");
+  if (!me.ok) {
+    endTeacherSession();
+    return;
+  }
   renderPractice(me.practice !== false);
   setView(view, false);
   await loadSummary();
+  if (session !== sessionGeneration) return;
   if (boardAuto && boardAuto.checked) startAuto();
   boardSearch.focus();
 }
@@ -1005,6 +1093,8 @@ async function openAttempt(student, problemId, attemptId, studentId) {
 
 async function doLogin(event) {
   if (event) event.preventDefault();
+  if (loginForm.hidden) return;
+  const session = sessionGeneration;
   restoreNote.hidden = true;
   loginError.classList.add("hidden");
   try {
@@ -1016,6 +1106,7 @@ async function doLogin(event) {
     pin.value = "";
     await showBoard();
   } catch (error) {
+    if (session !== sessionGeneration) return;
     loginError.textContent = error.message;
     loginError.classList.remove("hidden");
     pin.focus();
@@ -1073,17 +1164,8 @@ if (practiceToggle) {
   });
 }
 
-logout.addEventListener("click", async () => {
-  stopAuto();
-  if (boardAuto) boardAuto.checked = false;
-  try {
-    await api("/api/teacher/logout", { method: "POST" });
-  } catch {
-    /* still leave */
-  }
-  clearTeacherState();
-  showLogin();
-});
+logout.addEventListener("click", signOut);
+retryLogout.addEventListener("click", signOut);
 
 document.querySelector(".teacher-tabs")?.addEventListener("click", (event) => {
   const tab = event.target.closest(".teacher-tab[data-view]");
@@ -1326,8 +1408,7 @@ if (importInput && importOpen) {
       });
       if (!result.ok) throw new Error("Сервер не подтвердил загрузку журнала.");
       if (result.restored) {
-        clearTeacherState();
-        showLogin();
+        endTeacherSession();
         restoreNote.textContent = `Копия загружена. Добавлено записей — ${result.inserted}, зачётов — ${result.exams_added}. Пропущено — ${result.skipped}. Войдите заново.`;
         restoreNote.hidden = false;
         pin.focus();
@@ -1345,11 +1426,11 @@ if (importInput && importOpen) {
 }
 
 async function downloadExport(path, filename) {
+  const session = sessionGeneration;
   const response = await fetch(path, { method: "POST", headers: csrfHeaders() });
+  if (session !== sessionGeneration) return;
   if (response.status === 401) {
-    stopAuto();
-    clearTeacherState();
-    showLogin();
+    endTeacherSession();
     throw new Error("Нужен вход учителя");
   }
   if (!response.ok) {
@@ -1357,6 +1438,7 @@ async function downloadExport(path, filename) {
     throw new Error(data.detail || "Не удалось скачать файл");
   }
   const blob = await response.blob();
+  if (session !== sessionGeneration) return;
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
