@@ -6,6 +6,8 @@ const PythonTools = (() => {
     itertools: "product permutations combinations combinations_with_replacement accumulate chain groupby repeat count cycle islice pairwise",
     functools: "lru_cache cache reduce partial",
     collections: "Counter defaultdict deque namedtuple",
+    array: "array",
+    fnmatch: "fnmatch fnmatchcase",
     ipaddress: "ip_address ip_network ip_interface IPv4Address IPv4Network IPv4Interface IPv6Address IPv6Network IPv6Interface",
     string: "ascii_letters ascii_uppercase ascii_lowercase digits hexdigits punctuation whitespace",
     re: "findall finditer fullmatch match search sub split compile escape",
@@ -14,7 +16,14 @@ const PythonTools = (() => {
     statistics: "mean median mode",
     bisect: "bisect bisect_left bisect_right insort",
     heapq: "heapify heappop heappush nlargest nsmallest",
-  }));
+  }).map(([module, names]) => [module, new Set(names.split(" "))]));
+  const moduleValues = new Set("inf pi e stdin stdout ascii_letters ascii_lowercase ascii_uppercase digits hexdigits punctuation whitespace".split(" "));
+  function memberKind(module, name) {
+    if (!modules.get(module)?.has(name)) return "импорт";
+    if (moduleValues.has(name)) return "значение";
+    if (module === "functools" && name === "cache") return "декоратор";
+    return "функция";
+  }
   const methods = new Map(Object.entries({
     list: "append clear copy count extend index insert pop remove reverse sort",
     tuple: "count index",
@@ -36,6 +45,9 @@ const PythonTools = (() => {
     max: "iterable, key=None", min: "iterable, key=None", sum: "iterable, start=0",
     len: "obj", abs: "x", pow: "base, exp, mod=None", lru_cache: "maxsize=128, typed=False",
     product: "*iterables, repeat=1", permutations: "iterable, r=None", combinations: "iterable, r",
+    ceil: "x", floor: "x", log2: "x", log10: "x", factorial: "n", dist: "p, q",
+    hypot: "*coordinates", prod: "iterable, start=1", fnmatch: "name, pat", fnmatchcase: "name, pat",
+    Counter: "iterable=None, **kwds", setrecursionlimit: "limit", bisect_left: "a, x, lo=0, hi=None, key=None",
     combinations_with_replacement: "iterable, r", split: "sep=None, maxsplit=-1", replace: "old, new, count=-1",
     append: "x", extend: "iterable", insert: "index, value", join: "iterable", strip: "chars=None",
     count: "value", index: "value", sort: "key=None, reverse=False", add: "value", get: "key, default=None",
@@ -250,15 +262,15 @@ const PythonTools = (() => {
         const node = cursor.node;
         const from = text(source, node.getChild("from")?.nextSibling);
         for (let part = node.getChild("import")?.nextSibling; part; part = part.nextSibling) {
-          if (part.name === "*" && from === "ipaddress") {
-            for (const name of modules.get(from).split(" ")) {
-              names.set(name, { name, kind: "функция", at: part.from, signature: signatures.get(name), imported: name, previous: names.get(name) });
+          if (part.name === "*") {
+            for (const name of modules.get(from) || []) {
+              names.set(name, { name, kind: memberKind(from, name), at: part.from, signature: signatures.get(name), imported: name, previous: names.get(name) });
             }
           }
           if (part.name !== "VariableName" || part.prevSibling?.name === "as") continue;
           const name = text(source, part);
           const alias = part.nextSibling?.name === "as" ? part.nextSibling.nextSibling : part;
-          if (from) add(alias, from === "ipaddress" && signatures.has(name) ? "функция" : "импорт", "", signatures.get(name), name);
+          if (from) add(alias, memberKind(from, name), "", signatures.get(name), name);
           else add(alias, "модуль", name);
         }
       }
@@ -295,7 +307,7 @@ const PythonTools = (() => {
       const rawType = infer(source, node.firstChild, names) || (modules.has(owner) || methods.has(owner) ? owner : "");
       const type = rawType.split(":")[0];
       if (modules.has(type)) {
-        for (const name of modules.get(type).split(" ")) add(name, /^(inf|pi|e|stdin|stdout|ascii_\w+|digits|hexdigits|punctuation|whitespace)$/.test(name) ? "значение" : "функция", type);
+        for (const name of modules.get(type)) add(name, memberKind(type, name), type);
       } else if (ipFields.has(type)) {
         // "host" should complete the iterator before the rarely used hostmask.
         if (type === "network" && lower.startsWith("h")) add("hosts", "метод");
@@ -319,9 +331,14 @@ const PythonTools = (() => {
         if (items.size) return { from, prefix, items: Array.from(items.values()) };
       }
       if (!manual && (prefix.length < 2 || /^\d/.test(prefix) || keywords.includes(prefix) || builtins.includes(prefix))) return null;
-      const module = left.match(/^\s*from\s+(\w+)\s+import\s+[\w,\s]*$/)?.[1];
+      // An import can span lines and contain aliases. Its entries are names,
+      // even when a later use of the same symbol should insert a call.
+      const statement = node.name === "ImportStatement" ? node : node.parent;
+      const importing = statement?.name === "ImportStatement" && statement.getChild("import");
+      if (importing && statement.childBefore(from)?.name === "as") return null;
+      const module = importing && importing.to <= from && text(source, statement.getChild("from")?.nextSibling);
       if (module) {
-        for (const name of modules.get(module)?.split(" ") || []) add(name, "импорт", module);
+        for (const name of modules.get(module) || []) add(name, "импорт", module);
       } else if (/^\s*(?:from|import)\s+[\w, ]*$/.test(left)) {
         for (const name of modules.keys()) add(name, "модуль");
       } else {
