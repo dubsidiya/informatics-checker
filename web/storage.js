@@ -26,6 +26,21 @@ function pageStorage(name) {
 const localCache = pageStorage("localStorage");
 const sessionCache = pageStorage("sessionStorage");
 
+// A retry in another tab can clear the shared marker even if this tab
+// still has a failed localStorage write in its in-memory draft cache.
+function sharedLogoutPending(key) {
+  if (document.cookie.split(";").some(part => part.trim() === key + "=1")) return true;
+  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
+}
+
+function watchSessionChanges(channel, check) {
+  const visible = () => { if (!document.hidden) check(); };
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("focus", visible);
+  // Two browser windows can be visible together. Check local markers only.
+  if (!channel && window.setInterval) window.setInterval(visible, 2000);
+}
+
 // A draft can be open in two editors. Compare with the last version this
 // editor actually saw, including on browsers that delay storage events.
 function studentDrafts(warning, replaceCode) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Песочница Python</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261225tabs"></script>
+  <script src="/static/storage.js?v=20261225session"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
   <link rel="stylesheet" href="/static/style.css?v=20261225tabs">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
@@ -29,6 +29,10 @@
         <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
           <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
+        <div id="account-signed" class="account-signed hidden">
+          <strong id="account-name"></strong>
+          <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
+        </div>
       </div>
     </div>
   </header>
@@ -42,7 +46,7 @@
           <button id="stop-run" type="button" class="ghost-btn" title="Остановить запуск (Ctrl + F2)" hidden>Остановить</button>
         </div>
         <div class="editor-wrap">
-          <textarea id="code" spellcheck="false">print("Привет")
+          <textarea id="code" aria-label="Редактор Python" spellcheck="false">print("Привет")
 </textarea>
         </div>
         <div class="banner warn" role="status" id="draft-warning" hidden>Код доступен только в этой вкладке. Скопируй его перед выходом или обновлением страницы.</div>
@@ -77,7 +81,7 @@
   <script src="/static/python-tools.js?v=20261224ide"></script>
   <script src="/static/debugger.js?v=20261225run"></script>
   <script src="/static/editor.js?v=20261225run"></script>
-  <script src="/static/student-auth.js?v=20261225exit"></script>
+  <script src="/static/student-auth.js?v=20261225session"></script>
   <script src="/static/playground.js?v=20261225exit"></script>
 </body>
 </html>

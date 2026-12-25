@@ -92,11 +92,17 @@ async function openTab(send) {
     return response.result.value;
   }
   async function until(expression) {
+    let lastError;
     for (let i = 0; i < 120; i++) {
-      if (await js(expression).catch(() => false)) return;
+      try {
+        if (await js(`Boolean(${expression})`)) return;
+        lastError = null;
+      } catch (error) {
+        lastError = error;
+      }
       await pause(100);
     }
-    throw Error("Timed out waiting for " + expression);
+    throw Error("Timed out waiting for " + expression, { cause: lastError });
   }
   async function visit(url) {
     await call("Page.navigate", { url });
@@ -455,6 +461,69 @@ async function checkTeacherStart(page, site) {
   console.log("ok  delayed initial session check, duplicate submit, offline catalog and invalid summary");
 }
 
+async function checkCookieFallback(first, second, site) {
+  for (const page of [first, second]) {
+    await page.call("Page.enable");
+    await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+      Object.defineProperty(window, "localStorage", { get() { throw Error("blocked"); } });
+      window.BroadcastChannel = undefined;
+    ` });
+  }
+  await first.js("window.oldDocument = true");
+  await first.call("Page.reload", { ignoreCache: true });
+  await first.until('!window.oldDocument && lastLoadedAt && !teacherChannel');
+  await second.visit(site + "/teacher");
+  await second.until("lastLoadedAt && !teacherChannel");
+  await second.call("Page.bringToFront");
+  await first.until("document.hidden");
+  await second.js(`
+    window.network = fetch;
+    window.fetch = (url, opts) => url === "/api/teacher/logout" ? Promise.reject(Error("offline")) : network(url,opts);
+    logout.click();
+  `);
+  await second.until('!retryLogout.hidden && !retryLogout.disabled');
+  await first.call("Page.bringToFront");
+  await first.until('!document.hidden && !retryLogout.hidden && !lastLoadedAt && !board.getClientRects().length');
+  await first.js('retryLogout.click()');
+  await first.until('!loginForm.hidden && retryLogout.hidden');
+  await second.call("Page.bringToFront");
+  await second.until('!document.hidden && !loginForm.hidden && retryLogout.hidden && !board.getClientRects().length');
+  await second.js("window.oldDocument = true");
+  await second.call("Page.reload", { ignoreCache: true });
+  await second.until('!window.oldDocument && document.readyState === "complete" && !loginForm.hidden && retryLogout.hidden');
+  assert(await second.js('fetch("/api/teacher/me").then(r=>r.json()).then(data=>!data.ok)'));
+  console.log("ok  cookie fallback, teacher retry from a different tab, sign-in form after reload");
+
+  await first.visit(site + "/#sum-two");
+  await first.js(`
+    document.getElementById("student").value = "Пример";
+    document.getElementById("student-password").value = "test-pass";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await first.until('studentAccount.loggedIn() && currentProblem?.id === "sum-two"');
+  await first.js('editor.setValue("print(9701)")');
+  await second.visit(site + "/playground");
+  await second.until('studentAccount.loggedIn() && document.getElementById("account-logout").getClientRects().length');
+  assert.equal(await second.js('document.getElementById("account-name").textContent'), "Пример");
+  await second.call("Page.bringToFront");
+  await first.until("document.hidden");
+  await second.js(`
+    window.network = fetch;
+    window.fetch = (url, opts) => url === "/api/student/logout" ? Promise.reject(Error("offline")) : network(url,opts);
+    document.getElementById("account-logout").click();
+  `);
+  await second.until('document.getElementById("retry-student-logout")?.disabled === false');
+  await first.call("Page.bringToFront");
+  await first.until('studentAccount.closing() && !document.querySelector(".CodeMirror").getClientRects().length');
+  await first.js('window.oldDocument = true; document.getElementById("retry-student-logout").click()');
+  await first.until('!window.oldDocument && editor && !studentAccount.loggedIn()');
+  await second.call("Page.bringToFront");
+  await second.until('!document.hidden && !studentAccount.closing() && !studentAccount.loggedIn() && document.readyState === "complete"');
+  assert(await first.js('!editor.getValue().includes("9701")'));
+  assert(await second.js('fetch("/api/student/me").then(r=>r.json()).then(data=>!data.ok)'));
+  console.log("ok  cookie fallback, student editor hidden and retry from a different tab");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -469,6 +538,7 @@ async function run() {
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);
   await checkTeacherStart(first, source);
+  await checkCookieFallback(first, second, source);
 }
 
 let timer;

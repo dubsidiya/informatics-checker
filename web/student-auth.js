@@ -32,15 +32,28 @@
   // Reset the whole page, including editor undo stacks, on every account change.
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-account") : null;
   const pendingKey = "checker-student-exit";
+  const originalCsrf = readCookie("student_csrf");
   const exitWarning = "Выход не подтверждён. Проверь связь и повтори выход, прежде чем передать компьютер другому ученику.";
   let closing = false;
   let sending = false;
+  let reloading = false;
   let message, retry;
   function resetPage() {
+    if (reloading) return;
+    reloading = true;
     window.dispatchEvent(new Event("accountreset"));
     document.body.hidden = true;
     location.reload();
   }
+  function syncSession() {
+    if (reloading || sending) return;
+    if (sharedLogoutPending(pendingKey)) {
+      lockPage();
+    } else if (originalCsrf && readCookie("student_csrf") !== originalCsrf) {
+      resetPage();
+    }
+  }
+  watchSessionChanges(channel, syncSession);
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (data === "pending") lockPage();
@@ -48,7 +61,7 @@
     };
   } else {
     window.addEventListener("storage", event => {
-      if (event.key === pendingKey && event.newValue) lockPage();
+      if (event.key === pendingKey && event.newValue) syncSession();
       else if (event.key === pendingKey || event.key === "checker-student-login") resetPage();
     });
   }
@@ -92,12 +105,13 @@
   }
 
   function paint() {
-    if (!form || closing) return;
+    if (closing) return;
     const on = Boolean(session.ok && session.student);
-    openButton.hidden = on;
-    if (on && dialog.open) dialog.close();
     if (signed) signed.classList.toggle("hidden", !on);
     if (signedName) signedName.textContent = session.student || "";
+    if (!form) return;
+    openButton.hidden = on;
+    if (on && dialog.open) dialog.close();
     nameInput.value = session.student || nameInput.value;
     nameInput.readOnly = on;
     nameInput.classList.toggle("missing", !on);
@@ -116,7 +130,8 @@
     try {
       const response = await fetch("/api/student/me");
       const data = await response.json().catch(() => ({}));
-      if (closing) return session;
+      syncSession();
+      if (closing || reloading) return session;
       if (response.ok && data.ok && data.student) {
         session = {
           ok: true,
@@ -262,7 +277,7 @@
   if (logoutBtn) logoutBtn.addEventListener("click", logout);
 
   if (form) setMode("login");
-  if (localCache.getItem(pendingKey) || readCookie(pendingKey)) lockPage();
+  if (sharedLogoutPending(pendingKey)) lockPage();
   paint();
 
   window.studentAccount = {

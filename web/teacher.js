@@ -259,7 +259,7 @@ async function api(url, options) {
 
 async function boot() {
   loadPrefs();
-  if (readCookie(logoutKey) || localCache.getItem(logoutKey)) {
+  if (sharedLogoutPending(logoutKey)) {
     showPendingLogout();
     return;
   }
@@ -306,8 +306,10 @@ function showLogin() {
 }
 
 function endTeacherSession(broadcast = true) {
-  document.cookie = `${logoutKey}=; Path=/teacher; SameSite=Lax; Max-Age=0`;
-  localCache.removeItem(logoutKey);
+  if (broadcast) {
+    document.cookie = `${logoutKey}=; Path=/teacher; SameSite=Lax; Max-Age=0`;
+    localCache.removeItem(logoutKey);
+  }
   clearTeacherState();
   showLogin();
   loginForm.hidden = false;
@@ -356,14 +358,25 @@ async function signOut() {
   }
 }
 
+function syncTeacherSession() {
+  if (signingOut) return;
+  if (sharedLogoutPending(logoutKey)) {
+    if (retryLogout.hidden) showPendingLogout();
+    return;
+  }
+  const csrf = readCookie("teacher_csrf");
+  if ((!retryLogout.hidden && !csrf) || (teacherCsrf && csrf !== teacherCsrf)) {
+    endTeacherSession(false);
+  }
+}
+
+watchSessionChanges(teacherChannel, syncTeacherSession);
 if (teacherChannel) teacherChannel.onmessage = ({ data }) => {
   if (data === "pending" && !signingOut) showPendingLogout();
-  if (data === "ended") endTeacherSession(false);
+  if (data === "ended" && !sharedLogoutPending(logoutKey)) endTeacherSession(false);
 };
 else window.addEventListener("storage", event => {
-  if (event.key !== logoutKey) return;
-  if (event.newValue) showPendingLogout();
-  else endTeacherSession(false);
+  if (event.key === logoutKey) syncTeacherSession();
 });
 window.addEventListener("pageshow", event => {
   if (event.persisted) {
