@@ -109,7 +109,10 @@ test("submitting a large control paper sends all drafts without the keepalive li
     document: dom, window: dom, clearTimeout, clearInterval,
     fetch: async (url, opts) => {
       if (opts) requests.push([url, opts]);
-      return { ok: true, json: async () => ({ finished: true, results: [] }) };
+      return { ok: true, json: async () => ({
+        finished: true, passed: false, score: 0, percent: 0, total: 10,
+        results: Array.from({length: 10}, (_, i) => ({id: String(i), ok: false})),
+      }) };
     },
   };
   const graded = await require("node:vm").runInNewContext(storage + control + `
@@ -211,6 +214,23 @@ function draftPage() {
   `, ctx);
   return { ...state, entries, requests, timers, events, ctx, status: nodes["draft-status"], retry: nodes["retry-save"] };
 }
+
+test("incomplete or mismatched variants cannot replace a paper or its grade", () => {
+  const { ctx } = draftPage();
+  const tasks = Array.from({length: 10}, (_, i) => ({id: String(i), title: "Задача", statement: "Условие"}));
+  const live = {token: "here", tasks, now: 1, deadline: 9};
+  const results = tasks.map(({id}) => ({id, ok: true}));
+  const graded = {...live, results, passed: true, finished: true, total: 10, score: 10, percent: 100};
+  assert(ctx.validVariant(live));
+  assert(ctx.validVariant(graded, "here"));
+  for (const bad of [null, {}, {...live, now: null}, {...live, tasks: tasks.slice(1)},
+    {...live, tasks: [...tasks.slice(1), tasks[1]]}, {...live, tasks: [null, ...tasks.slice(1)]},
+    {...graded, results: []}, {...graded, score: 7}, {...graded, percent: 99},
+    {...graded, results: [...results.slice(1), {id: "other", ok: true}]}]) {
+    assert.equal(ctx.validVariant(bad), false);
+  }
+  assert.equal(ctx.validVariant(graded, "different"), false);
+});
 
 test("the runner and debugger cache files by paper revision", async () => {
   const { ctx } = draftPage();

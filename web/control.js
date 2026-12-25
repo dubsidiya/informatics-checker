@@ -516,7 +516,11 @@ function renderTabs() {
   els.next.disabled = current === tasks.length - 1;
   runner?.sync();
   if (editor) editor.setOption("readOnly", locked);
-  if (els.handIn) els.handIn.disabled = finished || finishing || (locked && !gradeUnconfirmed);
+  if (els.handIn) {
+    els.handIn.disabled = finished || finishing || (locked && !gradeUnconfirmed);
+    els.handIn.textContent = finished ? "Работа сдана" : finishing ? "Сдаю работу…"
+      : gradeUnconfirmed && locked ? "Повторить отправку" : "Сдать контрольную";
+  }
 }
 
 function renderTask() {
@@ -653,6 +657,28 @@ function showVariant(data) {
   armTimer(data);
 }
 
+function confirmedScore(data, questions) {
+  if (data?.finished !== true || typeof data.passed !== "boolean" || data.total !== questions.length ||
+      !Array.isArray(data.results) || data.results.length !== questions.length) return false;
+  const marks = new Map(data.results.map(item => [item?.id, item]));
+  if (!questions.every(task => typeof marks.get(task.id)?.ok === "boolean")) return false;
+  const correct = data.results.filter(item => item.ok).length;
+  return data.score === correct && data.percent === Math.floor(100 * correct / data.total);
+}
+
+function validVariant(data, requestedToken) {
+  if (typeof data?.token !== "string" || !data.token || (requestedToken && requestedToken !== data.token) ||
+      !Number.isFinite(data.deadline) || !Number.isFinite(data.now) ||
+      !Array.isArray(data.tasks) || data.tasks.length !== 10) return false;
+  if (!data.tasks.every(task => typeof task?.id === "string" && task.id &&
+      typeof task.title === "string" && typeof task.statement === "string" &&
+      (!task.parts || (Array.isArray(task.parts) && task.parts.every(part => typeof part?.key === "string"))))) {
+    return false;
+  }
+  if (new Set(data.tasks.map(task => task.id)).size !== data.tasks.length) return false;
+  return data.finished ? confirmedScore(data, data.tasks) : !data.results;
+}
+
 async function loadVariant(fresh, restart) {
   if (!(await ensureSession())) return;
   els.start.disabled = true;
@@ -664,11 +690,17 @@ async function loadVariant(fresh, restart) {
       method: "POST",
       headers: headers(),
       body: JSON.stringify(body),
+      signal: window.AbortSignal?.timeout?.(20000),
     });
     const data = await response.json().catch(() => ({}));
+    if (allowLeave) return;
     if (!response.ok) {
-      if (!fresh && response.status === 400) localCache.removeItem(tokenKey);
-      setStatus(data.detail || "Не удалось собрать вариант.");
+      if (!fresh && response.status === 400 && data?.detail && storedToken() === body.token) localCache.removeItem(tokenKey);
+      setStatus(data?.detail || "Не удалось открыть вариант. Повтори попытку.");
+      return;
+    }
+    if (!validVariant(data, body.token)) {
+      setStatus("Сервер не вернул полный вариант. Повтори попытку.");
       return;
     }
     showVariant(data);
@@ -750,8 +782,9 @@ async function submitGrade() {
     // Keepalive has a small shared byte budget in browsers. Reserve it for
     // pagehide, since the combined drafts can easily exceed that budget.
     try {
-      const saved = await postProgress(progress);
-      if (saved.ok && (await saved.json()).state === "finished") {
+      // After the deadline only the hand-in can still use the grace period.
+      const saved = deadline && remainingMs() <= 0 ? null : await postProgress(progress);
+      if (saved?.ok && (await saved.json()).state === "finished") {
         await loadVariant(false, false);
         if (!finished) draftStatus("Работа сдана. Обнови страницу, чтобы увидеть результат.", true);
         return finished;
@@ -770,8 +803,8 @@ async function submitGrade() {
     });
     const data = await response.json().catch(() => ({}));
     if (submittedToken !== token) return false;
-    if (!response.ok || !data.finished || !Array.isArray(data.results)) {
-      const message = data.detail || "Не удалось сдать работу. Повтори отправку.";
+    if (!response.ok || !confirmedScore(data, tasks)) {
+      const message = data?.detail || "Нет подтверждения сдачи. Повтори отправку.";
       setStatus(message);
       draftStatus(message, true);
       return false;
@@ -832,7 +865,7 @@ if (els.handIn) {
     if (finished || finishing) return;
     readAnswerFields();
     const blank = tasks.length - filledCount();
-    if (blank > 0 && !window.confirm(`В ${blank} из ${tasks.length} задач остались пустые поля. Сдать работу как есть?`)) return;
+    if (!locked && blank > 0 && !window.confirm(`В ${blank} из ${tasks.length} задач остались пустые поля. Сдать работу как есть?`)) return;
     submitGrade();
   });
 }

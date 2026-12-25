@@ -212,13 +212,32 @@ async function handIn(page, site) {
     }
   `);
   await page.until('els.draftStatus.textContent.includes("сохранён")');
-  await page.js("window.confirm = () => true; els.handIn.click()");
+  await page.js(`
+    window.confirm = () => true;
+    window.fetch = (url, opts) => url === "/api/control/grade"
+      ? Promise.resolve(Response.json({finished: true, results: []})) : realFetch(url, opts);
+    els.handIn.click();
+  `);
+  await page.until('!finishing && gradeUnconfirmed && !finished && !locked && !els.handIn.disabled');
+  assert(await page.js('editor.getValue().length === 30000 && els.status.textContent.includes("подтверждения")'));
+  await page.js("window.fetch = realFetch; els.handIn.click()");
   await page.until("finished && locked");
   await page.js("window.oldDocument = true");
   await page.call("Page.reload", { ignoreCache: true });
   await page.until("!window.oldDocument && finished && locked && tasks.length === 10");
   assert(await page.js('tasks.every((t,i) => drafts[t.id].code.includes("print("+i+")") && drafts[t.id].stdin.length === 8000)'));
   console.log("ok  hand-in after disconnection, full-size drafts and reload");
+  await page.js(`
+    window.previousToken = token;
+    window.retryNetwork = fetch;
+    window.fetch = (url, opts) => url === "/api/control/start"
+      ? Promise.resolve(new Response("<html>Подождите</html>")) : retryNetwork(url, opts);
+    els.start.click();
+  `);
+  await page.until('!els.start.disabled && els.status.textContent.includes("полный вариант")');
+  assert(await page.js('token === previousToken && storedToken() === token && tasks.length === 10 && finished && locked && editor.getValue().length === 30000'));
+  await page.js("window.fetch = retryNetwork");
+  console.log("ok  partial grade and HTML instead of a new paper preserve the previous work");
 }
 
 async function checkMentor(page) {
