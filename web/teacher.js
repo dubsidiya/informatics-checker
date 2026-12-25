@@ -28,6 +28,7 @@ const boardUpdated = document.getElementById("board-updated");
 const practiceText = document.getElementById("practice-lock-text");
 const practiceToggle = document.getElementById("practice-lock-toggle");
 const importInput = document.getElementById("board-import");
+const boardNote = document.getElementById("board-note");
 const importNote = document.getElementById("import-note");
 const importOpen = document.getElementById("import-open");
 const importLogins = document.getElementById("import-logins");
@@ -175,15 +176,27 @@ function csrfHeaders(extra) {
 }
 
 function note(text) {
+  if (!boardNote) return;
+  boardNote.classList.remove("hidden");
+  boardNote.textContent = text || "";
+}
+
+function archiveNote(text, failed = false, button = importOpen) {
   if (!importNote) return;
-  importNote.classList.remove("hidden");
+  const row = button.closest?.(".archive-row");
+  if (row && row !== importNote.parentElement) row.append(importNote);
+  importNote.classList.remove("hidden", "bad");
+  if (failed) importNote.classList.add("bad");
   importNote.textContent = text || "";
+  if (view === "archive") importNote.scrollIntoView?.({block: "nearest"});
 }
 
 function clearNote() {
-  if (!importNote) return;
-  importNote.classList.add("hidden");
-  importNote.textContent = "";
+  for (const element of [boardNote, importNote]) {
+    if (!element) continue;
+    element.classList.add("hidden");
+    element.textContent = "";
+  }
 }
 
 function savePrefs() {
@@ -676,6 +689,8 @@ function topicScore(student) {
 
 function setView(next, persist) {
   view = next;
+  document.getElementById("board-filters").hidden = view === "archive";
+  stats.hidden = view === "archive";
   for (const tab of document.querySelectorAll(".teacher-tab")) {
     const on = tab.dataset.view === view;
     tab.setAttribute("aria-selected", on ? "true" : "false");
@@ -1569,6 +1584,7 @@ document.addEventListener("keydown", (event) => {
     const tag = (event.target && event.target.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     event.preventDefault();
+    if (view === "archive") setView("journal");
     boardSearch.focus();
   }
 });
@@ -1629,7 +1645,7 @@ async function journalBody(text, format, fullCopy) {
   if (typeof CompressionStream !== "function") {
     throw new Error("Для загрузки копий больше 8 МБ требуется браузер с поддержкой сжатия. Обновите браузер или обратитесь к администратору.");
   }
-  note("Сжимаю копию перед отправкой…");
+  archiveNote("Сжимаю копию перед отправкой…");
   const stream = file.stream().pipeThrough(new CompressionStream("gzip"));
   const packed = await new Response(stream).blob();
   if (packed.size > journalUploadLimit) throw new Error("Сжатая копия больше 8 МБ. " + transferHelp);
@@ -1640,7 +1656,7 @@ async function uploadJournal(text, format, backup, session) {
   while (session === sessionGeneration) {
     const body = await journalBody(text, format, Boolean(backup));
     if (session !== sessionGeneration) return;
-    note("Загружаю журнал…");
+    archiveNote("Загружаю журнал…");
     try {
       return await api(backup ? "/api/teacher/restore.json" : `/api/teacher/import?format=${format}`, {
         method: "POST", body, headers: { "Content-Type": body.type },
@@ -1648,11 +1664,11 @@ async function uploadJournal(text, format, backup, session) {
     } catch (error) {
       if (error.status === 413) throw new Error("Сервер отклонил файл из-за размера. " + transferHelp);
       if (!backup || !error.conflicts?.length || session !== sessionGeneration) throw error;
-      note("До выбора новых имён журнал остаётся без изменений.");
+      archiveNote("До выбора новых имён журнал остаётся без изменений.");
       const accepted = await chooseImportNames(backup, error.conflicts);
       if (session !== sessionGeneration) return;
       if (!accepted) {
-        note("Загрузка отменена. Журнал остался без изменений.");
+        archiveNote("Загрузка отменена. Журнал остался без изменений.");
         return;
       }
       text = JSON.stringify(backup);
@@ -1668,7 +1684,7 @@ if (importInput && importOpen) {
     if (!file || importOpen.disabled) return;
     const format = /\.json$/i.test(file.name) ? "json" : "csv";
     if (file.size > fullBackupLimit || (format === "csv" && file.size > journalUploadLimit)) {
-      note(`Файл больше ${format === "csv" ? 8 : 32} МБ. ${transferHelp}`);
+      archiveNote(`Файл больше ${format === "csv" ? 8 : 32} МБ. ${transferHelp}`, true);
       return;
     }
     const session = sessionGeneration;
@@ -1708,14 +1724,14 @@ if (importInput && importOpen) {
       const message = `Добавлено записей — ${result.inserted}. Пропущено — ${result.skipped}.`;
       try {
         await loadSummary();
-        if (session === sessionGeneration) note(message);
+        if (session === sessionGeneration) archiveNote(message);
       } catch {
-        if (session === sessionGeneration) note(message + " Обновите журнал, чтобы увидеть изменения.");
+        if (session === sessionGeneration) archiveNote(message + " Обновите журнал, чтобы увидеть изменения.");
       }
     } catch (error) {
       if (session !== sessionGeneration) return;
-      note(error instanceof SyntaxError ? "Не удалось прочитать JSON. Проверьте файл." :
-        error.message || "Не удалось загрузить журнал.");
+      archiveNote(error instanceof SyntaxError ? "Не удалось прочитать JSON. Проверьте файл." :
+        error.message || "Не удалось загрузить журнал.", true);
     } finally {
       if (session === sessionGeneration) importOpen.disabled = false;
     }
@@ -1760,9 +1776,9 @@ function bindExport(id, path, filename) {
           ? " При загрузке браузер попробует сжать копию до 8 МБ."
           : " " + transferHelp;
       }
-      note(message);
+      archiveNote(message, false, button);
     } catch (error) {
-      note(error.message || "Не удалось скачать файл.");
+      archiveNote(error.message || "Не удалось скачать файл.", true, button);
     }
   });
 }

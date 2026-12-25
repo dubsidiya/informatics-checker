@@ -451,8 +451,17 @@ async function transferJournal(page, source, target) {
   await page.visit(target + "/teacher");
   await login(page);
   await page.js("window.confirm = () => true");
+  await page.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 566, deviceScaleFactor: 1, mobile: true });
+  await page.js('importOpen.scrollIntoView({block:"center"})');
   await upload("incomplete.json");
   await page.until('!importOpen.disabled && importNote.textContent.includes("нет файла контрольной")');
+  await page.until(`importNote.getBoundingClientRect().top >= 0 && importNote.getBoundingClientRect().bottom <= innerHeight
+    && importNote.closest(".archive-row").contains(importOpen) && document.documentElement.scrollWidth <= 320`);
+  assert(await page.js('stats.hidden && document.getElementById("board-filters").hidden'));
+  await page.js('document.getElementById("tab-journal").click()');
+  assert(await page.js('!stats.hidden && boardSearch.offsetWidth && !importNote.offsetWidth'));
+  await page.js('document.getElementById("tab-archive").click()');
+  await page.call("Emulation.clearDeviceMetricsOverride", {});
   await page.js("loadSummary()");
   assert(await page.js('!board.classList.contains("hidden") && summary.total_attempts === 0 && !summary.students.length'));
   console.log("ok  an incomplete control backup is refused without modifying the journal or ending the teacher session");

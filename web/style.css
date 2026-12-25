@@ -716,7 +716,7 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .teacher-drawer-panel .control-review .snippet { margin: 10px 0 2px; max-height: 280px; white-space: pre-wrap; font-weight: 400; }
 .classroom-card ul { margin: 0; padding-left: 18px; }
 .classroom-card li { margin: 4px 0; }
-#import-note { margin: 8px 0 0; }
+#board-note { margin: 8px 0 0; }
 @media (max-width: 900px) {
   .classroom-strip { grid-template-columns: 1fr; }
 }
@@ -1090,7 +1090,23 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .teacher-filters input,
 .teacher-filters select { min-width: 160px; flex: 1 1 160px; }
 .teacher-view.hidden { display: none; }
-.archive-panel .board-tools { margin-top: 12px; }
+.archive-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 32px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.archive-row > div:first-child p { margin: 0; color: var(--muted); font-size: 15px; max-width: 70ch; }
+.archive-row > div:first-child p + p { margin-top: 8px; }
+.archive-row button { min-height: 42px; }
+#import-note { grid-column: 1 / -1; margin: 0; scroll-margin-block: 12px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .archive-row { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 16px; padding-top: 16px; }
+  .archive-row .board-tools > button { flex: 1; }
+}
 .help-card { box-shadow: inset 3px 0 0 var(--bad); }
 .activity-card { grid-column: 1 / -1; }
 .activity-list { list-style: none; margin: 0; padding: 0; }
