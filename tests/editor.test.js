@@ -257,7 +257,7 @@ test("a late site response or offline check cannot reopen a closed classroom", a
   assert.deepEqual(observed, [false, true]);
 });
 
-function draftPage() {
+function draftPage(tabEntries) {
   const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
   const entries = new Map(), requests = [], timers = new Map();
   const nodes = {}, events = {};
@@ -291,6 +291,11 @@ function draftPage() {
     },
   };
   dom.localStorage = ctx.localStorage;
+  if (tabEntries) dom.sessionStorage = {
+    getItem: key => tabEntries.get(key) ?? null,
+    setItem: (key, value) => tabEntries.set(key, value),
+    removeItem: key => tabEntries.delete(key),
+  };
   const state = require("node:vm").runInNewContext(storage + control + `
     token = "example";
     clockOffset = -86400000;
@@ -375,7 +380,7 @@ test("student logout waits for the full control draft before revoking its sessio
   assert.equal(page.requests[0].keepalive, false);
   assert.equal(page.requests[0].body.answers.q, "12");
   assert.equal(page.requests[0].body.token, "example");
-  page.requests[0].reply({ ok: true });
+  page.requests[0].reply({ ok: true, state: "saved", expired: false });
   assert.equal((await save).ok, true);
 });
 
@@ -406,12 +411,12 @@ test("typing does not postpone autosaves and an old acknowledgement cannot clear
   assert.equal(page.requests[0].body.answers.q, "49");
   assert.ok(page.requests[0].body.savedAt < Date.now() - 86000000);
   page.edit("50");
-  page.requests[0].reply({ ok: true });
+  page.requests[0].reply({ ok: true, state: "saved", expired: false });
   await first;
   assert.doesNotMatch(page.status.textContent, /сохранён/);
   const second = page.sendProgress();
   assert.equal(page.requests[1].body.answers.q, "50");
-  page.requests[1].reply({ ok: true });
+  page.requests[1].reply({ ok: true, state: "saved", expired: false });
   await second;
   assert.match(page.status.textContent, /сохранён/);
   page.events.pagehide();
@@ -430,11 +435,49 @@ test("autosave retries the same draft after disconnection and works without loca
   assert.deepEqual([...page.timers.values()], [10000]);
   const retry = page.events.online();
   assert.deepEqual(page.requests[1].body, page.requests[0].body);
-  page.requests[1].reply({ ok: true });
+  page.requests[1].reply({ ok: true, state: "saved", expired: false });
   await retry;
   assert.equal(page.retry.hidden, true);
   assert.equal(page.timers.size, 0);
   assert.match(page.status.textContent, /сохранён/);
+});
+
+test("a control tab preserves its backup until the current edit has a complete acknowledgement", async () => {
+  const entries = new Map();
+  const key = "control-progress:example";
+  const page = draftPage(entries);
+  page.ctx.localStorage.setItem = () => { throw Error("full"); };
+  page.edit("543");
+  const earlier = page.sendProgress();
+  page.edit("987");
+  page.requests[0].reply({ ok: true, state: "saved", expired: false });
+  await earlier;
+  assert.equal(JSON.parse(entries.get(key)).answers.q, "987");
+  const partial = page.sendProgress();
+  page.requests[1].reply({ ok: true });
+  await partial;
+  assert.match(page.status.textContent, /только в этой вкладке/);
+  const next = draftPage(entries);
+  assert.equal(next.pickProgress({ savedAt: 123 }).answers.q, "987");
+  const confirmed = next.sendProgress();
+  next.requests[0].reply({ ok: true, state: "saved", expired: false });
+  await confirmed;
+  assert.equal(entries.has(key), false);
+  assert.match(next.status.textContent, /Черновик сохранён/);
+});
+
+test("a control tab backup never supplants newer shared or server work", () => {
+  const key = "control-progress:example";
+  const copy = (q, savedAt) => JSON.stringify({ answers: { q }, savedAt });
+  const entries = new Map([[key, copy("mine", 142)]]);
+  const page = draftPage(entries);
+  page.entries.set(key, copy("shared", 205));
+  assert.equal(page.pickProgress({ savedAt: 183 }).answers.q, "shared");
+  assert.equal(draftPage(entries).pickProgress({ answers: { q: "server" }, savedAt: 318 }).answers.q, "server");
+  entries.set(key, copy("future", Date.now() + 86400000));
+  assert.equal(page.pickProgress({ savedAt: 183 }).answers.q, "shared");
+  entries.set(key, "{");
+  assert.equal(page.pickProgress({ savedAt: 183 }).answers.q, "shared");
 });
 
 test("restored local edits keep their timestamp and a stale save stops retrying", async () => {

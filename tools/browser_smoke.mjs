@@ -775,6 +775,75 @@ async function checkDraftOwnership(send, site) {
   console.log("ok  pending draft separated across account changes and resolved after returning to the owner");
 }
 
+async function checkEmergencyPaper(send) {
+  const site = await startServer("tab-backup");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const tab = await openTab(send, profile);
+  await tab.call("Page.enable");
+  const script = await tab.call("Page.addScriptToEvaluateOnNewDocument", {source:`
+    const nativeWrite = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (this === localStorage && key.startsWith("control-")) throw Error("local quota");
+      nativeWrite.call(this, key, value);
+    };
+    const network = fetch;
+    window.fetch = (url, opts) => url === "/api/control/progress"
+      ? Promise.reject(Error("offline")) : network(url, opts);
+  `});
+  await tab.visit(site + "/control");
+  const signIn = async (name, create) => {
+    await tab.until("!studentAccount.loggedIn() && !tokenKey");
+    await tab.js('document.getElementById("account-open").click()');
+    if (create) await tab.js('document.getElementById("account-switch").click()');
+    await tab.js(`
+      document.getElementById("student").value = ${JSON.stringify(name)};
+      document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-student";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await tab.until("tokenKey && !els.start.disabled");
+  };
+  const signOut = async () => {
+    await tab.js('document.getElementById("account-logout").click()');
+    await tab.until('!studentAccount.closing() && !studentAccount.loggedIn() && !tokenKey');
+  };
+  await signIn("Вариант А", true);
+  await tab.js("els.start.click()");
+  await tab.until("examLive() && tasks.length === 10");
+  await tab.js(`
+    editor.setValue("print(852644)");
+    els.stdin.value = "831549";
+    els.stdin.dispatchEvent(new Event("input"));
+    const field = els.taskView.querySelector("input[name]");
+    field.value = "462915";
+    field.dispatchEvent(new Event("input", { bubbles:true }));
+    sendProgress();
+  `);
+  await tab.until('!els.retrySave.hidden');
+  assert(await tab.js('!localStorage.getItem(tokenKey) && !localStorage.getItem(progressStorageKey())'));
+  assert(await tab.js('els.draftStatus.textContent.includes("вкладке")'));
+  const original = await tab.js("token");
+  await signOut();
+  await signIn("Вариант Б", true);
+  assert(await tab.js('!token && !storedToken() && !document.body.innerText.includes("852644")'));
+  await tab.js("els.start.click()");
+  await tab.until("examLive() && tasks.length === 10");
+  assert.notEqual(await tab.js("token"), original);
+  assert(await tab.js('!editor.getValue().includes("852644") && !els.stdin.value && !els.taskView.querySelector("input[name]").value'));
+  await signOut();
+  await tab.call("Page.removeScriptToEvaluateOnNewDocument", {identifier:script.identifier});
+  await signIn("Вариант А", false);
+  await tab.until("examLive() && tasks.length === 10");
+  const restored = 'editor.getValue()==="print(852644)" && els.stdin.value==="831549" && els.taskView.querySelector("input[name]").value==="462915"';
+  assert.equal(await tab.js("token"), original);
+  assert(await tab.js(restored));
+  await tab.until('!pendingProgress && els.draftStatus.textContent.includes("Черновик сохранён")');
+  assert(await tab.js('!sessionStorage.getItem(tokenKey) && !sessionStorage.getItem(progressStorageKey())'));
+  await tab.reload();
+  await tab.until('examLive() && ' + restored);
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+  console.log("ok  same-tab paper recovery across two pupils while shared storage and autosave fail together");
+}
+
 async function checkPeerLogout(send, useChannel) {
   const site = await startServer(useChannel ? "peer" : "peer-storage");
   const profile = (await send("Target.createBrowserContext")).browserContextId;
@@ -1764,6 +1833,7 @@ async function run() {
   await checkUnconfirmedSignIn(send);
   await checkPeerLogout(send, true);
   await checkPeerLogout(send, false);
+  await checkEmergencyPaper(send);
   await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);

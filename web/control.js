@@ -101,7 +101,7 @@ function loadDrafts() {
 }
 
 function storedToken() {
-  return localCache.getItem(tokenKey) || "";
+  return sessionCache.getItem(tokenKey) || localCache.getItem(tokenKey) || "";
 }
 
 function loadAnswers() {
@@ -117,7 +117,7 @@ let progressTimer = null;
 let pendingProgress = null;
 let sendingProgress = null;
 let lastEditAt = 0;
-let savedLocally = false;
+let draftLocation = "";
 let gradeUnconfirmed = false;
 let fieldCheck = null;
 
@@ -132,19 +132,46 @@ function resetProgress() {
   clearTimeout(progressTimer);
   progressTimer = pendingProgress = sendingProgress = null;
   lastEditAt = 0;
-  savedLocally = false;
+  draftLocation = "";
   gradeUnconfirmed = false;
   draftStatus("");
 }
 
-function loadProgressBlob() {
+function readProgress(cache) {
   try {
-    const stored = JSON.parse(localCache.getItem(progressStorageKey()) || "null");
-    if (stored && typeof stored === "object") return stored;
-  } catch (error) {
-    /* keep the empty draft */
+    const stored = JSON.parse(cache.getItem(progressStorageKey()) || "null");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) return stored;
+  } catch { /* The other store may still have the paper. */ }
+  return null;
+}
+
+function loadProgressBlob() {
+  const shared = readProgress(localCache);
+  const tab = readProgress(sessionCache);
+  const validTime = draft => {
+    const time = Number(draft?.savedAt);
+    return time > 0 && time <= Date.now() + clockOffset + 60000 ? time : 0;
+  };
+  if (tab && (!shared || validTime(tab) > validTime(shared))) return { progress: tab, location: "tab" };
+  const progress = shared || { answers: loadAnswers(), drafts: loadDrafts(), current: 0, savedAt: 0 };
+  return { progress, location: "browser" };
+}
+
+function saveLocalProgress(progress) {
+  const key = progressStorageKey();
+  const value = JSON.stringify(progress);
+  if (localCache.setItem(key, value)) {
+    sessionCache.removeItem(key);
+    return "browser";
   }
-  return { answers: loadAnswers(), drafts: loadDrafts(), current: 0, savedAt: 0 };
+  return sessionCache.setItem(key, value) ? "tab" : "";
+}
+
+function warnUnsaved() {
+  const message = draftLocation === "browser" ? "Копия только в этом браузере. Повторю отправку."
+    : draftLocation === "tab" ? "Копия только в этой вкладке. Не закрывай её до сохранения на сервере."
+    : "Не удалось сохранить. Не закрывай вкладку.";
+  draftStatus(message, true, true);
 }
 
 function readAnswerFields() {
@@ -197,8 +224,9 @@ async function sendProgress(keepalive = false) {
     const response = await postProgress(progress, keepalive);
     const data = await response.json();
     if (pendingProgress !== progress || locked || finished) return;
-    if (response.ok && data.ok === true) {
+    if (response.ok && data.ok === true && data.state === "saved" && data.expired === false) {
       pendingProgress = null;
+      sessionCache.removeItem(progressStorageKey());
       if (gradeUnconfirmed) draftStatus("Черновик сохранён. Чтобы сдать работу, повтори отправку.", true);
       else draftStatus("Черновик сохранён");
     } else if (data.expired) {
@@ -222,8 +250,7 @@ async function sendProgress(keepalive = false) {
     }
   } catch {
     if (pendingProgress !== progress || locked || finished) return;
-    draftStatus(savedLocally ? "Копия только в этом браузере. Повторю отправку."
-      : "Не удалось сохранить. Не закрывай вкладку.", true, true);
+    warnUnsaved();
     scheduleProgress(10000);
   } finally {
     if (sendingProgress === progress) sendingProgress = null;
@@ -235,9 +262,9 @@ function persistProgress() {
   clearFieldCheck();
   lastEditAt = Math.max(lastEditAt + 1, Math.floor(Date.now() + clockOffset));
   pendingProgress = snapshotProgress();
-  savedLocally = localCache.setItem(progressStorageKey(), JSON.stringify(pendingProgress));
+  draftLocation = saveLocalProgress(pendingProgress);
   if (els.retrySave.hidden) draftStatus("Сохраняю…");
-  else if (!savedLocally) draftStatus("Не удалось сохранить. Не закрывай вкладку.", true, true);
+  else warnUnsaved();
   scheduleProgress(2000);
 }
 
@@ -249,7 +276,7 @@ els.retrySave.addEventListener("click", () => sendProgress());
 window.addEventListener("online", () => gradeUnconfirmed && locked ? submitGrade() : sendProgress());
 
 function pickProgress(remote) {
-  const local = loadProgressBlob();
+  const { progress: local, location } = loadProgressBlob();
   const remoteAt = remote && Number(remote.savedAt) || 0;
   let localAt = Number(local.savedAt) || 0;
   const serverNow = Date.now() + clockOffset;
@@ -257,7 +284,7 @@ function pickProgress(remote) {
   lastEditAt = Math.max(remoteAt, Math.min(localAt, serverNow));
   if (localAt > remoteAt) {
     pendingProgress = { ...local, answers: { ...local.answers }, drafts: { ...local.drafts }, savedAt: lastEditAt };
-    savedLocally = true;
+    draftLocation = location;
     draftStatus("Отправляю черновик из браузера…");
     scheduleProgress(2000);
     return local;
@@ -679,7 +706,7 @@ function showVariant(data) {
   // A late submission or another tab can leave a different program in this browser.
   // Capture it before resetting the editor. Only the server copy gets the marks.
   const differences = data.finished
-    ? draftDifferences(tasks, (same && pendingProgress) || loadProgressBlob(), data.progress)
+    ? draftDifferences(tasks, (same && pendingProgress) || loadProgressBlob().progress, data.progress)
     : [];
   els.localDraftLink.hidden = true;
   if (!same || data.finished) {
@@ -692,7 +719,8 @@ function showVariant(data) {
     finished = false;
     locked = false;
   }
-  localCache.setItem(tokenKey, token);
+  if (localCache.setItem(tokenKey, token)) sessionCache.removeItem(tokenKey);
+  else sessionCache.setItem(tokenKey, token);
   assessmentChannel?.postMessage(window.studentAccount.session().student_id);
   els.paper.classList.remove("hidden");
   document.body.classList.add("paper-open");
@@ -759,7 +787,11 @@ async function loadVariant(fresh, restart) {
     const data = await response.json().catch(() => ({}));
     if (allowLeave) return;
     if (!response.ok) {
-      if (!fresh && response.status === 400 && data?.detail && storedToken() === body.token) localCache.removeItem(tokenKey);
+      if (!fresh && response.status === 400 && data?.detail) {
+        for (const cache of [sessionCache, localCache]) {
+          if (cache.getItem(tokenKey) === body.token) cache.removeItem(tokenKey);
+        }
+      }
       setStatus(data?.detail || "Не удалось открыть вариант. Повтори попытку.");
       return;
     }
