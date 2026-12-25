@@ -24,6 +24,66 @@ SCHOOL_IP = "95.165.20.20"
 
 
 class ConcurrencyTests(unittest.TestCase):
+    def test_completed_response_can_finish_cleanup_without_losing_the_next_request(self):
+        from http.server import BaseHTTPRequestHandler
+        from app import BoundedThreadingHTTPServer
+
+        next_arrived = threading.Event()
+        holding = threading.Event()
+        release = threading.Event()
+
+        class TestServer(BoundedThreadingHTTPServer):
+            def process_request(self, request, client_address):
+                if holding.is_set():
+                    next_arrived.set()
+                super().process_request(request, client_address)
+
+        class Endpoint(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                if self.path != "/fast":
+                    holding.set()
+                self.wfile.write(b"ok")
+                if self.path == "/finishing":
+                    # The next request arrives while the first worker logs
+                    # the response it has already fully sent to the pupil.
+                    next_arrived.wait(2)
+                    time.sleep(0.005)
+                    holding.clear()
+                elif self.path == "/busy":
+                    release.wait(3)
+
+        def get(path):
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+            try:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                response.read()
+                return response.status
+            finally:
+                conn.close()
+
+        with TestServer(("127.0.0.1", 0), Endpoint, thread_limit=1) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            try:
+                self.assertEqual(get("/finishing"), 200)
+                self.assertEqual(get("/fast"), 200)
+                self.assertEqual(get("/busy"), 200)
+                self.assertEqual(get("/fast"), 503)
+                release.set()
+                self.assertEqual(get("/fast"), 200)
+            finally:
+                release.set()
+                next_arrived.set()
+                server.shutdown()
+                thread.join(2)
+
     def test_simultaneous_first_checks_share_one_gate(self):
         import app
 

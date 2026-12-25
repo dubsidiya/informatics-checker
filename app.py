@@ -195,9 +195,13 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         self._sema = threading.BoundedSemaphore(thread_limit)
 
     def process_request(self, request, client_address):
-        if not self._sema.acquire(blocking=False):
+        # A browser can request the next card as soon as it has the complete
+        # response, while the last worker is still logging it. Let one
+        # accepted socket wait briefly. Do not start extra threads.
+        if not self._sema.acquire(timeout=0.05):
             try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nRetry-After: 1\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n")
             except OSError:
                 pass
             try:
@@ -222,8 +226,10 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         except Exception:
             self.handle_error(request, client_address)
         finally:
-            self.shutdown_request(request)
-            self._sema.release()
+            try:
+                self.shutdown_request(request)
+            finally:
+                self._sema.release()
 
 
 class Handler(SimpleHTTPRequestHandler):
