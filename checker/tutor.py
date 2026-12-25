@@ -15,6 +15,7 @@ from checker.coach import add_coach_turn
 from checker.ege_hints import diagnose_ege
 from checker.facts import extract_facts
 from checker.llm import complete as llm_complete
+from checker.mentor_safety import exposes_answer, safe_hint
 from checker.models import GradeResult, Hint, Problem, TestResult
 from checker.solutions import solution_source
 from checker.store import failed_attempt_count, get_attempt, latest_attempt
@@ -154,7 +155,7 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     review = _done_review(latest, session["student_id"])
     context = _gather_context(problem, code, selection, latest, review, question, action)
     fallback = local_reply(problem, context, level)
-    fallback = sanitize_reply(fallback, problem, context) or fallback
+    fallback = sanitize_reply(fallback, problem, context) or safe_hint(problem)
     from checker.tutor_live import start_live_ask, webhook_configured
 
     guided = problem.guide and action in {"start", "read", "idea", "hint"}
@@ -180,7 +181,6 @@ def ask_tutor(session: dict, problem: Problem, payload: dict) -> dict[str, Any]:
     if cleaned:
         reply = cleaned
         source = "llm"
-    reply = sanitize_reply(reply, problem, context) or fallback
     return {
         "ok": True,
         "state": "done",
@@ -261,19 +261,14 @@ def sanitize_reply(text: str, problem: Problem, context: dict[str, Any] | None =
     raw = (text or "").strip()
     if not raw:
         return ""
-    source = solution_source(problem.id) or ""
-    if source and (_compact(source) in _compact(raw) or source.strip() in raw):
+    if exposes_answer(raw, problem):
         return ""
     cleaned = _limit_fenced_code(raw)
     hidden = _hidden_answers(context or {})
     for secret in hidden:
         if secret and secret in cleaned:
             cleaned = cleaned.replace(secret, "скрытый ответ")
-    if source and _too_close_to_solution(cleaned, source):
-        return ""
-    if source and _too_close_to_solution(raw, source):
-        return ""
-    if source and (_compact(source) in _compact(cleaned)):
+    if cleaned != raw and exposes_answer(cleaned, problem):
         return ""
     return _clip(cleaned, MAX_REPLY)
 
@@ -606,16 +601,6 @@ def _strip_solution_leak(text: str, source: str) -> str:
         if len(piece) >= 8 and piece in cleaned:
             cleaned = cleaned.replace(piece, "…")
     return cleaned
-
-
-def _too_close_to_solution(text: str, source: str) -> bool:
-    src_lines = [line.strip() for line in source.splitlines() if line.strip() and not line.strip().startswith("#")]
-    if not src_lines:
-        return False
-    hits = sum(1 for line in src_lines if len(line) >= 8 and line in text)
-    if len(src_lines) <= 3:
-        return hits >= len(src_lines)
-    return hits >= max(3, len(src_lines) // 2)
 
 
 def _limit_fenced_code(text: str) -> str:

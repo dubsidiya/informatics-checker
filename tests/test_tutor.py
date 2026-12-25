@@ -975,6 +975,25 @@ class TutorLiveAnsTests(unittest.TestCase):
         self.assertEqual(timed.get("source"), "local")
         self.assertTrue(timed.get("reply"))
 
+    def test_hidden_answer_in_callback_falls_back_to_help_for_this_problem(self):
+        cookie, csrf = self._student("Tutor Private Output")
+        problem = get_problem("ege7-177")
+        value = next(t.stdout.strip() for t in problem.tests if t.hidden)
+        status, _, asked = self._request("POST", "/api/tutor/ask",
+                                         {"problem_id": problem.id, "action": "why_fail", "code": "print(2)"},
+                                         cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        self._wait_hooks(1)
+        request_id = asked["request_id"]
+        status, _, _ = self._request("POST", "/api/ans/tutor-reply",
+                                     {"request_id": request_id, "reply": f"Ответ: {value}"},
+                                     headers={"Authorization": "Bearer tutor-token"})
+        self.assertEqual(status, 200)
+        _, _, data = self._request("GET", f"/api/tutor/status/{request_id}", cookie=cookie)
+        self.assertEqual(data["source"], "local")
+        self.assertTrue(data["reply"])
+        self.assertNotIn(f"Ответ: {value}", data["reply"])
+
     def test_live_ask_stays_preset_only_and_blocked_in_control(self):
         cookie, csrf = self._student("Tutor Live Guard")
         status, _, denied = self._request(

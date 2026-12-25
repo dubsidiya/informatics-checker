@@ -21,6 +21,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from checker.mentor_safety import exposes_answer, safe_hint
+from checker.problems import get_problem
 from checker.store import _LOCK, _connect, init_store
 
 MAX_REVIEW = 6000
@@ -247,6 +249,15 @@ def strip_self_check(review: str) -> str:
 
 
 
+def _safe_review(problem_id: str, text: str) -> str:
+    try:
+        problem = get_problem(problem_id)
+    except KeyError:
+        return ""
+    cleaned = strip_self_check(text)[:MAX_REVIEW]
+    return safe_hint(problem) if exposes_answer(cleaned, problem) else cleaned
+
+
 def find_cached_review(problem_id: str, code: str) -> str | None:
     """Reuse a finished review for the same problem and normalised code."""
     ensure_table()
@@ -271,7 +282,7 @@ def find_cached_review(problem_id: str, code: str) -> str | None:
         ).fetchall()
     for row in rows:
         if normalize_code(str(row[0] or "")) == norm:
-            cached = strip_self_check(str(row[1] or ""))
+            cached = _safe_review(problem_id, str(row[1] or ""))
             return cached or None
     return None
 
@@ -377,18 +388,17 @@ def save_review(payload: object) -> tuple[int, dict]:
         return 400, {"detail": "Некорректный запрос"}
     attempt_id = payload.get("attempt_id")
     review = payload.get("review")
-    if not isinstance(attempt_id, int) or not isinstance(review, str) or not review.strip():
-        return 400, {"detail": "Некорректный запрос"}
-    # Очищаем вопрос самопроверки и для разбора, который присылает ans.
-    review = strip_self_check(review)[:MAX_REVIEW]
-    if not review.strip():
+    if type(attempt_id) is not int or not 0 < attempt_id < 2**63 or not isinstance(review, str) or not review.strip():
         return 400, {"detail": "Некорректный запрос"}
     ensure_table()
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT attempt_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)).fetchone()
+        row = conn.execute("SELECT problem_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)).fetchone()
         if row is None:
             return 404, {"detail": "Попытка не найдена"}
+        review = _safe_review(row[0], review)
+        if not review:
+            return 404, {"detail": "Задача не найдена"}
         conn.execute(
             "UPDATE ans_reviews SET review = ?, state = 'done', updated = ? WHERE attempt_id = ?",
             (review, time.time(), attempt_id),
@@ -402,10 +412,11 @@ def read_review(attempt_id: int, student_id: str) -> dict:
     with _LOCK:
         conn = _connect()
         row = conn.execute(
-            "SELECT state, review, student_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)
+            "SELECT state, review, student_id, problem_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)
         ).fetchone()
     if row is None or str(row[2]) != str(student_id or ""):
         return {"state": "none"}
     if row[0] == "done" and row[1]:
-        return {"state": "done", "review": strip_self_check(str(row[1]))}
+        review = _safe_review(row[3], str(row[1]))
+        return {"state": "done", "review": review} if review else {"state": "none"}
     return {"state": row[0]}

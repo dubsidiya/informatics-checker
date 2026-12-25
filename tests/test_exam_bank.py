@@ -84,6 +84,22 @@ class ExamBankTests(unittest.TestCase):
                 self.assertTrue(solution["annotated_code"])
                 self.assertTrue(all(line["purpose"] for line in solution["annotated_code"]))
 
+    def test_tutor_rejects_explicit_answers_but_keeps_useful_numbers(self):
+        for pid in exam_bank():
+            with self.subTest(pid=pid):
+                p = get_problem(pid)
+                public = {" ".join(t.stdout.split()) for t in p.examples}
+                public.update(" ".join(t.stdout.split()) for t in p.tests if not t.hidden)
+                for case in p.tests:
+                    value = " ".join(case.stdout.split())
+                    if not case.hidden or not value or value in public:
+                        continue
+                    for reply in (value, f"Итоговый ответ: **{value}**.", f"print({value})"):
+                        self.assertFalse(sanitize_reply(reply, p))
+                    if value.isdigit():
+                        hint = f"Проверь границу цикла около {value} и сравни два соседних случая."
+                        self.assertEqual(sanitize_reply(hint, p), hint)
+
     def test_hidden_mismatch_keeps_the_current_task_and_protects_the_answer(self):
         source = "print(0)"
         for pid in exam_bank():

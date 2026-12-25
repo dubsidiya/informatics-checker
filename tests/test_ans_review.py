@@ -92,6 +92,23 @@ class SaveReviewStripsTests(unittest.TestCase):
         self.assertIn("минус", got["review"])
         self.assertFalse(got["review"].rstrip().endswith("?"))
 
+    def test_new_and_existing_reviews_never_return_the_reference_or_explicit_answer(self):
+        from checker.problems import get_problem
+        from checker.solutions import solution_source
+
+        problem = get_problem("ege7-177")
+        value = next(t.stdout.strip() for t in problem.tests if t.hidden)
+        with self.ans._LOCK, self.ans._connect() as conn:
+            conn.execute("UPDATE ans_reviews SET problem_id=?, state='done', review=? WHERE attempt_id=42",
+                         (problem.id, solution_source(problem.id)))
+        self.assertEqual(self.ans.read_review(42, "stu-1")["review"], problem.guide.start)
+        status, _ = self.ans.save_review({"attempt_id": 42, "review": f"Ответ: **{value}**"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.ans.read_review(42, "stu-1")["review"], problem.guide.start)
+        self.assertEqual(self.ans.read_review(42, "stu-2"), {"state": "none"})
+        for invalid in (True, 2**63):
+            self.assertEqual(self.ans.save_review({"attempt_id": invalid, "review": "Текст"})[0], 400)
+
     def test_read_review_strips_already_stored(self):
         # Simulate an old row that still has a self-check question.
         with self.ans._LOCK:

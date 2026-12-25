@@ -11,7 +11,9 @@ from typing import Any
 
 from checker.ans_review import _env
 from checker.config import get_config
+from checker.mentor_safety import exposes_answer, safe_hint
 from checker.models import Problem
+from checker.problems import get_problem
 from checker.store import (
     complete_tutor_request,
     create_tutor_request,
@@ -151,15 +153,13 @@ def save_tutor_reply(payload: object) -> tuple[int, dict]:
         return 400, {"detail": "Некорректный запрос"}
     request_id = payload.get("request_id")
     reply = payload.get("reply")
-    if not isinstance(request_id, int) or isinstance(request_id, bool) or not isinstance(reply, str):
+    if type(request_id) is not int or not 0 < request_id < 2**63 or not isinstance(reply, str):
         return 400, {"detail": "Некорректный запрос"}
     row = get_tutor_request_by_id(request_id)
     if row is None:
         return 404, {"detail": "Запрос не найден"}
     if row.get("state") == "done":
         return 200, {"ok": True}
-    from checker.problems import get_problem
-
     try:
         problem = get_problem(str(row.get("problem_id") or ""))
     except KeyError:
@@ -183,12 +183,22 @@ def read_tutor_request(request_id: int, student_id: str) -> dict[str, Any] | Non
             return None
     sees = row.get("sees") or []
     level = int(row.get("hint_level") or 1)
+    reply = row.get("reply") or ""
+    source = row.get("source") or ""
+    # Pending requests and stored replies can predate today's filter.
+    if reply:
+        try:
+            problem = get_problem(row["problem_id"])
+        except KeyError:
+            return None
+        if exposes_answer(reply, problem):
+            reply, source = safe_hint(problem), "local"
     return {
         "ok": True,
         "state": row.get("state") or "pending",
         "request_id": int(row["id"]),
-        "reply": row.get("reply") or "",
-        "source": row.get("source") or "",
+        "reply": reply,
+        "source": source,
         "hint_level": level,
         "hint_title": hint_title(level),
         "anti_spoiler": ANTI_SPOILER,
