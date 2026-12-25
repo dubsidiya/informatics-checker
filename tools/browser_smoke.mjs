@@ -105,6 +105,46 @@ async function openTab(send) {
   return { call, js, until, visit };
 }
 
+async function checkConsole(page, site) {
+  await page.visit(site + "/playground");
+  await page.js('window.findEl = s => document.querySelector(s); window.realFetch = fetch');
+  // Delay a completed response to emulate a reply already in flight on stop.
+  await page.js('window.fetch = async (...args) => {const r = await realFetch(...args); if (args[0]==="/api/playground") await new Promise(resolve => window.resumeOld = resolve); return r}; code.setValue("print(input())"); stdin.value="one"; run.click()');
+  await page.until('typeof resumeOld === "function"');
+  await page.js('window.fetch = realFetch; stdin.value="two"; stdin.dispatchEvent(new Event("input"));');
+  assert(await page.js('output.textContent.includes("изменились") && !run.disabled'));
+  await page.js("run.click()");
+  await page.until('output.textContent.trim() === "two"');
+  await page.js('resumeOld()');
+  await pause(150);
+  assert.equal(await page.js('output.textContent.trim()'), "two");
+  await page.js('code.setValue("while True:\\n    pass"); findEl("[data-action=expand]").click(); run.click()');
+  await page.until('!findEl(".ide-console #stop-run").hidden && timer.textContent.includes("0.")');
+  await pause(280);
+  await page.js('findEl("#stop-run").click()');
+  assert(await page.js('output.textContent.includes("остановлен") && !run.disabled'));
+  await page.js('code.exitFull(); code.setValue("print(63)"); run.click()');
+  await page.until('output.textContent.trim() === "63"');
+  console.log("ok  delayed result, full screen stop, next run");
+  await page.js('code.setValue("def f(x):\\n    return x * 2\\nn = 7\\nv = f(n)\\nprint(v)"); code.setCursor(3, 0); code.focus();');
+  const press = (key, mods = 0) => page.call("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, modifiers: mods });
+  await press("F8", 2);
+  assert(await page.js('!!findEl(".dbg-dot")'));
+  await press("F9", 8);
+  await page.until('findEl(".dbg-status").textContent.includes("стр. 4") && !findEl(".dbg-step").disabled');
+  await page.js('findEl(".dbg-step").click()');
+  await page.until('findEl(".dbg-stack").textContent.includes("f()") && !findEl(".dbg-out").disabled');
+  await page.js('findEl(".dbg-watch input").value = "x + 1"; findEl(".dbg-watch").requestSubmit()');
+  await page.until('[...document.querySelectorAll(".dbg-value")].some(row=>row.querySelector("b").textContent === "x + 1" && row.querySelector("code").textContent === "8")');
+  await page.js('findEl(".dbg-out").click()');
+  await page.until('findEl(".dbg-list").textContent.includes("Возвращено") && findEl(".dbg-list").textContent.includes("14")');
+  await page.js('findEl(".dbg-continue").click()');
+  await page.until('findEl(".dbg-terminal pre").textContent.trim()==="14"');
+  await page.js('stdin.value="three"; stdin.dispatchEvent(new Event("input"))');
+  assert(await page.js('findEl(".dbg").hidden && !findEl(".dbg-terminal pre").textContent'));
+  console.log("ok  breakpoint, step in, watch, step out, finish and changed input");
+}
+
 async function handIn(page, site) {
   await page.visit(site + "/control");
   await page.js(`
@@ -116,6 +156,15 @@ async function handIn(page, site) {
   await page.until("tokenKey && !els.start.disabled");
   await page.js("els.start.click()");
   await page.until("examLive() && tasks.length === 10");
+  await page.js('editor.setValue("print(74)"); els.run.click()');
+  await page.until('els.output.textContent.trim() === "74"');
+  await page.js('els.stdin.value = "42"; els.stdin.dispatchEvent(new Event("input"));');
+  assert(await page.js('els.output.textContent.includes("изменились")'));
+  await page.js('editor.setValue("while True:\\n    pass"); els.run.click()');
+  await page.until('!els.stop.hidden');
+  await page.js('els.next.click()');
+  assert(await page.js('current === 1 && els.stop.hidden && !els.run.disabled'));
+  await page.js('els.prev.click()');
   await page.js(`
     window.realFetch = fetch;
     window.fetch = (url, opts) => url === "/api/control/progress" ? Promise.reject(Error("offline")) : realFetch(url, opts);
@@ -256,6 +305,7 @@ async function run() {
   const target = await startServer("target");
   const send = launchChrome();
   const first = await openTab(send);
+  await checkConsole(first, source);
   await handIn(first, source);
   const second = await openTab(send);
   await protectDrafts(first, second, source);

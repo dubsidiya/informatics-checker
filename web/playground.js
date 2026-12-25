@@ -41,56 +41,6 @@ async function readUpload() {
 }
 
 const timer = document.getElementById("timer");
-let timerHandle = null;
-
-function startTimer() {
-  const started = performance.now();
-  timer.textContent = "Время: 0.0 с";
-  timerHandle = setInterval(() => {
-    timer.textContent = `Время: ${((performance.now() - started) / 1000).toFixed(1)} с`;
-  }, 100);
-}
-
-function stopTimer(elapsedMs) {
-  clearInterval(timerHandle);
-  timerHandle = null;
-  timer.textContent = Number.isFinite(elapsedMs)
-    ? `Время: ${(elapsedMs / 1000).toFixed(3)} с`
-    : "Время: —";
-}
-run.addEventListener("click", async () => {
-  if (run.disabled) return;
-  run.disabled = true;
-  const source = code.getValue();
-  startTimer();
-  output.textContent = "Запускаю…";
-  try {
-    const uploaded = await readUpload();
-    const response = await fetch("/api/playground", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: source, stdin: stdin.value, ...uploaded }),
-    });
-    const data = await response.json();
-    if (code.getValue() === source) code.showRunResult(data);
-    if (!response.ok || data.ok === false) {
-      output.textContent = data.detail || "Не удалось запустить программу.";
-      return;
-    }
-    const parts = [];
-    if (data.stdout) parts.push(data.stdout);
-    if (data.stderr) parts.push(data.stderr);
-    if (data.detail) parts.push(data.detail);
-    if (data.status === "timeout" && !data.detail) {
-      parts.push("Программа остановлена по ограничению времени.");
-    }
-    if (data.translation) parts.push(data.translation);
-    output.textContent = parts.join("\n") || "Программа завершилась без вывода.";
-    stopTimer(data.elapsed_ms);
-  } catch (error) {
-    output.textContent = error.message || "Не удалось связаться с сервером.";
-  } finally {
-    if (timerHandle) stopTimer();
-    run.disabled = false;
-  }
+PythonEditor.bindRunner(code, {
+  stdin, upload, run, output, timer, stop: document.getElementById("stop-run"), readFile: readUpload,
 });

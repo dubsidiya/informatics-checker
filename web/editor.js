@@ -278,7 +278,7 @@ function buildPanel(textarea) {
     ["Alt + Enter", "Применить предложенную правку"], ["F11 / Esc", "На весь экран / вернуться"],
     ["Shift + F9", "Запустить отладку"], ["Ctrl + F8", "Точка останова"],
     ["F8 / F7", "Шаг / Войти в функцию"], ["Shift + F8", "Выйти из функции"],
-    ["F9 / Alt + F9", "Продолжить / До курсора"], ["Ctrl + F2", "Остановить отладку"],
+    ["F9 / Alt + F9", "Продолжить / До курсора"], ["Ctrl + F2", "Остановить программу"],
     ["Esc, затем Tab", "Выйти из поля кода"],
   ];
   shell.innerHTML = `
@@ -583,6 +583,12 @@ function bindAnalysis(cm, shell, files, settings) {
       showError(0);
     });
   }
+  cm.clearRunResult = () => {
+    if (!serverResult) return;
+    serverResult = null;
+    clearTimeout(lintTimer);
+    lint();
+  };
   cm.showRunResult = data => {
     const line = data.syntax?.line || data.line || (data.explanation?.kind === "runtime" && data.explanation.line);
     const reason = data.syntax?.explanation || data.translation || data.detail || data.explanation?.headline || data.message;
@@ -738,6 +744,7 @@ function bindDisplay(cm, shell, settings, find) {
       move("clock", bar);
       move("timer", bar);
       move("run", bar);
+      move("stop-run", bar);
       move("stdin", input);
       move("output", output);
     } else if (!enabled) {
@@ -876,5 +883,112 @@ function create(textarea, { files, debugInput }) {
   return cm;
 }
 
-return { create };
+// The console always belongs to one exact run of the current draft. A
+// discarded file read or a late HTTP reply must not paint the next task.
+function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, canRun, beforeRun }) {
+  const empty = output.textContent;
+  let active = null;
+  let hasOutput = false;
+
+  function sync() {
+    run.hidden = !!active;
+    run.disabled = !!active || !!cm.getOption("readOnly") || (canRun && !canRun());
+    stop.hidden = !active;
+  }
+  function finish(text, elapsedMs) {
+    if (active) {
+      clearInterval(active.tick);
+      clearTimeout(active.timeout);
+      active = null;
+    }
+    const focused = document.activeElement === stop;
+    output.textContent = text;
+    timer.textContent = Number.isFinite(elapsedMs)
+      ? `Время: ${(elapsedMs / 1000).toFixed(3)} с` : "Время: —";
+    sync();
+    if (focused && !run.disabled) run.focus({ preventScroll: true });
+  }
+  function reset(text = empty) {
+    active?.controller.abort();
+    hasOutput = false;
+    finish(text);
+  }
+  function changed(inputChanged) {
+    const debugClosed = inputChanged && cm.debugger?.invalidateInput();
+    if (inputChanged) cm.clearRunResult();
+    if (active || hasOutput || debugClosed) {
+      reset("Код или ввод изменились. Запусти программу ещё раз.");
+    }
+  }
+  async function launch() {
+    if (active || run.disabled || cm.getOption("readOnly")) return;
+    beforeRun?.();
+    const source = cm.getValue();
+    const input = stdin.value;
+    const job = { controller: new AbortController() };
+    active = job;
+    const focused = document.activeElement === run;
+    sync();
+    if (focused) stop.focus({ preventScroll: true });
+    const started = performance.now();
+    timer.textContent = "Время: 0.0 с";
+    output.textContent = "Запускаю…";
+    cm.clearRunResult();
+    job.tick = setInterval(() => {
+      timer.textContent = `Время: ${((performance.now() - started) / 1000).toFixed(1)} с`;
+    }, 100);
+    job.timeout = setTimeout(() => {
+      if (active === job) reset("Сервер не ответил вовремя. Проверь связь и повтори запуск.");
+    }, 20000);
+    try {
+      const file = await readFile(job.controller.signal);
+      if (active !== job) return;
+      const response = await fetch("/api/playground", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: job.controller.signal,
+        body: JSON.stringify({ code: source, stdin: input, ...file }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (active !== job) return;
+      if (cm.getValue() !== source || stdin.value !== input) return changed(true);
+      hasOutput = true;
+      if (!response.ok || data?.ok !== true) {
+        if (data?.line) cm.showRunResult(data);
+        const reason = response.status === 413 ? "Программа, ввод и файл вместе превышают 2 МБ."
+          : "Не удалось запустить программу. Проверь связь и повтори запуск.";
+        finish(data?.detail || reason);
+        return;
+      }
+      cm.showRunResult(data);
+      const parts = [data.stdout, data.stderr, data.detail, data.translation].filter(Boolean);
+      if (data.status === "timeout" && !data.detail) parts.push("Программа остановлена по ограничению времени.");
+      finish(parts.join("\n") || "Программа завершилась без вывода.", data.elapsed_ms);
+    } catch (error) {
+      if (active !== job) return;
+      hasOutput = true;
+      finish(error instanceof TypeError ? "Не удалось связаться с сервером. Повтори запуск."
+        : error.message || "Не удалось запустить программу.");
+    }
+  }
+  run.addEventListener("click", launch);
+  stop.addEventListener("click", () => reset("Запуск остановлен."));
+  document.addEventListener("keydown", event => {
+    if (active && (event.ctrlKey || event.metaKey) && event.key === "F2") {
+      event.preventDefault();
+      stop.click();
+    }
+  });
+  cm.on("changes", () => changed(false));
+  cm.on("debugStart", () => { if (active) reset(); });
+  cm.on("optionChange", (_, option) => { if (option === "readOnly") sync(); });
+  stdin.addEventListener("input", () => changed(true));
+  upload?.addEventListener("change", () => changed(true));
+  window.addEventListener("pagehide", () => { if (active) reset(); });
+  window.addEventListener("accountreset", () => reset());
+  sync();
+  return { reset, sync };
+}
+
+return { create, bindRunner };
 })();

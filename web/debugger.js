@@ -37,10 +37,13 @@ window.PythonDebugger = (() => {
     const response = await fetch("/api/debug", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data), keepalive,
+      signal: keepalive ? undefined : window.AbortSignal?.timeout?.(15000),
     });
     if (response.status === 413) throw new Error("Слишком большой файл или программа.");
-    const result = await response.json();
-    if (!result.ok) throw Object.assign(new Error(result.detail || "Сеанс прерван."), { line: result.line });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) {
+      throw Object.assign(new Error(result?.detail || "Сервер не подтвердил шаг. Перезапусти отладку."), { line: result?.line });
+    }
     return result;
   }
 
@@ -370,6 +373,8 @@ window.PythonDebugger = (() => {
       const starting = action === "restart";
       if (!starting && !session) return;
       if (starting) {
+        CodeMirror.signal(cm, "debugStart");
+        cm.clearRunResult?.();
         release(session);
         session = "";
         current = previous = null;
@@ -425,7 +430,10 @@ window.PythonDebugger = (() => {
         release(session);
         session = "";
         busy = false;
-        display({ status: "error", line: error.line, detail: error.message }, action);
+        const detail = error.name === "TimeoutError" || error instanceof TypeError
+          ? "Связь с отладчиком прервалась. Проверь подключение и перезапусти отладку."
+          : error.message;
+        display({ status: "error", line: error.line, detail }, action);
       } finally {
         // Disabling a clicked step button while waiting moves focus to the page.
         // Keep subsequent function keys in the debugger, without stealing focus from input().
@@ -478,6 +486,13 @@ window.PythonDebugger = (() => {
     syncControls();
 
     return {
+      invalidateInput() {
+        override = false;
+        data.value = "";
+        if (panel.hidden) return false;
+        cancel(true);
+        return true;
+      },
       leaveDraft(key, reset) {
         cancel(true);
         if (key && !reset) {

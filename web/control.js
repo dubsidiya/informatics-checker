@@ -15,6 +15,7 @@ const els = {
   fileNote: document.getElementById("file-note"),
   output: document.getElementById("output"),
   run: document.getElementById("run"),
+  stop: document.getElementById("stop-run"),
   timer: document.getElementById("timer"),
   prev: document.getElementById("prev"),
   next: document.getElementById("next"),
@@ -42,9 +43,7 @@ let clockOffset = 0;
 let clockHandle = null;
 let finishing = false;
 let practiceOpen = true;
-let runBusy = false;
-let runAbort = null;
-let runTicket = 0;
+let runner = null;
 const fileCache = new Map();
 const assessmentChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checker-assessment") : null;
 
@@ -324,6 +323,12 @@ function ensureEditor() {
     debugInput: async () => ({ stdin: els.stdin.value, ...await taskFile(tasks[current]) }),
     files: () => [tasks[current]?.file],
   });
+  runner = PythonEditor.bindRunner(editor, {
+    ...els,
+    canRun: () => !locked && !!tasks[current],
+    beforeRun: rememberDraft,
+    readFile: signal => taskFile(tasks[current], signal),
+  });
   editor.on("beforeChange", (cm, change) => {
     if (silent || locked || !tasks[current]) return;
     const previous = cm.getValue();
@@ -359,8 +364,7 @@ function applyDraft(task) {
   editor.loadDraft(`${token}:${task.id}`, typeof saved.code === "string" ? saved.code : starter(task));
   silent = false;
   els.stdin.value = typeof saved.stdin === "string" ? saved.stdin : "";
-  els.output.textContent = "Здесь появится вывод программы.";
-  els.timer.textContent = "Время: —";
+  runner.reset();
   els.fileNote.textContent = task.file
     ? `При запуске файл задачи доступен как open("${task.file}").`
     : "К этой задаче файла нет. Можно читать данные через input().";
@@ -392,7 +396,7 @@ function renderTabs() {
   }
   els.prev.disabled = current === 0;
   els.next.disabled = current === tasks.length - 1;
-  if (els.run) els.run.disabled = locked || runBusy;
+  runner?.sync();
   if (editor) editor.setOption("readOnly", locked);
   if (els.handIn) els.handIn.disabled = finished || finishing || (locked && !gradeUnconfirmed);
 }
@@ -443,7 +447,7 @@ function renderTask() {
 function showTask(index) {
   if (!tasks.length) return;
   const next = Math.max(0, Math.min(tasks.length - 1, index));
-  if (next !== current && runAbort) runAbort.abort();
+  if (next === current) return;
   rememberDraft();
   readAnswerFields();
   current = next;
@@ -606,7 +610,7 @@ els.next.addEventListener("click", () => showTask(current + 1));
 async function submitGrade() {
   if (!token || finishing) return false;
   if (finished) return true;
-  if (runAbort) runAbort.abort();
+  runner?.reset();
   finishing = true;
   clearTimeout(progressTimer);
   progressTimer = null;
@@ -725,100 +729,16 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
 }, true);
 
-async function taskFile(task) {
+async function taskFile(task, signal) {
   if (!task.file) return { filename: "", file: "" };
   if (fileCache.has(task.file)) return fileCache.get(task.file);
-  const response = await fetch(`/api/control/file/${encodeURIComponent(task.file)}`);
+  const response = await fetch(`/api/control/file/${encodeURIComponent(task.file)}`, { signal });
   if (!response.ok) throw new Error("Не удалось подставить файл задачи.");
   const packed = { filename: task.file, file: await response.text() };
   fileCache.set(task.file, packed);
   return packed;
 }
 
-let timerHandle = null;
-
-function runStillHere(ticket, taskId) {
-  return ticket === runTicket && tasks[current] && tasks[current].id === taskId;
-}
-
-function startTimer(ticket, taskId) {
-  const started = performance.now();
-  if (runStillHere(ticket, taskId)) els.timer.textContent = "Время: 0.0 с";
-  clearInterval(timerHandle);
-  timerHandle = setInterval(() => {
-    if (!runStillHere(ticket, taskId)) return;
-    els.timer.textContent = `Время: ${((performance.now() - started) / 1000).toFixed(1)} с`;
-  }, 100);
-}
-function stopTimer(elapsedMs) {
-  clearInterval(timerHandle);
-  timerHandle = null;
-  els.timer.textContent = Number.isFinite(elapsedMs) ? `Время: ${(elapsedMs / 1000).toFixed(3)} с` : "Время: —";
-}
-
-async function runCode() {
-  const task = tasks[current];
-  if (!task || !editor || locked || runBusy) return;
-  const ticket = ++runTicket;
-  const taskId = task.id;
-  const source = editor.getValue();
-  const stdin = els.stdin.value;
-  const controller = new AbortController();
-  runAbort = controller;
-  runBusy = true;
-  if (els.run) els.run.disabled = true;
-  rememberDraft();
-  startTimer(ticket, taskId);
-  els.output.textContent = "Запускаю…";
-  let settled = false;
-  try {
-    const uploaded = await taskFile(task);
-    if (!runStillHere(ticket, taskId)) return;
-    const response = await fetch("/api/playground", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        code: source,
-        stdin,
-        filename: uploaded.filename,
-        file: uploaded.file,
-      }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!runStillHere(ticket, taskId)) return;
-    if (editor.getValue() === source) editor.showRunResult(data);
-    if (!response.ok || data.ok === false) {
-      els.output.textContent = data.detail || "Не удалось запустить программу.";
-      return;
-    }
-    const parts = [];
-    if (data.stdout) parts.push(data.stdout);
-    if (data.stderr) parts.push(data.stderr);
-    if (data.detail) parts.push(data.detail);
-    if (data.translation) parts.push(data.translation);
-    els.output.textContent = parts.join("\n") || "Программа завершилась без вывода.";
-    stopTimer(data.elapsed_ms);
-    settled = true;
-  } catch (error) {
-    if (runStillHere(ticket, taskId) && !(error && error.name === "AbortError")) {
-      els.output.textContent = error.message || "Не удалось связаться с сервером.";
-    }
-  } finally {
-    if (ticket === runTicket) {
-      runBusy = false;
-      if (runAbort === controller) runAbort = null;
-      if (timerHandle) {
-        clearInterval(timerHandle);
-        timerHandle = null;
-        if (runStillHere(ticket, taskId) && !settled) els.timer.textContent = "Время: —";
-      }
-      if (els.run) els.run.disabled = locked || runBusy;
-    }
-  }
-}
-
-els.run.addEventListener("click", runCode);
 els.start.addEventListener("click", () => loadVariant(true, finished));
 
 const leaveDialog = document.getElementById("leave");
@@ -896,7 +816,7 @@ window.addEventListener("accountreset", () => {
   token = "";
   resetProgress();
   stopClock();
-  runAbort?.abort();
+  runner?.reset();
 });
 window.addEventListener("pagehide", flushProgress);
 (async () => {
