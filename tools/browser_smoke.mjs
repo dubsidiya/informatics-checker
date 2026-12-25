@@ -131,7 +131,12 @@ async function openTab(send, browserContextId) {
     await call("Page.navigate", { url });
     await until(`location.href === ${JSON.stringify(url)} && document.readyState === "complete"`);
   }
-  return { call, js, until, visit };
+  async function reload() {
+    await js("window.beforeTestReload = true");
+    await call("Page.reload");
+    await until('!window.beforeTestReload && document.readyState === "complete"');
+  }
+  return { call, js, until, visit, reload };
 }
 
 async function checkConsole(page, site) {
@@ -470,8 +475,15 @@ async function protectDrafts(first, second, site) {
   await second.js('openProblem("ege7-177",true)');
   await second.js('openProblem("sum-two",true)');
   assert.equal(await second.js("getCode()"), "print(94)");
+  await second.reload();
+  await second.until('currentProblem?.id === "sum-two" && editor.getValue() === "print(94)"');
+  assert(await second.js('!document.querySelector(".draft-choice").hidden'));
+  assert.equal(await first.js('loadSavedCode("sum-two")'), "print(96)");
   await second.js('document.querySelector("[data-use-draft]").click()');
   assert.equal(await second.js('getCode()'), "print(96)");
+  await second.reload();
+  await second.until('currentProblem?.id === "sum-two" && editor.getValue() === "print(96)"');
+  assert(await second.js('document.querySelector(".draft-choice").hidden'));
   await first.js('editor.setValue("print(99)")');
   await second.js('editor.setValue("print(101)");window.confirm=()=>true;document.querySelector("[data-keep-draft]").click()');
   await first.until('!document.querySelector(".draft-choice").hidden');
@@ -489,9 +501,58 @@ async function protectDrafts(first, second, site) {
   await first.until('code.getValue()==="print(41)"');
   await first.js('code.setValue("print(42)")');
   await second.until('!document.querySelector(".draft-choice").hidden');
-  await second.js('code.setValue("print(43)");document.querySelector("[data-use-draft]").click()');
+  await second.js('code.setValue("print(43)")');
+  await second.reload();
+  await second.until('code.getValue() === "print(43)" && !document.querySelector(".draft-choice").hidden');
+  assert.equal(await first.js('code.getValue()'), "print(42)");
+  await second.js('document.querySelector("[data-use-draft]").click()');
   assert.equal(await second.js('code.getValue()'), "print(42)");
-  console.log("ok  shared playground, switched without overwriting");
+  console.log("ok  practice and playground conflicts survive reload, switch without overwriting");
+}
+
+async function checkDraftOwnership(send, site) {
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  const account = name => 'studentAccount.loggedIn() && studentId && currentProblem?.id==="sum-two" && sessionName===' + JSON.stringify(name);
+  const signIn = async (name, create) => {
+    await pupil.until('!studentAccount.loggedIn() && currentProblem?.id==="sum-two"');
+    await pupil.js('document.getElementById("account-open").click()');
+    if (create) await pupil.js('document.getElementById("account-switch").click()');
+    await pupil.js(`
+      document.getElementById("student").value = ${JSON.stringify(name)};
+      document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-drafts";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await pupil.until(account(name));
+  };
+  const logout = async () => {
+    await pupil.js('document.getElementById("account-logout").click()');
+    await pupil.until('!studentId && !studentAccount.loggedIn() && currentProblem?.id==="sum-two"');
+    assert(await pupil.js('!getCode().includes("31791") && document.querySelector(".draft-choice").hidden'));
+  };
+  await pupil.visit(site + "/#sum-two");
+  await signIn("Первый редактор", true);
+  await pupil.js('editor.setValue("print(1)")');
+  const other = await openTab(send, profile);
+  await other.visit(site + "/#sum-two");
+  await other.until('editor.getValue()==="print(1)"');
+  await other.js('editor.setValue("print(2)")');
+  await pupil.call("Page.bringToFront");
+  await pupil.js('editor.setValue("print(31791)")');
+  await pupil.until('!document.querySelector(".draft-choice").hidden');
+  await logout();
+  await signIn("Второй редактор", true);
+  assert(await pupil.js('!getCode().includes("31791") && !loadSavedCode("sum-two") && document.querySelector(".draft-choice").hidden'));
+  await pupil.js('editor.setValue("print(87)")');
+  await logout();
+  await signIn("Первый редактор", false);
+  assert(await pupil.js('getCode()==="print(31791)" && !document.querySelector(".draft-choice").hidden'));
+  await pupil.js('window.confirm=()=>true;document.querySelector("[data-keep-draft]").click()');
+  await pupil.reload();
+  await pupil.until(account("Первый редактор"));
+  assert(await pupil.js('getCode()==="print(31791)" && document.querySelector(".draft-choice").hidden'));
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+  console.log("ok  pending draft separated across account changes and resolved after returning to the owner");
 }
 
 async function checkStudentExit(first, second, site) {
@@ -1231,6 +1292,7 @@ async function run() {
   const second = await openTab(send);
   await protectDrafts(first, second, source);
   await checkStudentExit(first, second, source);
+  await checkDraftOwnership(send, source);
   await first.call("Page.bringToFront");
   await transferJournal(first, source, target);
   await checkLogout(first, second, target);

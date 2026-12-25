@@ -97,6 +97,94 @@ test("delayed storage events and account lookup cannot overwrite another draft",
   assert.equal(entries.get("b"), "from other tab");
 });
 
+function draftBrowser() {
+  const entries = new Map(), tab = new Map();
+  const area = data => ({
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  });
+  const localStorage = area(entries), sessionStorage = area(tab);
+  function reload() {
+    const notice = { setAttribute() {}, querySelector: () => ({}) }, warning = { after() {} };
+    const context = {
+      window: { localStorage, sessionStorage, addEventListener() {} },
+      document: { createElement: () => notice },
+    };
+    const connect = require("node:vm").runInNewContext(storage + "\nstudentDrafts", context);
+    return { drafts: connect(warning, () => {}), notice, warning };
+  }
+  return { entries, tab, localStorage, sessionStorage, reload };
+}
+
+test("pending edits survive reload per task and owner, including a reset or an empty editor", () => {
+  const { entries, tab, reload } = draftBrowser();
+  const first = reload();
+  const values = ["print(31)", "", null];
+  for (const [i, value] of values.entries()) {
+    const key = "student:one:practice:draft:" + i;
+    entries.set(key, "initial");
+    first.drafts.open(key);
+    entries.set(key, "other");
+    first.drafts.save(key, value);
+    first.drafts.close();
+  }
+  const second = reload();
+  assert.equal(second.drafts.open("student:two:practice:draft:0"), null);
+  assert.equal(second.drafts.open("student:one:exam:1:draft:0"), null);
+  assert.equal(second.drafts.read("student:one:practice:draft:0"), "print(31)");
+  for (const [i, value] of values.entries()) {
+    const key = "student:one:practice:draft:" + i;
+    assert.equal(second.drafts.open(key), value);
+    assert.equal(second.notice.hidden, false);
+    assert.equal(entries.get(key), "other");
+    second.drafts.save(key, "other");
+    assert.equal(second.notice.hidden, true);
+  }
+  assert.equal(tab.size, 0);
+});
+
+test("failed draft writes recover in this tab, clear on success and never replace the shared copy on read failure", () => {
+  const { entries, tab, localStorage, reload } = draftBrowser();
+  const read = localStorage.getItem;
+  entries.set("a", "initial");
+  const first = reload();
+  first.drafts.open("a");
+  localStorage.getItem = () => { throw Error("unavailable"); };
+  first.drafts.save("a", "mine");
+  assert.equal(first.warning.hidden, false);
+  assert.equal(entries.get("a"), "initial");
+  localStorage.getItem = read;
+  const second = reload();
+  assert.equal(second.drafts.open("a"), "mine");
+  assert.equal(second.warning.hidden, false);
+  second.drafts.save("a", "mine again");
+  assert.equal(entries.get("a"), "mine again");
+  assert.equal(tab.size, 0);
+  assert.equal(second.warning.hidden, true);
+});
+
+test("damaged tab data and quota failures do not resurrect outdated edits", () => {
+  const { entries, tab, localStorage, sessionStorage, reload } = draftBrowser();
+  entries.set("a", "shared");
+  localStorage.setItem = () => { throw Error("full"); };
+  const first = reload();
+  first.drafts.open("a");
+  first.drafts.save("a", "unsaved");
+  assert.equal(reload().drafts.open("a"), "unsaved");
+  const [backup] = tab.keys();
+  sessionStorage.setItem = () => { throw Error("full"); };
+  first.drafts.save("a", "newer");
+  assert.equal(first.drafts.read("a"), "newer");
+  assert.match(first.warning.textContent, /Не удалось сохранить/);
+  assert.equal(tab.size, 0);
+  for (const value of ["{", "null", '{"value":5,"base":""}']) {
+    tab.set(backup, value);
+    assert.equal(reload().drafts.open("a"), "shared");
+    assert.equal(tab.size, 0);
+  }
+});
+
 test("submitting a large control paper sends all drafts without the keepalive limit", async () => {
   const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
   const requests = [];

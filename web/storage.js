@@ -154,6 +154,35 @@ function studentDrafts(warning, replaceCode) {
   warning.after(notice);
   let active;
 
+  // Only edits that could not be committed to the shared draft belong here.
+  // The key already includes the account, workspace and task (or playground).
+  const recoveryKey = key => "unsaved:" + key;
+  const validCode = value => value === null || typeof value === "string";
+  function recover(key) {
+    if (pending.has(key)) return pending.get(key);
+    const raw = sessionCache.getItem(recoveryKey(key));
+    if (raw === null) return;
+    try {
+      const { base, value } = JSON.parse(raw);
+      if (validCode(base) && validCode(value)) {
+        const draft = { key, base, value, backedUp: true };
+        pending.set(key, draft);
+        return draft;
+      }
+    } catch { /* A damaged copy must not hide a readable shared draft. */ }
+    sessionCache.removeItem(recoveryKey(key));
+  }
+  function remember() {
+    const { key, base, value } = active;
+    pending.set(key, active);
+    active.backedUp = sessionCache.setItem(recoveryKey(key), JSON.stringify({ base, value }));
+    // A full store may still contain an older version of this edit.
+    if (!active.backedUp) sessionCache.removeItem(recoveryKey(key));
+  }
+  function resolved() {
+    if (pending.delete(active.key)) sessionCache.removeItem(recoveryKey(active.key));
+  }
+
   function stored(key) {
     try { return window.localStorage.getItem(key); } catch { return undefined; }
   }
@@ -161,35 +190,49 @@ function studentDrafts(warning, replaceCode) {
     const disk = active && stored(active.key);
     if (active && disk !== undefined && disk === active.value) {
       active.base = disk;
-      pending.delete(active.key);
+      resolved();
     }
     notice.hidden = !active || disk === undefined || disk === active.base;
     warning.hidden = !active || !notice.hidden || !pending.has(active.key);
+    if (!notice.hidden) {
+      notice.querySelector("p").textContent = pending.has(active.key) && !active.backedUp
+        ? "В другой вкладке сохранён другой код. Скопируй свою версию до обновления страницы."
+        : "В другой вкладке сохранён другой код. Выбери версию перед закрытием вкладки.";
+    }
+    if (!warning.hidden) {
+      warning.textContent = active.backedUp
+        ? "Код сохранён только в этой вкладке. Скопируй его перед закрытием."
+        : "Не удалось сохранить код. Скопируй его перед обновлением или закрытием страницы.";
+    }
     return disk;
   }
   function write(force) {
     const disk = refresh();
-    if ((!notice.hidden && !force) || disk === active.value) return;
-    try {
-      if (active.value === null) window.localStorage.removeItem(active.key);
-      else window.localStorage.setItem(active.key, active.value);
-      active.base = active.value;
-      pending.delete(active.key);
-    } catch { pending.set(active.key, active); }
+    if (disk === active.value) return;
+    if (disk !== undefined && (notice.hidden || force)) {
+      try {
+        if (active.value === null) window.localStorage.removeItem(active.key);
+        else window.localStorage.setItem(active.key, active.value);
+        active.base = active.value;
+        resolved();
+        refresh();
+        return;
+      } catch { /* Quota or restricted storage. Keep the edit in this tab. */ }
+    }
+    remember();
     refresh();
   }
   notice.querySelector("[data-use-draft]").onclick = () => {
     if (!active) return;
     const disk = refresh();
     if (disk === undefined) return;
-    pending.delete(active.key);
+    resolved();
     active.value = active.base = disk;
     refresh();
     replaceCode(disk);
   };
   notice.querySelector("[data-keep-draft]").onclick = () => {
     if (!active || !confirm("Заменить код из другой вкладки текстом из этого редактора?")) return;
-    pending.set(active.key, active);
     write(true);
   };
   window.addEventListener("storage", event => {
@@ -198,11 +241,10 @@ function studentDrafts(warning, replaceCode) {
   return {
     open(key, editedWhileLoading) {
       const base = stored(key) ?? null;
-      active = pending.get(key) || { key, base, value: base };
+      active = recover(key) || { key, base, value: base };
       if (editedWhileLoading !== undefined) {
         active.base = null;
         active.value = editedWhileLoading;
-        pending.set(key, active);
         write(false);
       }
       refresh();
@@ -213,12 +255,12 @@ function studentDrafts(warning, replaceCode) {
       refresh();
     },
     read(key) {
-      return pending.has(key) ? pending.get(key).value : stored(key);
+      const draft = recover(key);
+      return draft ? draft.value : stored(key);
     },
     save(key, value) {
       if (active?.key !== key || value === active.value) return;
       active.value = value;
-      pending.set(key, active);
       write(false);
     },
     current(key) {
