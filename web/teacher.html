@@ -43,6 +43,7 @@
         <button type="submit">Войти</button>
       </form>
       <p id="login-error" class="banner bad hidden" role="alert" aria-live="assertive"></p>
+      <p id="restore-note" class="banner ok" role="status" hidden></p>
     </section>
 
     <section id="board" class="hidden">
@@ -136,13 +137,16 @@
       <section id="view-archive" class="teacher-view hidden" role="tabpanel" aria-labelledby="tab-archive">
         <div class="panel archive-panel">
           <h2>Копии журнала</h2>
-          <p class="muted">CSV удобно открыть в таблице. JSON и полный backup нужны, если журнал надо вернуть на сервер. Файл можно загрузить обратно кнопкой «Вернуть журнал».</p>
+          <p>В CSV и JSON попадают оценки и попытки без кода. Для переноса решений, аккаунтов, зачётов и просмотров разборов скачайте копию журнала.</p>
+          <p class="muted">Храните копию в закрытом месте. Она содержит данные учеников. Черновики незавершённых контрольных в неё не входят.</p>
           <div class="board-tools">
             <button id="export-csv" type="button" class="ghost-link">CSV</button>
             <button id="export-json" type="button" class="ghost-link">JSON</button>
-            <button id="backup-json" type="button" class="ghost-link">Полный backup</button>
-            <label class="ghost-link import-link">Вернуть журнал<input id="board-import" type="file" accept=".csv,.json,text/csv,application/json" hidden></label>
+            <button id="backup-json" type="button" class="ghost-link">Копия с решениями</button>
+            <button id="import-open" type="button" class="ghost-btn">Загрузить из файла</button>
+            <input id="board-import" type="file" accept=".csv,.json,text/csv,application/json" hidden>
           </div>
+          <p class="muted">Загрузка добавляет записи в текущий журнал. Размер файла до 8 МБ.</p>
         </div>
       </section>
     </section>
@@ -155,6 +159,6 @@
     <section id="attempt" class="panel result teacher-drawer-panel" aria-live="polite" tabindex="-1"></section>
   </div>
 
-  <script src="/static/teacher.js?v=20261225identity"></script>
+  <script src="/static/teacher.js?v=20261225archive"></script>
 </body>
 </html>

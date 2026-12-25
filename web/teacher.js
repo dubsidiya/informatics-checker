@@ -20,6 +20,8 @@ const practiceText = document.getElementById("practice-lock-text");
 const practiceToggle = document.getElementById("practice-lock-toggle");
 const importInput = document.getElementById("board-import");
 const importNote = document.getElementById("import-note");
+const importOpen = document.getElementById("import-open");
+const restoreNote = document.getElementById("restore-note");
 
 const EMPTY_SUMMARY = {
   students: [],
@@ -199,13 +201,16 @@ function clearTeacherState() {
   loadedSince = 0;
   solutionViews = [];
   teacherCsrf = "";
+  accountsCache = [];
+  document.getElementById("account-create")?.reset();
+  restoreNote.hidden = true;
   summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
   if (boardSearch) boardSearch.value = "";
   closeDrawer();
   if (grid) grid.innerHTML = "";
   if (stats) stats.innerHTML = "";
-  for (const id of ["now", "analytics", "controls-board"]) {
+  for (const id of ["now", "analytics", "controls-board", "account-list", "account-note"]) {
     const box = document.getElementById(id);
     if (box) box.innerHTML = "";
   }
@@ -497,8 +502,10 @@ function setView(next, persist) {
 async function loadAccounts() {
   const box = document.getElementById("account-list");
   if (!box) return;
+  const session = teacherCsrf;
   try {
     const data = await api("/api/teacher/accounts");
+    if (teacherCsrf !== session || board.classList.contains("hidden")) return;
     accountsCache = data.accounts || [];
     renderAccounts(accountsCache);
   } catch (error) {
@@ -925,7 +932,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     const historyHtml = (history || []).filter((entry) => inPeriod(entry.ts)).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
       const active = String(entry.id) === currentId ? " active" : "";
-      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${entry.problem_id}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
+      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${escapeHtml(entry.problem_id)}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
     }).join("");
     const exp = item.explanation;
     const explanationHtml = exp && (exp.headline || exp.what || exp.how)
@@ -968,6 +975,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
 
 async function doLogin(event) {
   if (event) event.preventDefault();
+  restoreNote.hidden = true;
   loginError.classList.add("hidden");
   try {
     const data = await api("/api/teacher/login", {
@@ -1245,22 +1253,54 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-if (importInput) {
+if (importInput && importOpen) {
+  importOpen.addEventListener("click", () => importInput.click());
   importInput.addEventListener("change", async () => {
     const file = importInput.files && importInput.files[0];
     importInput.value = "";
-    if (!file) return;
-    const text = await file.text();
-    const format = /\.json$/i.test(file.name) ? "json" : "csv";
+    if (!file || importOpen.disabled) return;
+    if (file.size > 8000000) {
+      note("Файл больше 8 МБ. Журнал остался без изменений.");
+      return;
+    }
+    const session = teacherCsrf;
+    importOpen.disabled = true;
+    clearNote();
     try {
-      const result = await api("/api/teacher/import", {
-        method: "POST",
-        body: JSON.stringify({ format, text }),
+      const text = (await file.text()).replace(/^\uFEFF/, "");
+      if (teacherCsrf !== session || board.classList.contains("hidden")) return;
+      const format = /\.json$/i.test(file.name) ? "json" : "csv";
+      const data = format === "json" ? JSON.parse(text) : null;
+      const backup = data?.format === "informatics-checker-backup";
+      if (backup) {
+        const rows = ["students", "attempts", "exams", "solution_views"];
+        if (!rows.some(key => Array.isArray(data[key])) ||
+            rows.some(key => key in data && !Array.isArray(data[key]))) {
+          throw new Error("В копии повреждены данные журнала.");
+        }
+        const summary = `Аккаунтов — ${data.students?.length || 0}, попыток — ${data.attempts?.length || 0}, зачётов — ${data.exams?.length || 0}.`;
+        if (!confirm(`Добавить записи из файла «${file.name}»?\n${summary}\n\nУченикам и учителю потребуется войти заново. Дождитесь окончания урока перед восстановлением.`)) return;
+      }
+      note("Загружаю журнал…");
+      const result = await api(backup ? "/api/teacher/restore.json" : "/api/teacher/import", {
+        method: "POST", body: backup ? text : JSON.stringify({ format, text }),
       });
+      if (!result.ok) throw new Error("Сервер не подтвердил загрузку журнала.");
+      if (result.restored) {
+        clearTeacherState();
+        showLogin();
+        restoreNote.textContent = `Копия загружена. Добавлено записей — ${result.inserted}, зачётов — ${result.exams_added}. Пропущено — ${result.skipped}. Войдите заново.`;
+        restoreNote.hidden = false;
+        pin.focus();
+        return;
+      }
       await loadSummary();
-      note(`Вернул журнал: добавлено ${result.inserted}, пропущено ${result.skipped}.`);
+      note(`Добавлено записей — ${result.inserted}. Пропущено — ${result.skipped}.`);
     } catch (error) {
-      note(error.message || "Не удалось вернуть журнал.");
+      note(error instanceof SyntaxError ? "Не удалось прочитать JSON. Проверьте файл." :
+        error.message || "Не удалось загрузить журнал.");
+    } finally {
+      importOpen.disabled = false;
     }
   });
 }
