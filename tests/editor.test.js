@@ -597,12 +597,60 @@ test("the teacher can read one complete statement per game and download the pupi
   assert.match(file, /href="\/api\/control\/file\/1_3.txt" download="1_3.txt"/);
 });
 
-test("table starter and reading help use the same delimiter, file and cell type", () => {
+function practicePage() {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };
-  const ctx = { document: dom, window: dom, studentDrafts: () => ({}), watchPracticePage() {} };
+  const ctx = { document: dom, window: dom, studentDrafts: () => ({}), watchPracticePage() {},
+    crypto: require("node:crypto").webcrypto };
   // Load page functions without starting the network client or mounting the tutor.
   require("node:vm").runInNewContext(app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
+  return ctx;
+}
+
+test("pending check follows the exact code, student, exercise and exam until confirmed", () => {
+  const entries = new Map();
+  function page(student, exam) {
+    const ctx = practicePage();
+    ctx.sessionCache = {
+      getItem: key => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: key => entries.delete(key),
+    };
+    require("node:vm").runInNewContext(`studentId=${JSON.stringify(student)}; examId=${exam}; examMode=!!examId`, ctx);
+    return ctx;
+  }
+  const first = page("pupil", null);
+  const key = first.beginCheck("sum-two", "print(2)");
+  assert.match(key, /^[a-f0-9]{32}$/);
+  const reload = page("pupil", null);
+  assert.equal(reload.beginCheck("sum-two", "print(2)"), key);
+  assert.notEqual(page("other", null).beginCheck("sum-two", "print(2)"), key);
+  assert.notEqual(page("pupil", 1).beginCheck("sum-two", "print(2)"), key);
+  assert.notEqual(reload.beginCheck("another", "print(2)"), key);
+  assert.notEqual(reload.beginCheck("sum-two", "print(2)\n"), key);
+  entries.set(reload.pendingCheckKey("sum-two"), "{");
+  assert.equal(reload.pendingCheck("sum-two", "print(2)"), null);
+});
+
+test("practice check needs the right submission, verdict, counters and exam progress", () => {
+  const { checkConfirmed } = practicePage();
+  const key = "a".repeat(32);
+  const result = {submission_id: key, attempt_id: 1, status: "ok", message: "ok",
+    tries: 1, failed_attempts: 0, passed: 5, total: 5, tests: [], practice_assist: false, solution_available: false};
+  assert(checkConfirmed(result, key, null));
+  assert(checkConfirmed({...result, status: "syntax", passed: 0}, key, null));
+  for (const change of [{status: "pending"}, {attempt_id: null}, {tries: 0}, {failed_attempts: -1},
+    {passed: 4}, {total: NaN}, {submission_id: "b".repeat(32)}, {tests: null}, {practice_assist: undefined}]) {
+    assert(!checkConfirmed({...result, ...change}, key, null));
+  }
+  assert(!checkConfirmed(result, key, 17));
+  result.exam = {id: 17, solved_ids: ["sum-two"], skipped_ids: [], status: "done"};
+  assert(checkConfirmed(result, key, 17));
+  assert(!checkConfirmed(result, key, 18));
+});
+
+test("table starter and reading help use the same delimiter, file and cell type", () => {
+  const ctx = practicePage();
   for (const [name, tags, row] of [
     ["9-187.csv", ["ege9", "letter_cells"], "line.strip().split(';')"],
     ["9-160.csv", ["ege9"], "list(map(int, line.strip().split(';')))"],

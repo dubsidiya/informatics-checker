@@ -1035,8 +1035,11 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     }
     lockPendingEditor(false);
     els.run.disabled = examComplete();
-    const previous = !examMode && !assistAllowed() ? null : loadResult(id);
-    if (previous && !resultMatchesCode(previous)) {
+    const awaiting = studentId && !examComplete() && pendingCheck(id, getCode());
+    const previous = awaiting || (!examMode && !assistAllowed()) ? null : loadResult(id);
+    if (awaiting) {
+      showCheckRetry("Результат ещё не получен. Повтори проверку. Если ответ уже в журнале, лишняя попытка не добавится.");
+    } else if (previous && !resultMatchesCode(previous)) {
       if (codeDrafts.current(codeKey(id))) localCache.removeItem(resultKey(id));
     } else if (previous) {
       if (previous.status === "solution_viewed" && previous.solution) {
@@ -1071,6 +1074,52 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   }
 }
 
+function pendingCheckKey(id) {
+  return `${workspaceKey()}:pending-check:${id}`;
+}
+
+function pendingCheck(id, code) {
+  const key = pendingCheckKey(id);
+  try {
+    const saved = JSON.parse(sessionCache.getItem(key));
+    if (saved?.code === code && typeof saved.submission === "string" &&
+        /^[0-9a-f]{32}$/.test(saved.submission)) return saved.submission;
+  } catch { sessionCache.removeItem(key); }
+  return null;
+}
+
+function beginCheck(id, code) {
+  const pending = pendingCheck(id, code);
+  if (pending) return pending;
+  // getRandomValues also works on local classroom sites served over HTTP.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const submission = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  sessionCache.setItem(pendingCheckKey(id), JSON.stringify({ code, submission }));
+  return submission;
+}
+
+function checkConfirmed(data, submission, exam) {
+  if (!data || data.submission_id !== submission ||
+      !["syntax", "fail", "ok"].includes(data.status) ||
+      typeof data.message !== "string" || typeof data.practice_assist !== "boolean" ||
+      typeof data.solution_available !== "boolean" || !Array.isArray(data.tests)) return false;
+  if (![data.attempt_id, data.tries, data.failed_attempts, data.passed, data.total].every(Number.isSafeInteger) ||
+      data.attempt_id < 1 || data.tries < 1 || data.failed_attempts < 0 ||
+      data.total < 1 || data.passed < 0 || data.passed > data.total) return false;
+  if (data.status !== "ok") return data.passed < data.total;
+  if (data.passed !== data.total) return false;
+  return !exam || (data.exam?.id === exam && Array.isArray(data.exam.solved_ids) &&
+    Array.isArray(data.exam.skipped_ids) && ["live", "done"].includes(data.exam.status));
+}
+
+function showCheckRetry(message) {
+  setResultOpen(true);
+  els.result.innerHTML = `
+    <div class="banner warn">${escapeHtml(message)}</div>
+    <button type="button" class="ghost-link" data-retry-check="1">Повторить проверку</button>
+  `;
+}
+
 async function check() {
   if (!currentId || currentProblem?.id !== currentId || els.run.disabled) return;
   const requestGeneration = ++checkGeneration;
@@ -1099,6 +1148,7 @@ async function check() {
   checkController = controller;
   const timeout = setTimeout(() => controller.abort(), 35_000);
   try {
+    const submission = beginCheck(currentId, submittedCode);
     const response = await fetch("/api/check", {
       method: "POST",
       headers: csrfHeaders(),
@@ -1106,15 +1156,22 @@ async function check() {
       body: JSON.stringify({
         problem_id: currentId,
         exam_id: examId,
+        submission_id: submission,
         code: submittedCode,
       }),
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => null);
     if (requestGeneration !== checkGeneration) return;
-    applyAssistPolicy(data);
+    if (data?.practice_assist === false) applyAssistPolicy(data);
+    const key = pendingCheckKey(currentId);
     if (!response.ok) {
-      throw new Error(data.detail || "Ошибка проверки");
+      if (data?.submission_conflict) sessionCache.removeItem(key);
+      throw new Error(data?.detail || "Не удалось получить результат проверки.");
     }
+    if (!checkConfirmed(data, submission, examId)) {
+      throw new Error("Не удалось подтвердить результат. Повтори запрос, чтобы получить его из журнала.");
+    }
+    sessionCache.removeItem(key);
     // A separate response may already have locked the card during grading.
     if (!examMode && !assistAllowed() && data.practice_assist !== false) return;
     if (data.status === "ok") {
@@ -1151,14 +1208,11 @@ async function check() {
     if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
-    setResultOpen(true);
     const message = error.name === "AbortError"
       ? "Проверка заняла слишком много времени или соединение прервалось."
+      : error instanceof TypeError ? "Связь прервалась. Повтори запрос, когда соединение восстановится."
       : (error.message || "Не удалось связаться с проверяющей системой.");
-    els.result.innerHTML = `
-      <div class="banner bad">${escapeHtml(message)}</div>
-      <button type="button" class="ghost-link" data-retry-check="1">Повторить проверку</button>
-    `;
+    showCheckRetry(message);
     restorePageScroll(checkPagePosition);
   } finally {
     clearTimeout(timeout);

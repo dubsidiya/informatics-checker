@@ -1265,6 +1265,70 @@ async function checkFieldsBeforeHandIn(page) {
   console.log("ok  optional format check links to the answer and syntax line, discards late results and tolerates disconnection");
 }
 
+async function checkLostVerdict(send, site) {
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#sum-two");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Повтор отправки";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('studentId && currentProblem?.id==="sum-two"');
+  const sid = await pupil.js("studentId");
+  const intercept = mode => pupil.js(`
+    window.network = fetch;
+    window.fetch = async (url, opts) => {
+      const response = await network(url, opts);
+      if (url !== "/api/check") return response;
+      window.fetch = network;
+      window.recorded = await response.json();
+      if ("${mode}" === "disconnect") throw new TypeError("disconnected after write");
+      return Response.json({status: "ok", submission_id: recorded.submission_id});
+    };
+  `);
+  await intercept("disconnect");
+  await pupil.js('editor.setValue("print(99)"); els.run.click()');
+  await pupil.until('window.recorded?.attempt_id && document.querySelector("[data-retry-check]") && !els.run.disabled');
+  const savedId = await pupil.js('recorded.attempt_id');
+  assert(await pupil.js('!lastCheck && !solvedIds.has(currentId) && els.result.textContent.includes("Связь прервалась")'));
+  await pupil.reload();
+  await pupil.until('currentProblem?.id==="sum-two" && document.querySelector("[data-retry-check]") && !els.run.disabled');
+  await intercept("partial");
+  await pupil.js('document.querySelector("[data-retry-check]").click()');
+  await pupil.until('!els.run.disabled && els.result.textContent.includes("Не удалось подтвердить результат")');
+  assert(await pupil.js(`!solvedIds.has(currentId) && !lastCheck && recorded.attempt_id === ${savedId}`));
+  await pupil.js('document.querySelector("[data-retry-check]").click()');
+  await pupil.until('!els.run.disabled && lastCheck?.replayed && lastCheck.status === "fail"');
+  assert.deepEqual(await pupil.js('[lastCheck.attempt_id, lastCheck.failed_attempts, lastCheck.tries, lastCheck.sameErrorCount]'),
+    [savedId, 1, 1, 1]);
+  const teacher = await openTab(send, profile);
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  await teacher.js('document.getElementById("tab-journal").click()');
+  const row = `summary.students.find(s => s.id === "${sid}").problems["sum-two"]`;
+  assert.deepEqual(await teacher.js(`[${row}.attempts, ${row}.failures, ${row}.attempt_id]`), [1, 1, savedId]);
+  await teacher.js(`grid.querySelector('[data-student-id="${sid}"][data-problem="sum-two"]').click()`);
+  await teacher.until('attemptBox.textContent.includes("print(99)")');
+  assert.equal(await teacher.js('attemptBox.querySelectorAll(".history-item").length'), 1);
+  await teacher.js('attemptBox.querySelector("[data-close-drawer]").click()');
+  console.log("ok  lost verdict after commit, reload, partial 200 and recovery leave one pupil and teacher attempt");
+
+  await pupil.js("els.run.click()");
+  await pupil.until(`!els.run.disabled && lastCheck?.attempt_id !== ${savedId} && lastCheck?.tries === 2`);
+  await intercept("disconnect");
+  await pupil.js('editor.setValue("print(100)"); els.run.click()');
+  await pupil.until('!els.run.disabled && document.querySelector("[data-retry-check]")');
+  await pupil.js('editor.setValue("print(sum(map(int, input().split())))"); els.run.click()');
+  await pupil.until('!els.run.disabled && lastCheck?.status==="ok" && solvedIds.has("sum-two")');
+  assert(await pupil.js('lastCheck.tries === 4 && lastCheck.submission_id !== recorded.submission_id'));
+  await teacher.js("loadSummary()");
+  assert.deepEqual(await teacher.js(`[${row}.attempts, ${row}.failures, ${row}.best_status]`), [4, 3, "ok"]);
+  console.log("ok  deliberate identical submission and revised program each count as a new check");
+  await send("Target.disposeBrowserContext", { browserContextId: profile });
+}
+
 async function checkConcurrentHandIn(send, site) {
   const profile = (await send("Target.createBrowserContext")).browserContextId;
   const first = await openTab(send, profile);
@@ -1340,6 +1404,7 @@ async function run() {
   await checkRevocation(send, merged);
   await checkPractice(send, merged);
   await checkConcurrentHandIn(send, source);
+  await checkLostVerdict(send, target);
   await checkLargeCopy(await openTab(send));
   await checkExpiredDraft(send);
 }
