@@ -881,6 +881,51 @@ test("complete imports, aliases and local functions", () => {
   assert.deepEqual(hints("total_sum = 0\nprint(total_s"), ["total_sum"]);
 });
 
+test("import lists, aliases, calls and constants have distinct completions", () => {
+  const item = (s, name) => complete(analyze(s), s.length, [], true)?.items.find(x => x.name === name);
+  assert.equal(item("from itertools import product as words, per", "permutations").kind, "импорт");
+  assert.equal(item("from ipaddress import (ip_address,\n    ip_n", "ip_network").kind, "импорт");
+  assert.equal(item("from itertools import product as words\nfor w in wo", "words").signature, "*iterables, repeat=1");
+  assert.equal(item("from itertools import *\nfor w in pe", "permutations").kind, "функция");
+  assert.equal(item("from functools import *\n@lr", "lru_cache").kind, "функция");
+  assert.equal(item("from functools import cache\n@ca", "cache").kind, "декоратор");
+  assert.equal(item("from math import ceil as up\nup", "up").kind, "функция");
+  assert.equal(item("from math import *\npi", "pi").kind, "значение");
+  assert.equal(item("from string import digits as numbers\nnu", "numbers").kind, "значение");
+  assert.equal(item("from custom import ceil\nce", "ceil").kind, "импорт");
+  assert.equal(item("from math import ceil\nceil = 0\nce", "ceil").kind, "переменная");
+  assert.equal(item("from custom import *\npr", "product"), undefined);
+  assert.equal(item("import math as m\nm.pi", "pi").kind, "значение");
+  assert.equal(item("from math import (ceil as ce", "ceil"), undefined);
+});
+
+test("direct calls in published EGE programs complete with the imported function", () => {
+  const ids = new Set(Object.values(require("../data/ege_bank.json")).flat());
+  const checked = new Set();
+  for (const { id, source } of require("../data/solution_manifest.json")) {
+    if (!ids.has(id) || !source.includes("from ")) continue;
+    const parsed = analyze(source);
+    const imported = new Set();
+    parsed.tree.iterate({ enter(cursor) {
+      if (cursor.name === "ImportStatement" && cursor.node.getChild("from")) {
+        const keyword = cursor.node.getChild("import");
+        for (const entry of cursor.node.getChildren("VariableName")) {
+          if (entry.from > keyword.to && entry.nextSibling?.name !== "as") imported.add(source.slice(entry.from, entry.to));
+        }
+      }
+      const callee = cursor.name === "Decorator" ? cursor.node.getChild("ArgList")?.prevSibling
+        : cursor.name === "CallExpression" ? cursor.node.firstChild : null;
+      if (callee?.name !== "VariableName") return;
+      const name = source.slice(callee.from, callee.to);
+      if (!imported.has(name)) return;
+      const match = complete(parsed, callee.to - 1, [], true)?.items.find(item => item.name === name);
+      assert.equal(match?.kind, "функция", id + " " + name);
+      checked.add(name);
+    } });
+  }
+  for (const name of ["product", "ceil", "permutations", "ip_network", "lru_cache"]) assert.ok(checked.has(name), name);
+});
+
 test("EGE 13 imports names without parentheses, then offers the imported constructors as calls", () => {
   const item = (s, name) => complete(analyze(s), s.length)?.items.find(x => x.name === name);
   assert.equal(item("from ipaddress import ip_n", "ip_network").kind, "импорт");
