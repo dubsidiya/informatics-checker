@@ -109,6 +109,22 @@ class SaveReviewStripsTests(unittest.TestCase):
         for invalid in (True, 2**63):
             self.assertEqual(self.ans.save_review({"attempt_id": invalid, "review": "Текст"})[0], 400)
 
+    def test_standalone_pair_stays_private_when_the_review_joins_sentences(self):
+        from checker.problems import get_problem
+
+        problem = get_problem("ege17-410")
+        value = next(t.stdout.strip() for t in problem.tests if t.hidden)
+        review = f"Сначала сравни числа.\n> {value}\nПроверь условия."
+        with self.ans._LOCK, self.ans._connect() as conn:
+            conn.execute("UPDATE ans_reviews SET problem_id=?, state='done', review=? WHERE attempt_id=42",
+                         (problem.id, review))
+        self.assertEqual(self.ans.read_review(42, "stu-1")["review"], problem.guide.start)
+        self.assertEqual(self.ans.save_review({"attempt_id": 42, "review": review})[0], 200)
+        self.assertEqual(self.ans.read_review(42, "stu-1")["review"], problem.guide.start)
+        useful = "Выпиши все подходящие пары на маленьком примере из четырёх чисел."
+        self.assertEqual(self.ans.save_review({"attempt_id": 42, "review": useful})[0], 200)
+        self.assertEqual(self.ans.read_review(42, "stu-1")["review"], useful)
+
     def test_read_review_strips_already_stored(self):
         # Simulate an old row that still has a self-check question.
         with self.ans._LOCK:

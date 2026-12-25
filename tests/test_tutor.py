@@ -15,7 +15,8 @@ os.environ["CHECKER_ENV"] = "test"
 os.environ["CHECKER_RUNNER"] = "local"
 os.environ.setdefault("TEACHER_PIN", "test-teacher-pin")
 
-from checker.problems import get_problem
+from checker.models import Example, Problem, TestCase
+from checker.problems import exam_bank, get_problem
 from checker.solutions import solution_source
 from checker.store import failed_attempt_count, record_attempt, register_student, reset_ready
 from checker.tutor import (
@@ -42,6 +43,50 @@ class HintLadderTests(unittest.TestCase):
         self.assertEqual(hint_level_for(4), 3)
         self.assertEqual(hint_level_for(5), 4)
         self.assertEqual(hint_level_for(12), 4)
+
+
+class TutorOutputTests(unittest.TestCase):
+    def test_explicit_formatted_results_and_reviewed_hints_across_the_exam_bank(self):
+        for pid in exam_bank():
+            problem = get_problem(pid)
+            shown = {" ".join(t.stdout.split()) for t in problem.examples}
+            shown.update(" ".join(t.stdout.split()) for t in problem.tests if not t.hidden)
+            with self.subTest(problem=pid):
+                for step in build_idea_steps(problem):
+                    self.assertEqual(sanitize_reply(step["text"], problem), step["text"])
+                for t in problem.tests:
+                    value = " ".join(t.stdout.split())
+                    if not t.hidden or not value or value in shown:
+                        continue
+                    fields = value.split()
+                    if len(value) == 4 and set(value) == set("wxyz"):
+                        self.assertEqual(sanitize_reply("Ответ: " + ", ".join(value), problem), "")
+                    if value.isdigit():
+                        # Do not lose leading zeros in binary codewords from task 4.
+                        grouped = value[::-1]
+                        grouped = " ".join(grouped[i:i + 3] for i in range(0, len(grouped), 3))[::-1]
+                        self.assertEqual(sanitize_reply("Ответ: " + grouped, problem), "")
+                    for message in (
+                        f"Ответ должен быть **{value}**.",
+                        f"Получаем ответ: ({', '.join(fields)}).",
+                        f"В ответе запиши {' и '.join(fields)}.",
+                        f"Проверь свой цикл.\n> {value}\nСравни числа.",
+                    ):
+                        self.assertEqual(sanitize_reply(message, problem), "")
+
+    def test_private_literals_are_distinct_from_examples_bounds_and_expressions(self):
+        task = Problem("sum-two", "", "", "", "", "", [Example("1 2", "3")], [
+            TestCase("", out, hidden=True) for out in ("3", "7", "1234567", "-50 80", "21 11\n13 14")
+        ])
+        for line in ("Итоговый ответ — **1 234 567**.", "Ответ: 1_234_567", "В итоге получим 7.",
+                     r"Результат: \(\boxed{7}\)", "Вывод: [−50; 80]", "print(-50, 80)",
+                     "Вот таблица.\n21 11\n13 14\nПроверь цикл."):
+            self.assertEqual(sanitize_reply(line, task), "", line)
+        for line in ("На открытом примере ответ: 3.", "Рассмотри числа от 1 до 7.",
+                     "Получится 7,5. Как ты округляешь?", "Результат 7.25 округли вверх.",
+                     "Вывод: 70", "print(7 + n)", "print(7 * n)", "Проверь условие x == 7.", "Получится 7 * n.",
+                     "Тебе нужны две величины. Пока программа печатает только −50."):
+            self.assertEqual(sanitize_reply(line, task), line, line)
 
 
 class IdeaAndFallbackTests(unittest.TestCase):

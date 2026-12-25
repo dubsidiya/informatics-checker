@@ -254,8 +254,13 @@ def _safe_review(problem_id: str, text: str) -> str:
         problem = get_problem(problem_id)
     except KeyError:
         return ""
+    # Joining sentences can turn a standalone result into inline prose.
+    # Check before that transformation and again after shortening the reply.
+    raw = text.strip()[:MAX_REVIEW]
     cleaned = strip_self_check(text)[:MAX_REVIEW]
-    return safe_hint(problem) if exposes_answer(cleaned, problem) else cleaned
+    if exposes_answer(raw, problem) or (raw != cleaned and exposes_answer(cleaned, problem)):
+        return safe_hint(problem)
+    return cleaned
 
 
 def find_cached_review(problem_id: str, code: str) -> str | None:

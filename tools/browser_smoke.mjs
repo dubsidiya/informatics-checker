@@ -24,6 +24,24 @@ async function startServer(name) {
 from http.server import ThreadingHTTPServer
 from app import Handler, init_store
 init_store()
+if ${JSON.stringify(name)} == "mentor":
+    from checker import ans_review, tutor_live
+    from checker.problems import get_problem
+    # Only the external model is simulated. Both replies pass through the
+    # usual save/read paths, including the review restored after a reload.
+    def outputs(payload):
+        test = next(t for t in get_problem(payload["problem_id"]).tests if t.hidden)
+        return test.stdout.split()
+    def review(attempt_id, payload):
+        text = "Ответ должен быть " + ", ".join(outputs(payload)) + "."
+        ans_review.save_review({"attempt_id": attempt_id, "review": text})
+    def tutor(request_id, payload):
+        text = "В ответе запиши " + " и ".join(outputs(payload)) + "."
+        if payload["action"] == "next_step":
+            text = "Проверь отдельно первую и последнюю пару в файле."
+        tutor_live.save_tutor_reply({"request_id": request_id, "reply": text})
+    ans_review.enabled = tutor_live.webhook_configured = lambda: True
+    ans_review._deliver, tutor_live._deliver = review, tutor
 if ${JSON.stringify(name)} == "check-busy":
     # One free slot on the second request. All others time out in the queue.
     from app import _gate
@@ -1694,6 +1712,39 @@ async function checkFieldsBeforeHandIn(page) {
   console.log("ok  optional format check links to the answer and syntax line, discards late results and tolerates disconnection");
 }
 
+async function checkMentorOutput(send) {
+  const site = await startServer("mentor");
+  const profile = (await send("Target.createBrowserContext")).browserContextId;
+  const pupil = await openTab(send, profile);
+  await pupil.visit(site + "/#ege17-410");
+  await pupil.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Разбор пары";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await pupil.until('studentId && currentProblem?.id === "ege17-410" && !els.run.disabled');
+  await pupil.js('editor.setValue("print(-1)"); els.run.click()');
+  await pupil.until('lastCheck?.status === "fail" && document.querySelector(".ans-review [data-tutor-ask]")');
+  const review = 'document.querySelector(".ans-review p").textContent';
+  const question = async (action, n) => {
+    await pupil.js(`document.querySelector('[data-tutor-chip="${action}"]').click()`);
+    await pupil.until(`!tutorRequest && els.tutorHistory.querySelectorAll(".assistant").length === ${n}`);
+    return pupil.js('els.tutorHistory.lastElementChild.innerText.trim()');
+  };
+  const hint = await question("why_fail", 1);
+  const next = await question("next_step", 2);
+  assert.equal(next, "Проверь отдельно первую и последнюю пару в файле.");
+  assert(hint && !hint.includes("В ответе запиши"));
+  const feedback = await pupil.js(review);
+  assert(feedback && !feedback.includes("Ответ должен быть"));
+  await pupil.reload();
+  await pupil.until('document.querySelector(".ans-review [data-tutor-ask]") && els.tutorHistory.querySelectorAll(".assistant").length === 2');
+  assert.equal(await pupil.js(review), feedback);
+  assert(!(await pupil.js('els.tutorHistory.textContent')).includes("В ответе запиши"));
+  console.log("ok  private result pairs withheld from both mentor replies, useful feedback survives a reload");
+}
+
 async function checkGradingQueue(send) {
   const site = await startServer("check-busy");
   const profile = (await send("Target.createBrowserContext")).browserContextId;
@@ -2207,6 +2258,7 @@ async function checkAssessments() {
   await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkTeacherOutput(send);
+  await checkMentorOutput(send);
   await checkLargeCopy(await openTab(send));
 }
 
