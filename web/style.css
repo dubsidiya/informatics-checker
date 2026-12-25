@@ -1398,6 +1398,11 @@ summary { cursor: pointer; }
   border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 12px 48px var(--shadow);
 }
 .account-dialog::backdrop { background: #121b1980; }
+#import-logins { width: min(460px, 94vw); overflow-wrap: anywhere; }
+#import-fields { max-height: 36vh; overflow-y: auto; padding: 4px; margin-bottom: 12px; }
+#import-logins .board-tools { margin-top: 12px; }
+#import-fields input { font-size: 16px; }
+#import-logins .account-panel { padding: clamp(16px, 5vw, 28px); }
 #account-close { position: absolute; right: 12px; top: 12px; }
 .account-panel { margin: 0; padding: 30px; border: none; }
 .name-field, .filter-label { font-size: 13px; font-weight: 560; letter-spacing: 0; text-transform: none; color: var(--ink); }

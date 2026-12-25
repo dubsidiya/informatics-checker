@@ -30,6 +30,8 @@ const practiceToggle = document.getElementById("practice-lock-toggle");
 const importInput = document.getElementById("board-import");
 const importNote = document.getElementById("import-note");
 const importOpen = document.getElementById("import-open");
+const importLogins = document.getElementById("import-logins");
+const importFields = document.getElementById("import-fields");
 const restoreNote = document.getElementById("restore-note");
 
 const EMPTY_SUMMARY = {
@@ -225,6 +227,9 @@ function clearTeacherState() {
   accountCreate.reset();
   accountCreate.querySelector('button[type="submit"]').disabled = false;
   restoreNote.hidden = true;
+  restoreNote.textContent = "";
+  if (importLogins.open) importLogins.close("cancel");
+  importOpen.disabled = false;
   summary = { ...EMPTY_SUMMARY, exams: { live: [], recent: [] }, controls: { latest: [], live: [] } };
   query = "";
   if (boardSearch) boardSearch.value = "";
@@ -256,6 +261,7 @@ async function api(url, options) {
   if (!response.ok) {
     const error = new Error(data?.detail || "Ошибка запроса");
     error.status = response.status;
+    if (response.status === 409 && Array.isArray(data?.conflicts)) error.conflicts = data.conflicts;
     throw error;
   }
   if (!data || typeof data !== "object") throw new Error("Сервер не вернул данные журнала.");
@@ -1485,6 +1491,73 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+document.getElementById("import-cancel").addEventListener("click", () => importLogins.close("cancel"));
+
+function chooseImportNames(backup, conflicts) {
+  const students = new Map(backup.students.map(item => [String(item.id), item]));
+  const counts = new Map();
+  for (const attempt of backup.attempts || []) {
+    const id = String(attempt?.student_id);
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const rows = conflicts.map(({ id, name }) => {
+    const student = students.get(id);
+    if (!student) throw new Error("Проверьте список учеников в копии.");
+    const label = document.createElement("label");
+    label.className = "name-field";
+    label.textContent = `${name} · ${triesLabel(counts.get(id))}`;
+    const input = document.createElement("input");
+    input.autocomplete = "off";
+    input.placeholder = "Новое имя для входа";
+    input.required = true;
+    input.maxLength = 80;
+    input.addEventListener("input", () => {
+      const current = input.value.trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
+      input.setCustomValidity(!current || current === name.toLocaleLowerCase("ru") ? "Укажите другое имя." : "");
+    });
+    label.append(input);
+    return { label, input, student };
+  });
+  importFields.replaceChildren(...rows.map(row => row.label));
+  importLogins.returnValue = "";
+  importLogins.showModal();
+  rows[0].input.focus();
+  return new Promise(resolve => {
+    importLogins.addEventListener("close", () => {
+      const apply = importLogins.returnValue === "restore";
+      if (apply) {
+        // Change only the copy in memory. The server resolves all work by ID.
+        for (const { student, input } of rows) student.display_name = input.value.trim();
+      }
+      importFields.replaceChildren();
+      resolve(apply);
+    }, { once: true });
+  });
+}
+
+async function uploadJournal(text, format, backup, session) {
+  while (session === sessionGeneration) {
+    note("Загружаю журнал…");
+    try {
+      return await api(backup ? "/api/teacher/restore.json" : `/api/teacher/import?format=${format}`, {
+        method: "POST", body: text,
+        headers: { "Content-Type": format === "csv" ? "text/csv" : "application/json" },
+      });
+    } catch (error) {
+      if (!backup || !error.conflicts?.length || session !== sessionGeneration) throw error;
+      note("До выбора новых имён журнал остаётся без изменений.");
+      const accepted = await chooseImportNames(backup, error.conflicts);
+      if (session !== sessionGeneration) return;
+      if (!accepted) {
+        note("Загрузка отменена. Журнал остался без изменений.");
+        return;
+      }
+      text = JSON.stringify(backup);
+      if (new Blob([text]).size > 8000000) throw new Error("После замены имён размер копии превышает 8 МБ.");
+    }
+  }
+}
+
 if (importInput && importOpen) {
   importOpen.addEventListener("click", () => importInput.click());
   importInput.addEventListener("change", async () => {
@@ -1495,12 +1568,12 @@ if (importInput && importOpen) {
       note("Файл больше 8 МБ. Журнал остался без изменений.");
       return;
     }
-    const session = teacherCsrf;
+    const session = sessionGeneration;
     importOpen.disabled = true;
     clearNote();
     try {
       const text = (await file.text()).replace(/^\uFEFF/, "");
-      if (teacherCsrf !== session || board.classList.contains("hidden")) return;
+      if (sessionGeneration !== session || board.classList.contains("hidden")) return;
       const format = /\.json$/i.test(file.name) ? "json" : "csv";
       const data = format === "json" ? JSON.parse(text) : null;
       const backup = data?.format === "informatics-checker-backup";
@@ -1513,26 +1586,30 @@ if (importInput && importOpen) {
         const summary = `Аккаунтов — ${data.students?.length || 0}, попыток — ${data.attempts?.length || 0}, зачётов — ${data.exams?.length || 0}.`;
         if (!confirm(`Добавить записи из файла «${file.name}»?\n${summary}\n\nУченикам и учителю потребуется войти заново. Дождитесь окончания урока перед восстановлением.`)) return;
       }
-      note("Загружаю журнал…");
-      const result = await api(backup ? "/api/teacher/restore.json" : `/api/teacher/import?format=${format}`, {
-        method: "POST", body: text,
-        headers: { "Content-Type": format === "csv" ? "text/csv" : "application/json" },
-      });
+      const result = await uploadJournal(text, format, backup ? data : null, session);
+      if (!result || session !== sessionGeneration) return;
       if (!result.ok) throw new Error("Сервер не подтвердил загрузку журнала.");
       if (result.restored) {
         endTeacherSession();
-        restoreNote.textContent = `Копия загружена. Добавлено записей — ${result.inserted}, зачётов — ${result.exams_added}. Пропущено — ${result.skipped}. Войдите заново.`;
+        const enriched = result.enriched ? ` Дополнено попыток — ${result.enriched}.` : "";
+        restoreNote.textContent = `Копия загружена. Добавлено записей — ${result.inserted}, зачётов — ${result.exams_added}.${enriched} Пропущено — ${result.skipped}. Войдите заново.`;
         restoreNote.hidden = false;
         pin.focus();
         return;
       }
-      await loadSummary();
-      note(`Добавлено записей — ${result.inserted}. Пропущено — ${result.skipped}.`);
+      const message = `Добавлено записей — ${result.inserted}. Пропущено — ${result.skipped}.`;
+      try {
+        await loadSummary();
+        if (session === sessionGeneration) note(message);
+      } catch {
+        if (session === sessionGeneration) note(message + " Обновите журнал, чтобы увидеть изменения.");
+      }
     } catch (error) {
+      if (session !== sessionGeneration) return;
       note(error instanceof SyntaxError ? "Не удалось прочитать JSON. Проверьте файл." :
         error.message || "Не удалось загрузить журнал.");
     } finally {
-      importOpen.disabled = false;
+      if (session === sessionGeneration) importOpen.disabled = false;
     }
   });
 }

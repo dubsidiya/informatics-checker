@@ -30,6 +30,10 @@ if ${JSON.stringify(name)} == "accounts":
             record_attempt("Тёзка", "sum-two", "fail", 0, 2, "no", f"print({501 + i})", student_id=sid)
         for _ in range(201 if i else 1):
             record_solution_view("Тёзка", "sum-two", student_id=sid)
+if ${JSON.stringify(name)} == "merge":
+    from checker.store import register_student, record_attempt
+    sid = register_student("Ученик Б", "test-local")["student_id"]
+    record_attempt("Ученик Б", "sum-two", "fail", 0, 2, "no", "print(503)", student_id=sid)
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 print(server.server_port, flush=True)
 server.serve_forever()
@@ -373,7 +377,7 @@ async function login(page) {
   await page.js('document.querySelector("[data-view=archive]").click()');
 }
 
-async function transferJournal(page, source, target) {
+async function downloadJournal(page) {
   const downloads = mkdtempSync(join(temp, "downloads-"));
   async function upload(filename) {
     const { root } = await page.call("DOM.getDocument", { depth: 1 });
@@ -381,14 +385,19 @@ async function transferJournal(page, source, target) {
     await page.call("DOM.setFileInputFiles", { files: [join(downloads, filename)], nodeId });
   }
   await page.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
-  await page.visit(source + "/teacher");
-  await login(page);
   for (const [id, file] of [["backup-json", "backup.json"], ["export-csv", "attempts.csv"], ["export-json", "attempts.json"]]) {
     await page.js(`document.getElementById("${id}").click()`);
     const path = join(downloads, file);
     for (let i = 0; i < 100 && !existsSync(path); i++) await pause(100);
     assert(existsSync(path), "Missing journal download " + file);
   }
+  return upload;
+}
+
+async function transferJournal(page, source, target) {
+  await page.visit(source + "/teacher");
+  await login(page);
+  const upload = await downloadJournal(page);
   await page.visit(target + "/teacher");
   await login(page);
   await page.js("window.confirm = () => true");
@@ -601,6 +610,76 @@ async function checkAccounts(page, site) {
   assert.equal(pupil.student_id, expectedId);
   assert.equal(pupil.progress.attempts, 4);
   console.log("ok  separate namesakes, all solution views, attempt history, account creation and targeted password change");
+  return expectedId;
+}
+
+async function mergeClassrooms(page, source, target, expectedId) {
+  await page.visit(source + "/teacher");
+  await page.until("lastLoadedAt > 0 && !loadingSummary");
+  await page.js('document.getElementById("tab-archive").click()');
+  const upload = await downloadJournal(page);
+  await page.visit(target + "/teacher");
+  await login(page);
+  const localId = await page.js("summary.students[0].id");
+  await upload("attempts.csv");
+  await page.until('!importOpen.disabled && summary.total_attempts === 8');
+  assert.equal(await page.js("summary.total_students"), 3);
+  await page.js('clearNote(); window.confirm = () => true');
+  await upload("attempts.json");
+  await page.until('!importOpen.disabled && importNote.textContent.includes("Пропущено — 7")');
+  await page.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 660, deviceScaleFactor: 1, mobile: true });
+  await upload("backup.json");
+  await page.until("importLogins.open");
+  assert(await page.js('importFields.textContent.includes("Ученик Б · 4 попытки") && importLogins.scrollWidth <= importLogins.clientWidth'));
+  await page.js('document.getElementById("import-cancel").click()');
+  await page.until('!importOpen.disabled && importNote.textContent.includes("отменена")');
+  assert(await page.js('!importFields.children.length && summary.total_attempts === 8 && !board.classList.contains("hidden")'));
+  await upload("backup.json");
+  await page.until("importLogins.open");
+  await page.js(`
+    window.renameIncoming = text => {
+      const input = importFields.querySelector("input");
+      input.value = text;
+      input.dispatchEvent(new Event("input"));
+      importLogins.querySelector("button[type=submit]").click();
+    };
+    renameIncoming("  ученик б ");
+  `);
+  assert(await page.js('importLogins.open && !importFields.querySelector("input").validity.valid'));
+  await page.js('renameIncoming("Ученик В")');
+  await page.until('!restoreNote.hidden && board.classList.contains("hidden")');
+  assert(await page.js('restoreNote.textContent.includes("Дополнено попыток — 7")'));
+  await page.call("Emulation.clearDeviceMetricsOverride");
+  await login(page);
+  assert.equal(await page.js("summary.total_attempts"), 8);
+  await page.js('document.getElementById("tab-journal").click()');
+  for (const [id, name, count, code] of [[localId, "Ученик Б", 1, 503], [expectedId, "Ученик В", 4, 502]]) {
+    assert.equal(await page.js(`summary.students.find(p => p.id === "${id}").name`), name);
+    await page.js(`grid.querySelector('td[data-student-id="${id}"]').click()`);
+    await page.until(`attemptBox.textContent.includes("print(${code})")`);
+    assert.equal(await page.js('attemptBox.querySelectorAll(".history-item").length'), count);
+    await page.js('attemptBox.querySelector("[data-close-drawer]").click()');
+  }
+  // The downloaded file is unchanged and remains safe to import again.
+  await page.js('document.getElementById("tab-archive").click()');
+  await upload("backup.json");
+  await page.until('!restoreNote.hidden && !importLogins.open');
+  assert(await page.js('restoreNote.textContent.includes("Добавлено записей — 0")'));
+  await page.visit(target + "/#sum-two");
+  for (const [id, name, password, count] of [[localId, "Ученик Б", "test-local", 1], [expectedId, "Ученик В", "test-changed", 4]]) {
+    await page.js(`
+      document.getElementById("student").value = "${name}";
+      document.getElementById("student-password").value = "${password}";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await page.until('studentAccount.loggedIn() && currentProblem?.id === "sum-two"');
+    const pupil = await page.js('fetch("/api/student/me").then(r => r.json())');
+    assert.equal(pupil.student_id, id);
+    assert.equal(pupil.progress.attempts, count);
+    await page.js('window.beforeExit = true; document.getElementById("account-logout").click()');
+    await page.until('!window.beforeExit && editor && !studentAccount.loggedIn()');
+  }
+  console.log("ok  CSV then JSON then full backup, cancel and retry, separate logins with original passwords");
 }
 
 async function run() {
@@ -618,7 +697,10 @@ async function run() {
   await checkLogout(first, second, target);
   await checkTeacherStart(first, source);
   await checkCookieFallback(first, second, source);
-  await checkAccounts(await openTab(send), await startServer("accounts"));
+  const accounts = await startServer("accounts");
+  const teacher = await openTab(send);
+  const id = await checkAccounts(teacher, accounts);
+  await mergeClassrooms(teacher, accounts, await startServer("merge"), id);
 }
 
 let timer;
