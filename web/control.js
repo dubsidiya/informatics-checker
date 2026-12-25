@@ -801,13 +801,10 @@ window.addEventListener("beforeunload", (event) => {
   event.returnValue = "";
 });
 
-fetch("/api/site")
-  .then((response) => response.json())
-  .then((data) => {
-    practiceOpen = data.practice !== false;
-    if (!practiceOpen && els.tasksLink) els.tasksLink.hidden = true;
-  })
-  .catch(() => {});
+watchPractice(data => {
+  practiceOpen = data.practice;
+  if (els.tasksLink) els.tasksLink.hidden = !practiceOpen;
+});
 
 csrf = readCookie("student_csrf");
 window.addEventListener("beforestudentlogout", event => {

@@ -1269,6 +1269,11 @@ if (practiceToggle) {
         body: JSON.stringify({ open: practiceToggle.dataset.open !== "1" }),
       });
       renderPractice(data.practice !== false);
+      if (typeof BroadcastChannel === "function") {
+        const channel = new BroadcastChannel("checker-practice");
+        channel.postMessage("refresh");
+        channel.close();
+      }
     } catch (error) {
       practiceText.textContent = error.message || "Не удалось переключить.";
     } finally {

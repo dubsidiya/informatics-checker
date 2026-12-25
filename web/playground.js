@@ -36,6 +36,9 @@ async function readUpload() {
 }
 
 const timer = document.getElementById("timer");
-PythonEditor.bindRunner(code, {
+const runner = PythonEditor.bindRunner(code, {
   stdin, upload, run, output, timer, stop: document.getElementById("stop-run"), readFile: readUpload,
+});
+watchPracticePage(code, ({ practice }, changed) => {
+  if (changed && !practice) runner.reset();
 });

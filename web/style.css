@@ -1365,6 +1365,12 @@ summary { cursor: pointer; }
   max-width: var(--max); margin-inline: auto; padding-inline: var(--pad);
 }
 .page { padding-block: 22px 32px; }
+.practice-paused :is(.onboard, .exam-bar, .site-nav, .skip-link) { display: none !important; }
+.practice-notice { line-height: 1.55; }
+.practice-notice h2 { outline: none; line-height: 1.25; }
+.practice-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.practice-actions > * { flex: 1 1 auto; min-height: 40px; text-decoration: none; }
+.practice-notice [role=status]:empty { margin: 0; }
 .masthead { border-bottom: 1px solid var(--line); background: var(--card); }
 .top, .top-tools, .brand, .site-nav, .site-nav a { display: flex; align-items: center; }
 .top { gap: clamp(20px, 4vw, 75px); min-height: 64px; }

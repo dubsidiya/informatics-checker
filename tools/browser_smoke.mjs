@@ -748,6 +748,112 @@ async function checkRevocation(send, site) {
   console.log("ok  remote restore ends the teacher session even with automatic refresh disabled");
 }
 
+async function checkPractice(send, site) {
+  // Model visible windows on different computers, even in headless Chrome.
+  const tab = async () => {
+    const page = await openTab(send, (await send("Target.createBrowserContext")).browserContextId);
+    await page.call("Emulation.setFocusEmulationEnabled", { enabled: true });
+    return page;
+  };
+  const student = await tab();
+  await student.visit(site + "/#sum-two");
+  await student.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Тренировка";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await student.until('studentAccount.loggedIn() && currentProblem?.id === "sum-two" && assistAllowed()');
+  await student.js('editor.setValue("print(39)"); editor.replaceRange("0", {line: 0, ch: 8}); els.run.click()');
+  await student.until('!els.run.disabled && !!els.result.textContent');
+  await student.js('document.querySelector(".dbg-start").click()');
+  await student.until('!document.querySelector(".dbg-continue").disabled');
+  const lab = await tab();
+  await lab.visit(site + "/playground");
+  await lab.js('code.setValue("print(91)"); run.click()');
+  await lab.until('output.textContent.trim() === "91"');
+  const guest = await tab();
+  await guest.visit(site + "/#sum-two");
+  await guest.until('currentProblem?.id==="sum-two" && !!els.coach.offsetWidth');
+  await guest.js('editor.setValue("print(81)")');
+  const paper = await tab();
+  await paper.visit(site + "/control");
+  await paper.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Вариант";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await paper.until("tokenKey && !els.start.disabled");
+  const teacher = await tab();
+  await teacher.visit(site + "/teacher");
+  await login(teacher);
+  async function toggle(open) {
+    await teacher.js("practiceToggle.click()");
+    await teacher.until('!practiceToggle.disabled && practiceToggle.dataset.open === "' + Number(open) + '"');
+  }
+  async function show(page, open) {
+    await page.call("Page.bringToFront");
+    await page.js('window.dispatchEvent(new Event("focus"))');
+    await page.until('document.querySelector(".practice-notice").hidden === ' + open);
+    assert.equal(await page.js('!!document.querySelector("#main").offsetWidth'), open);
+  }
+  await toggle(false);
+  // No focus, reload or channel event. The visible tab must notice by itself.
+  await student.until('!document.querySelector(".practice-notice").hidden');
+  await show(student, false);
+  assert(await student.js('!els.result.textContent && !els.coach.offsetWidth && !els.ideaList.textContent && document.querySelector(".dbg").hidden'));
+  await show(guest, false);
+  assert(await guest.js('!els.coach.offsetWidth && !els.statement.offsetWidth'));
+  await show(lab, false);
+  assert(await lab.js('!output.textContent.includes("91") && run.disabled'));
+  await lab.js(`
+    window.realFetch = fetch;
+    window.fetch = () => Promise.reject(Error("offline"));
+    document.querySelector(".practice-notice button").click();
+  `);
+  await lab.until('document.querySelector(".practice-notice").textContent.includes("Не удалось связаться")');
+  assert(await lab.js('!run.offsetWidth && code.getValue() === "print(91)"'));
+  await paper.call("Page.bringToFront");
+  await paper.js('window.dispatchEvent(new Event("focus"))');
+  await paper.until("els.tasksLink.hidden");
+  await paper.js("els.start.click()");
+  await paper.until("examLive() && tasks.length === 10");
+  await paper.js('editor.setValue("print(74)"); els.run.click()');
+  await paper.until('els.output.textContent.trim() === "74"');
+  await paper.js('document.querySelector(".dbg-start").click()');
+  await paper.until('!document.querySelector(".dbg-continue").disabled');
+  await paper.js('document.querySelector(".dbg-continue").click()');
+  await paper.until('document.querySelector(".dbg-terminal pre").textContent.trim()==="74"');
+  console.log("ok  live practice closure hides help and suspends the sandbox, control run and debugger stay available");
+  await toggle(true);
+  await paper.call("Page.bringToFront");
+  await paper.js('window.dispatchEvent(new Event("focus"))');
+  await paper.until('!els.tasksLink.hidden && examLive()');
+  await lab.js('window.fetch = realFetch; window.dispatchEvent(new Event("online"))');
+  await show(lab, true);
+  await lab.js("run.click()");
+  await lab.until('output.textContent.trim() === "91"');
+  await show(guest, true);
+  await guest.until('!!els.coach.offsetWidth && editor.getValue() === "print(81)"');
+  await show(student, true);
+  await student.until('assistAllowed() && !els.run.disabled && editor.getValue() === "print(390)"');
+  await student.js("editor.undo()");
+  assert.equal(await student.js("editor.getValue()"), "print(39)");
+  console.log("ok  reopening restores the control link, guest and pupil drafts, undo and sandbox execution");
+
+  // Start without a BroadcastChannel event or a tutor request in this tab.
+  await student.js('window.testPaper = pingExam("start", {topic:"ввод-вывод"})');
+  assert(await student.js("testPaper.then(exam => !!exam?.id)"));
+  await student.js('window.dispatchEvent(new Event("focus"))');
+  await student.until('!els.practiceLock.hidden && !assistAllowed() && !els.result.textContent');
+  assert(await student.js('!document.querySelector("#main").hidden && !els.run.disabled'));
+  assert(await student.js('testPaper.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
+  await student.js('window.dispatchEvent(new Event("online"))');
+  await student.until('assistAllowed() && els.practiceLock.hidden && editor.getValue() === "print(39)"');
+  console.log("ok  out-of-tab assessment locks help without a tutor request and preserves edits");
+}
+
 async function run() {
   const source = await startServer("source");
   const target = await startServer("target");
@@ -769,6 +875,7 @@ async function run() {
   const merged = await startServer("merge");
   await mergeClassrooms(teacher, accounts, merged, id);
   await checkRevocation(send, merged);
+  await checkPractice(send, merged);
 }
 
 let timer;

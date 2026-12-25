@@ -103,6 +103,7 @@ let sessionName = "";
 let checkController = null;
 let checkGeneration = 0;
 let lastCheck = null;
+let practicePaused = false;
 let tutorRequest = null;
 let tutorStatusGeneration = 0;
 let tutorReviewReady = false;
@@ -115,10 +116,9 @@ const assessmentChannel = typeof BroadcastChannel === "function" ? new Broadcast
 // Keep practice tabs in sync. The signal carries no answers or decision about access.
 // Reload the card from the server so overlapping assessments still lock assistance.
 if (assessmentChannel) assessmentChannel.onmessage = ({ data }) => {
-  if (!studentId || data !== studentId || !currentId || examMode) return;
-  persistCode();
-  document.querySelectorAll(".practice-assist").forEach((node) => node.classList.add("hidden"));
-  openProblem(currentId, false);
+  if (!studentId || data !== studentId || !currentId || examMode || practicePaused) return;
+  applyAssistPolicy({ practice_assist: false });
+  checkPractice();
 };
 
 function readCookie(name) {
@@ -900,7 +900,10 @@ async function fetchProblem(id, signal) {
 }
 
 async function openProblem(id, updateHash, loadedProblem = null) {
-  if (examMode && !examIds.includes(id)) return;
+  if (practicePaused || (examMode && !examIds.includes(id))) return;
+  // An access refresh must not replace this tab's text or undo history with
+  // a newer draft saved by a different tab.
+  const keepDraft = loadedProblem && currentProblem?.id === id;
   if (currentId && currentId !== id) {
     persistCode();
   }
@@ -913,12 +916,12 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   currentId = id;
   currentProblem = null;
   els.practiceLock.querySelector('[role="status"]').textContent = "Помощник и разборы закрыты до конца проверочной работы.";
-  codeDrafts.close();
+  if (!keepDraft) codeDrafts.close();
   clearAssistance();
   els.run.disabled = true;
   els.run.textContent = "Проверить";
   lockPendingEditor(true);
-  setCode("");
+  if (!keepDraft) setCode("");
   if (studentId && !examMode && id) localCache.setItem(workspaceKey() + ":task", id);
   lastCheck = null;
   if (updateHash) {
@@ -1024,10 +1027,12 @@ async function openProblem(id, updateHash, loadedProblem = null) {
         ? `<summary>${problem.method ? "На что обратить внимание" : "Типичные ошибки"}</summary><ul>${items.map((item) => `<li><b>${escapeHtml(item.title || "Ошибка")}</b><span>${escapeHtml(item.detail || "Сверь шаги решения с условием.")}</span></li>`).join("")}</ul>`
         : "";
     }
-    const saved = studentId ? codeDrafts.open(codeKey(id)) : guestDrafts.get(id);
-    loadingDraft = true;
-    try { setCode(saved ?? starterFor(problem)); }
-    finally { loadingDraft = false; }
+    if (!keepDraft) {
+      const saved = studentId ? codeDrafts.open(codeKey(id)) : guestDrafts.get(id);
+      loadingDraft = true;
+      try { setCode(saved ?? starterFor(problem)); }
+      finally { loadingDraft = false; }
+    }
     lockPendingEditor(false);
     els.run.disabled = examComplete();
     const previous = !examMode && !assistAllowed() ? null : loadResult(id);
@@ -1927,7 +1932,7 @@ if (els.onboardOk) {
 }
 
 function assistAllowed() {
-  return Boolean(currentProblem && currentProblem.id === currentId && !examMode
+  return Boolean(currentProblem && currentProblem.id === currentId && !examMode && !practicePaused
     && currentProblem.practice_assist !== false && !window.studentAccount?.closing?.() && els.tutor);
 }
 
@@ -2130,7 +2135,7 @@ function refreshTutorChrome() {
 }
 
 async function refreshTutorStatus(manual = false) {
-  if (!currentProblem || examMode || window.studentAccount?.closing?.()) return;
+  if (!currentProblem || examMode || practicePaused || window.studentAccount?.closing?.()) return;
   const loggedIn = window.studentAccount ? window.studentAccount.loggedIn() : Boolean(sessionName);
   if (!loggedIn) return;
   const gen = openGen;
@@ -2182,10 +2187,36 @@ async function refreshTutorStatus(manual = false) {
   }
 }
 
-// Other browsers and devices do not receive BroadcastChannel notifications.
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshTutorStatus();
-});
+function updatePractice(data, changed) {
+  practicePaused = !data.practice;
+  if (practicePaused) {
+    if (!changed) return;
+    persistCode();
+    ++openGen;
+    ++tutorStatusGeneration;
+    ++checkGeneration;
+    checkController?.abort();
+    checkController = null;
+    els.run.textContent = "Проверить";
+    lastCheck = null;
+    clearAssistance();
+    setResultOpen(false);
+    els.result.replaceChildren();
+    return;
+  }
+  if (changed) {
+    if (!problems.length || !currentId) return location.reload();
+    if (!currentProblem) return openProblem(currentId, false);
+    // Never replay cached explanations while an assessment is active or
+    // the server has yet to confirm this pupil's access.
+    if (studentId && !examMode && data.practice_assist !== true) applyAssistPolicy({ practice_assist: false });
+    openProblem(currentId, false, currentProblem);
+  }
+  if (!currentProblem || examMode) return;
+  if (data.practice_assist === false) applyAssistPolicy(data);
+  if (data.practice_assist === true && !assistAllowed() && !checkController) refreshTutorStatus();
+}
+
 els.practiceRefresh.addEventListener("click", () => refreshTutorStatus(true));
 
 function openTutorPanel() {
@@ -2436,3 +2467,4 @@ function bindTutorUi() {
 
 bindTutorUi();
 boot();
+const checkPractice = watchPracticePage(editor, updatePractice, () => !!studentId && !examMode);

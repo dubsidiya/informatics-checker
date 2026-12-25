@@ -68,6 +68,78 @@ function watchRemoteSession(url, currentKey, onExpired) {
   window.setInterval?.(check, 45000 + Math.floor(Math.random() * 15000));
 }
 
+// Only the server decides access. Other tabs can request a fresh check.
+function watchPractice(update, withAssist = () => false) {
+  let generation = 0;
+  async function check() {
+    if (document.hidden || window.studentAccount?.closing?.()) return;
+    const request = ++generation;
+    let data;
+    try {
+      const response = await fetch(withAssist() ? "/api/site?assist=1" : "/api/site", {
+        cache: "no-store", signal: window.AbortSignal?.timeout?.(6000),
+      });
+      data = response.ok && await response.json();
+    } catch { return false; }
+    if (request !== generation || window.studentAccount?.closing?.()) return;
+    if (typeof data?.practice !== "boolean") return false;
+    update(data);
+    return true;
+  }
+  if (typeof BroadcastChannel === "function") {
+    const channel = new BroadcastChannel("checker-practice");
+    channel.onmessage = check;
+  }
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+  window.addEventListener("online", check);
+  window.addEventListener("pageshow", check);
+  window.setInterval?.(check, 7000 + Math.floor(Math.random() * 3000));
+  return check;
+}
+
+function watchPracticePage(editor, update, withAssist) {
+  const main = document.getElementById("main");
+  const notice = document.createElement("section");
+  notice.className = "panel login-panel practice-notice";
+  notice.hidden = true;
+  notice.innerHTML = `<h2 tabindex="-1">Тренировка приостановлена</h2>
+    <p>Сейчас открыта только контрольная. Код останется в редакторе, пока вкладка открыта и ты не сменишь аккаунт.</p>
+    <div class="practice-actions">
+      <a class="primary" href="/control" target="_blank" rel="noopener">К контрольной <span aria-hidden="true">↗</span><span class="sr-only">в новой вкладке</span></a>
+      <button class="ghost-link" type="button">Проверить доступ</button>
+    </div>
+    <p class="muted" role="status"></p>`;
+  main.before(notice);
+  const status = notice.querySelector('[role="status"]');
+  const retry = notice.querySelector("button");
+  const check = watchPractice(data => {
+    const changed = data.practice !== notice.hidden;
+    if (changed) {
+      const moveFocus = !data.practice && !document.querySelector("dialog[open]");
+      editor?.setOption("readOnly", !data.practice);
+      main.hidden = !data.practice;
+      document.body.classList.toggle("practice-paused", !data.practice);
+      notice.hidden = data.practice;
+      if (!data.practice && !window.studentAccount?.loggedIn()) {
+        notice.querySelector("p").textContent = "Сейчас открыта только контрольная. Гостевой код останется здесь до закрытия вкладки или входа в аккаунт.";
+      }
+      status.textContent = "";
+      if (moveFocus) notice.querySelector("h2").focus();
+      if (data.practice) editor?.refresh();
+    }
+    update(data, changed);
+  }, withAssist);
+  retry.onclick = async () => {
+    retry.disabled = true;
+    status.textContent = "Проверяю доступ…";
+    const ok = await check();
+    retry.disabled = false;
+    status.textContent = ok === false ? "Не удалось связаться с сервером. Попробуй ещё раз." : "Тренировка пока закрыта.";
+  };
+  return check;
+}
+
 // A draft can be open in two editors. Compare with the last version this
 // editor actually saw, including on browsers that delay storage events.
 function studentDrafts(warning, replaceCode) {

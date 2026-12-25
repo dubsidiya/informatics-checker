@@ -129,6 +129,41 @@ test("submitting a large control paper sends all drafts without the keepalive li
   }
 });
 
+test("a late site response or offline check cannot reopen a closed classroom", async () => {
+  const pending = [], observed = [], events = {};
+  const dom = {
+    hidden: false,
+    addEventListener(name, fn) { events[name] = fn; },
+    setInterval(fn, delay) { events.tick = fn; assert.ok(delay >= 7000 && delay < 10000); },
+  };
+  const ctx = {
+    document: dom, window: dom, observed,
+    fetch: url => new Promise((resolve, reject) => {
+      pending.push({ url, fail: reject, reply: practice => resolve({ ok: true, json: async () => ({ practice }) }) });
+    }),
+  };
+  require("node:vm").runInNewContext(storage + "\nwatchPractice(data => observed.push(data.practice), () => true)", ctx);
+  const first = events.pageshow();
+  const second = events.focus();
+  assert.equal(pending[0].url, "/api/site?assist=1");
+  pending[1].reply(false);
+  await second;
+  pending[0].reply(true);
+  await first;
+  dom.hidden = true;
+  await events.tick();
+  assert.equal(pending.length, 2);
+  dom.hidden = false;
+  const third = events.visibilitychange();
+  pending[2].fail(Error("offline"));
+  await third;
+  assert.deepEqual(observed, [false]);
+  const fourth = events.online();
+  pending[3].reply(true);
+  await fourth;
+  assert.deepEqual(observed, [false, true]);
+});
+
 function draftPage() {
   const control = require("node:fs").readFileSync(require.resolve("../web/control.js"), "utf8");
   const entries = new Map(), requests = [], timers = new Map();
@@ -138,7 +173,10 @@ function draftPage() {
     getElementById(id) {
       return nodes[id] ??= { hidden: true, addEventListener() {}, querySelectorAll: () => [] };
     },
-    addEventListener(name, fn) { events[name] = fn; },
+    addEventListener(name, fn) {
+      const previous = events[name];
+      events[name] = previous ? () => Promise.all([previous(), fn()]) : fn;
+    },
   };
   const ctx = {
     document: dom, window: dom,
@@ -348,7 +386,7 @@ test("the teacher sees the shared game code for a mistake in question 20", () =>
 test("table starter and reading help use the same delimiter, file and cell type", () => {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };
-  const ctx = { document: dom, window: dom, studentDrafts: () => ({}) };
+  const ctx = { document: dom, window: dom, studentDrafts: () => ({}), watchPracticePage() {} };
   // Load page functions without starting the network client or mounting the tutor.
   require("node:vm").runInNewContext(app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
   for (const [name, tags, row] of [
