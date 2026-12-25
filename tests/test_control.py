@@ -758,6 +758,12 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(len(review), 14)
         self.assertEqual([len(row["code"]) for row in review if "code" in row], [30000] * 10)
         self.assertTrue(all(row["code"] == code for row in review if "code" in row))
+        self.assertEqual([row["stdin"] for row in review if "stdin" in row], ["я" * 8000] * 10)
+        self.assertEqual(papers_text([attempt]).count("Ввод для input():\n" + "я" * 8000), 10)
+        from checker.store import export_attempts, export_backup_json
+        self.assertNotIn("я" * 8000, json.dumps(export_attempts(), ensure_ascii=False))
+        restored = next(r for r in export_backup_json()["attempts"] if r["id"] == attempt_id)
+        self.assertEqual(json.loads(annotate_review(restored["code"])), review)
 
     def test_parallel_question_edits_keep_both_programs_and_grade_the_combined_paper_once(self):
         from checker.store import list_attempts

@@ -1175,8 +1175,12 @@ function controlQuestionHtml(question, archived) {
 
 function controlReviewHtml(group) {
   const title = escapeHtml(group.title);
+  const stdin = group.rows[0].stdin;
+  const input = typeof stdin === "string" && stdin
+    ? `<details class="control-input"><summary>Ввод для input()</summary><pre class="snippet"><code>${escapeHtml(stdin)}</code></pre></details>`
+    : "";
   const code = group.code === undefined ? "" : group.code.trim()
-    ? `<pre class="snippet control-code" data-title="${title}">${escapeHtml(group.code)}</pre>`
+    ? `<pre class="snippet control-code" data-title="${title}"><code>${escapeHtml(group.code)}</code></pre>`
     : `<p class="muted">В редакторе кода не было.</p>`;
   const lines = group.rows.map(entry => {
     const mark = entry.ok ? "верно" : entry.code_issue === "syntax" ? "ошибка синтаксиса" : entry.needs_code ? "не засчитано, нет кода" : "неверно";
@@ -1189,7 +1193,7 @@ function controlReviewHtml(group) {
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}<span>Ответ ученика — ${escapeHtml(answer)} · ${mark}</span>${right}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question, group.rows[0].archived)}${lines}${code}
+    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(group.rows[0].question, group.rows[0].archived)}${lines}${input}${code}
   </li>`;
 }
 

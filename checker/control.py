@@ -1244,6 +1244,8 @@ def papers_text(records: list[dict]) -> str:
                 lines.append("Верно" if row.get("ok") else "Неверно")
             if "code" in row:
                 code = str(row.get("code") or "").strip()
+                if isinstance(row.get("stdin"), str) and row["stdin"]:
+                    lines.extend(["Ввод для input():", row["stdin"]])
                 lines.append("Код:")
                 lines.append(code or "(кода нет)")
             lines.append("")

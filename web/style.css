@@ -703,9 +703,9 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 .control-review .control-right { color: var(--ok); }
 .control-review .control-answer.ok { color: var(--ok); }
 .control-review li .control-answer { display: flex; flex-wrap: wrap; gap: 2px 12px; overflow-wrap: anywhere; font-weight: 500; }
-.control-question { margin: 6px 0; color: var(--ink); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
-.control-question summary { width: fit-content; padding-block: 4px; color: var(--info); cursor: pointer; font-weight: 600; }
-.control-question summary:hover { text-decoration: underline; }
+.control-question, .control-input { margin: 6px 0; color: var(--ink); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+:is(.control-question, .control-input) summary { width: fit-content; padding-block: 4px; color: var(--info); cursor: pointer; font-weight: 600; }
+:is(.control-question, .control-input) summary:hover { text-decoration: underline; }
 .control-question > div { margin-block: 8px; white-space: pre-wrap; }
 .control-question a { display: inline-block; margin-bottom: 6px; color: var(--info); }
 .only-wrong .control-review :is(li, .control-answer).ok { display: none; }
@@ -1751,8 +1751,8 @@ summary { cursor: pointer; }
   .control-caption { display: block; color: var(--muted); font-size: 13px; }
   .teacher-drawer-head { flex-wrap: wrap; }
   .teacher-drawer-panel .ghost-btn, .teacher-drawer-actions .ghost-link,
-  .control-tools .ghost-link, .control-question summary { min-height: 40px; }
-  .control-question summary { padding-block: 9px; }
+  .control-tools .ghost-link, :is(.control-question, .control-input) summary { min-height: 40px; }
+  :is(.control-question, .control-input) summary { padding-block: 9px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button, .site-nav a, .ghost-link { transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }

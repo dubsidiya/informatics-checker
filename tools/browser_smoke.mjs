@@ -1087,6 +1087,7 @@ async function transferJournal(page, source, target) {
   await page.call("Emulation.clearDeviceMetricsOverride", {});
   assert(await page.js(`[...attemptBox.querySelectorAll(".control-code")].every((block,i) =>
     block.textContent === ("#" + "я".repeat(29978) + "\\nprint(" + i + ")").padEnd(30000, " "))`));
+  assert.deepEqual(await page.js('[...attemptBox.querySelectorAll(".control-input pre")].map(el => el.textContent === "ф".repeat(8000))'), Array(10).fill(true));
   console.log("ok  backup upload twice, two attempts, all ten programs identical");
 }
 

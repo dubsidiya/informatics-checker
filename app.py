@@ -397,6 +397,7 @@ class Handler(SimpleHTTPRequestHandler):
             question = public_task(item["id"], bank)
             draft = drafts.get(item["id"]) if isinstance(drafts, dict) else None
             code = draft.get("code") if isinstance(draft, dict) and isinstance(draft.get("code"), str) else ""
+            stdin = draft.get("stdin") if isinstance(draft, dict) and isinstance(draft.get("stdin"), str) else ""
             parts = task.get("parts") or []
             part_marks = item.get("parts")
             raw = given.get(item["id"], "")
@@ -419,6 +420,7 @@ class Handler(SimpleHTTPRequestHandler):
                     row["grading"] = {"expected": task["answer"][index]}
                     if index == 0:
                         row["code"] = code
+                        row["stdin"] = stdin
                         row["grading"]["question"] = question
                     if item.get("needs_code"):
                         row["needs_code"] = True
@@ -432,6 +434,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "answer": str(raw if type(raw) in (str, int) else ""),
                 "ok": bool(item["ok"]),
                 "code": code,
+                "stdin": stdin,
                 "grading": {"expected": task["answer"], "question": question},
                 **({"needs_code": True, "code_issue": item.get("code_issue")} if item.get("needs_code") else {}),
             })
