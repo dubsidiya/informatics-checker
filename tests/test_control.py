@@ -464,6 +464,17 @@ class ControlApiTests(unittest.TestCase):
         self.assertEqual(restored["current"], 4)
         self.assertEqual(restored["answers"][pid], "0")
         self.assertEqual(restored["drafts"][pid]["code"], "print(0)")
+        status, _, error = self._request(
+            "POST", "/api/control/grade", dict(base, savedAt=100), cookie, session["csrf"]
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("свежий черновик", error["detail"])
+        from checker.control import submission_for_grade
+
+        # A second tab's countdown must not hand in its empty fields.
+        given, used = submission_for_grade(restored, {"savedAt": 100}, deadline=50, now=51)
+        self.assertEqual(given, restored["answers"])
+        self.assertEqual(used, restored["drafts"])
         send("grade", newest)
         self.assertEqual(send("progress", newest)["state"], "finished")
 

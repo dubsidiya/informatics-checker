@@ -58,6 +58,11 @@ class OfflineControlTests(unittest.TestCase):
         late = self.post("control/progress", dict(base, savedAt=100))
         self.assertEqual(late["state"], "stale")
         self.assertEqual(self.post("control/resume", base)["progress"]["answers"][key], "10")
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.post("control/grade", dict(base, savedAt=0))
+        with rejected.exception as response:
+            self.assertEqual(response.code, 400)
+            self.assertIn("свежий черновик", json.load(response)["detail"])
         final = dict(base, answers={key: 0}, drafts={key: {"code": "print(0)"}})
         result = self.post("control/grade", final)
         self.assertEqual(self.post("control/grade", edit), result)

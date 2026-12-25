@@ -958,6 +958,21 @@ def progress_is_stale(previous: object, incoming: dict) -> bool:
     return isinstance(old, int) and old > incoming["savedAt"]
 
 
+def submission_for_grade(saved: dict, body: dict, deadline: float, now: float) -> tuple[dict, dict]:
+    """Keep the same revision of the answers and code, including at automatic hand-in."""
+    previous = clean_progress(saved)
+    incoming = clean_progress(body)
+    if "savedAt" in body and progress_is_stale(previous, incoming):
+        if now < deadline:
+            raise ControlError("Есть более свежий черновик. Обнови страницу и проверь ответы перед сдачей.")
+        return previous["answers"], previous["drafts"]
+    answers = answers_on_time(deadline, body.get("answers"), previous["answers"], now)
+    drafts = previous["drafts"]
+    if not past_grace(deadline, now):
+        drafts.update(incoming["drafts"])
+    return answers, drafts
+
+
 _SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 _SUP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 

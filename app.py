@@ -20,7 +20,7 @@ from checker.config import get_config, reset_config
 from checker.control import (
     BY_ID,
     ControlError,
-    answers_on_time,
+    submission_for_grade,
     clean_progress,
     grade_variant,
     reject_bare_answers,
@@ -257,12 +257,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._control_progress(session, str(payload.get("token") or ""), payload)
                 return
             else:
-                result = self._control_grade(
-                    session,
-                    str(payload.get("token") or ""),
-                    payload.get("answers"),
-                    payload.get("drafts"),
-                )
+                result = self._control_grade(session, str(payload.get("token") or ""), payload)
         except ControlError as exc:
             self._send_json({"detail": str(exc)}, 400)
             return
@@ -480,7 +475,7 @@ class Handler(SimpleHTTPRequestHandler):
         result["deadline"] = view.get("deadline", int(float(fresh["deadline"]) * 1000))
         return self._with_progress(result, fresh)
 
-    def _control_grade(self, session: dict, token: str, answers: object, drafts: object = None) -> dict:
+    def _control_grade(self, session: dict, token: str, payload: dict) -> dict:
         student_id = session["student_id"]
         sitting = self._control_sitting(student_id, token)
         if not sitting:
@@ -491,11 +486,7 @@ class Handler(SimpleHTTPRequestHandler):
             return stored
         received = time.time()
         deadline = float(sitting["deadline"])
-        saved = clean_progress(self._saved_progress(sitting))
-        graded = answers_on_time(deadline, answers, saved["answers"], now=received)
-        kept_drafts = saved["drafts"]
-        if not past_grace(deadline, received):
-            kept_drafts.update(clean_progress({"drafts": drafts})["drafts"])
+        graded, kept_drafts = submission_for_grade(self._saved_progress(sitting), payload, deadline, received)
         result = reject_bare_answers(grade_variant(student_id, token, graded), graded, kept_drafts)
         result["finished"] = True
         result["expired"] = received >= deadline

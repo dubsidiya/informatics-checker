@@ -100,7 +100,7 @@ os.environ["TEACHER_PIN"] = _secret()
 
 from checker.control import (  # noqa: E402
     ControlError,
-    answers_on_time,
+    submission_for_grade,
     clean_progress,
     grade_variant,
     new_variant,
@@ -236,17 +236,6 @@ def _resume(state: dict, session: dict, token: str) -> dict:
     raise ControlError("Войди в свой аккаунт и открой свой вариант.")
 
 
-def _drafts_for(sitting: dict, submitted: object, now: float | None = None) -> dict:
-    progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
-    saved = progress.get("drafts") if isinstance(progress.get("drafts"), dict) else {}
-    if past_grace(float(sitting["deadline"]), now):
-        return saved
-    incoming = clean_progress({"drafts": submitted if isinstance(submitted, dict) else {}})["drafts"]
-    merged = dict(saved)
-    merged.update(incoming)
-    return merged
-
-
 def _report_token() -> str:
     found = os.environ.get("CONTROL_REPORT_TOKEN", "").strip()
     if found:
@@ -303,7 +292,7 @@ def save_report(name: str, text: str) -> Path:
 def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> dict:
     if sitting.get("finished") and isinstance(sitting.get("result"), dict):
         return dict(sitting["result"])
-    used = drafts if isinstance(drafts, dict) else _drafts_for(sitting, None)
+    used = drafts if isinstance(drafts, dict) else sitting.get("progress", {}).get("drafts") or {}
     graded = answers if isinstance(answers, dict) else {}
     result = reject_bare_answers(
         grade_variant(sitting["student_id"], sitting["token"], graded),
@@ -331,19 +320,15 @@ def _finish(state: dict, sitting: dict, answers: dict, drafts: dict | None) -> d
     return result
 
 
-def _grade(state: dict, session: dict, token: str, answers: object, drafts: object) -> dict:
+def _grade(state: dict, session: dict, token: str, payload: dict) -> dict:
     sitting = state["papers"].get(session["id"])
     if not isinstance(sitting, dict) or sitting.get("token") != token:
         raise ControlError("Эта контрольная уже другая. Обнови страницу.")
     if sitting.get("finished") and isinstance(sitting.get("result"), dict):
         return dict(sitting["result"])
-    saved = {}
     progress = sitting.get("progress") if isinstance(sitting.get("progress"), dict) else {}
-    if isinstance(progress.get("answers"), dict):
-        saved = progress["answers"]
-    now = time.time()
-    graded = answers_on_time(float(sitting["deadline"]), answers, saved, now)
-    return _finish(state, sitting, graded, _drafts_for(sitting, drafts, now))
+    graded, drafts = submission_for_grade(progress, payload, float(sitting["deadline"]), time.time())
+    return _finish(state, sitting, graded, drafts)
 
 
 def _progress(state: dict, session: dict, token: str, payload: dict) -> dict:
@@ -626,13 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(result)
                 return
             if path == "/api/control/grade":
-                result = _grade(
-                    state,
-                    session,
-                    str(payload.get("token") or ""),
-                    payload.get("answers"),
-                    payload.get("drafts"),
-                )
+                result = _grade(state, session, str(payload.get("token") or ""), payload)
                 self._json(result)
                 return
         self._json({"detail": "Страница не найдена"}, 404)
