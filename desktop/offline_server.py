@@ -285,7 +285,7 @@ def _report_token() -> str:
 
 
 def _report_url() -> str:
-    return os.environ.get("CONTROL_REPORT_URL", "http://77.90.25.82/api/control/report").strip()
+    return os.environ.get("CONTROL_REPORT_URL", "https://77.90.25.82/api/control/report").strip()
 
 
 def _flush_safe() -> None:

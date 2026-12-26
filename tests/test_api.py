@@ -98,6 +98,48 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(data.get("deployed_at"))
         self.assertIn("МСК", data.get("deployed_at_msk", ""))
 
+    def test_https_proxy_keeps_login_secure_and_rejects_plaintext_origins(self):
+        from dataclasses import replace
+        from checker.config import get_config
+        from checker.http_security import RateLimiter
+
+        origin = "https://checker.test"
+        config = replace(get_config(), public_origin=origin)
+        proxy = {"Host": "checker.test", "X-Forwarded-Proto": "https"}
+        with patch("app.get_config", return_value=config), patch("app._RATE", RateLimiter()):
+            for key, value in (("Origin", "http://checker.test"), ("Referer", "http://checker.test/control")):
+                status, _, _ = self._request("POST", "/api/student/logout", {}, headers={**proxy, key: value})
+                self.assertEqual(status, 403)
+            for role, action, body in (
+                ("student", "register", {"student": "HTTPS Ученик", "password": "test-pass"}),
+                ("teacher", "login", {"pin": self.pin}),
+            ):
+                status, headers, _ = self._request(
+                    "POST", f"/api/{role}/{action}", body, headers={**proxy, "Origin": origin}
+                )
+                self.assertEqual(status, 200)
+                cookies = {v.split("=", 1)[0]: v for k, v in headers if k.lower() == "set-cookie"}
+                self.assertIn("HttpOnly", cookies[role])
+                self.assertNotIn("HttpOnly", cookies[role + "_csrf"])
+                for name in (role, role + "_csrf"):
+                    self.assertIn("Secure", cookies[name].split("; "))
+
+    def test_local_http_login_does_not_require_tls(self):
+        from dataclasses import replace
+        from checker.config import get_config
+
+        host = f"127.0.0.1:{self.port}"
+        with patch("app.get_config", return_value=replace(get_config(), public_origin="")):
+            status, headers, _ = self._request(
+                "POST", "/api/student/register", {"student": "HTTP Ученик", "password": "test-pass"},
+                headers={"Origin": "http://" + host, "X-Forwarded-Proto": "https"},
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(self._cookie(headers, "student"))
+        for key, value in headers:
+            if key.lower() == "set-cookie":
+                self.assertNotIn("Secure", value.split("; "))
+
     def test_livez_readyz(self):
         status, _, data = self._request("GET", "/livez")
         self.assertEqual(status, 200)

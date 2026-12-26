@@ -4,9 +4,9 @@
 
 - ОС: Ubuntu 24.04 LTS
 - Ресурсы: 2 vCPU, 4 GB RAM, примерно 69 GB диска
-- Адрес: `http://77.90.25.82`
+- Адрес после включения HTTPS — [https://77.90.25.82](https://77.90.25.82)
 - Python: 3.13
-- Приложение слушает только `127.0.0.1:8765`, снаружи открыт порт 80 через Nginx
+- Приложение слушает только `127.0.0.1:8765`. TLS завершает Nginx.
 
 ## Расположение
 
@@ -32,7 +32,8 @@ journalctl -u informatics-checker -f
 
 ```bash
 curl http://127.0.0.1/health
-curl http://77.90.25.82/health
+curl -fsS https://77.90.25.82/health
+python3 deploy/https/check.py
 ```
 
 Проверка Nginx:
@@ -41,6 +42,35 @@ curl http://77.90.25.82/health
 nginx -t
 systemctl reload nginx
 ```
+
+## HTTPS на IP-адресе
+
+Конфигурация в `deploy/https/` рассчитана на Ubuntu 24.04, Nginx 1.24 и IP-адрес проекта.
+Перед изменениями сохраните копии базы, конфигурации Nginx и файла окружения в закрытом каталоге root.
+
+1. Создайте `/var/www/informatics-acme/.well-known/acme-challenge/` и добавьте в действующий HTTP-сервер только блок `location ^~ /.well-known/acme-challenge/` из шаблона. Проверьте `nginx -t`, перечитайте конфигурацию и проверьте доступность тестового файла извне.
+2. Установите Certbot 5.4 или новее в отдельное окружение `/opt/informatics-certbot`. После регистрации в [Let's Encrypt](https://letsencrypt.org/2026/03/11/shorter-certs-certbot) проверьте выпуск с `--dry-run`, затем выполните команду без него.
+
+```bash
+/opt/informatics-certbot/bin/certbot certonly --preferred-profile shortlived \
+  --webroot -w /var/www/informatics-acme --ip-address 77.90.25.82 --cert-name 77.90.25.82
+```
+
+3. Проверьте SAN сертификата и срок действия. Установите шаблон `informatics-checker.conf` по пути `/etc/nginx/sites-available/informatics-checker`. Убедитесь в доступности 443/tcp снаружи до включения перенаправления на HTTPS. Адрес для Nginx и значение `PUBLIC_ORIGIN=https://77.90.25.82` в файле окружения должны совпадать. Выполните `nginx -t`, перечитайте конфигурацию и перезапустите `informatics-checker`.
+4. Установите файлы `informatics-certbot.service` и `informatics-certbot.timer` в `/etc/systemd/system/` под владельцем root. Срок действия сертификата короткий. Таймер проверяет продление трижды в сутки, после обновления сертификата Certbot проверяет и перечитывает конфигурацию Nginx.
+
+```bash
+systemctl daemon-reload
+systemctl enable --now informatics-certbot.timer
+systemctl list-timers informatics-certbot.timer
+/opt/informatics-certbot/bin/certbot renew --cert-name 77.90.25.82 --dry-run --no-random-sleep-on-renew
+journalctl -u informatics-certbot.service --since yesterday
+python3 deploy/https/check.py
+```
+
+Старые ссылки в браузере ведут на тот же путь по HTTPS. Черновики в хранилище браузера привязаны к протоколу. Перед переходом сохраните несданный код из открытых вкладок. История сданных работ хранится на сервере.
+
+Для старых клиентов сохранены три обработчика HTTP POST без cookies (`/api/control/report`, `/api/ans/review`, `/api/ans/tutor-reply`). Новые клиенты должны использовать HTTPS. После перевода старых программ и отправителей удалите исключение из HTTP-блока.
 
 ## Версия на сайте
 
@@ -88,8 +118,7 @@ bash /opt/informatics-checker/deploy/update.sh --rollback
 
 ## Безопасность
 
-- Firewall разрешает только порты `22/tcp` и `80/tcp`.
-- Вход по SSH пока по паролю. Пароль и пин учителя в git не хранятся.
+- Для SSH нужен `22/tcp`, для сайта и продления сертификата нужны `80/tcp` и `443/tcp`. Порт приложения наружу не открывается.
 - Код учеников запускается локальным sandbox-раннером приложения.
 - Root-пароль и приватный SSH-ключ не должны храниться в Git или этом файле.
 - PIN учителя хранится только в `/etc/informatics-checker.env` в виде `TEACHER_PIN_HASH`.

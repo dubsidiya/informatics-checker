@@ -829,10 +829,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Request-Id", self.request_id)
 
     def _set_cookie(self, name: str, value: str, max_age: int, httponly: bool = True) -> None:
-        # The VPS is currently served over plain HTTP.  Setting Secure on an
-        # HTTP origin makes browsers silently discard the session cookies, so
-        # the next /api/check request looks unauthenticated.  Use the actual
-        # configured public scheme; HTTPS deployments still get Secure.
+        # Nginx terminates TLS. Use the configured public scheme, not the
+        # plain HTTP connection from the proxy to this handler.
         secure = self._cfg().public_origin.lower().startswith("https://")
         self.send_header(
             "Set-Cookie",

@@ -137,7 +137,10 @@ def origin_allowed(
     if public_origin:
         allowed.add(public_origin.rstrip("/"))
     if host:
-        allowed.add(f"http://{host}".rstrip("/"))
+        # The reverse proxy speaks HTTP locally even on an HTTPS-only site.
+        # Never add a plaintext browser origin simply because Host matches.
+        if not public_origin.lower().startswith("https://"):
+            allowed.add(f"http://{host}".rstrip("/"))
         allowed.add(f"https://{host}".rstrip("/"))
     if origin:
         return origin.rstrip("/") in allowed
