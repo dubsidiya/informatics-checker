@@ -1039,11 +1039,74 @@ test("editing a previous line or a comprehension keeps the appropriate IP bindin
   assert(!atCursor("ip_network(s, st|rict=True)").includes("strict=False"));
 });
 
-test("every published EGE 13 reference can complete its attributes at the dot", () => {
-  const ids = new Set(require("../data/ege_bank.json")["13"]);
+test("EGE 13 keeps addresses and subnet types through slices and iteration", () => {
+  const net = "from ipaddress import *\nnet = ip_network('192.0.2.0/29')\n";
+  const packed = [
+    "for ip in list(net)[1:-1]:\n    ip.pa",
+    "ips = tuple(net.hosts())[::-1]\nips[-1].pa",
+    "ips = sorted(net, key=int)\nips[0].pa",
+    "for ip in reversed(list(net)):\n    ip.pa",
+    "for ip in set(net.hosts()):\n    ip.pa",
+    "ip = next(filter(int, net))\nip.pa",
+    "for i, ip in enumerate(sorted(net.hosts())[1:]):\n    ip.pa",
+    "for ip, mask in zip(net, net.subnets()):\n    ip.pa",
+    "def first(ips: list[IPv4Address]):\n    return ips[0].pa",
+  ];
+  for (const source of packed) assert.deepEqual(hints(net + source), ["packed"], source);
+  assert.deepEqual(hints(net + "for ip, mask in zip(net, net.subnets()):\n    mask.netm"), ["netmask"]);
+  assert.deepEqual(hints(net + "subs = sorted(net.subnets())\nsubs[0].pre"), ["prefixlen"]);
+  assert.deepEqual(hints(net + "def size(n: tuple[IPv4Network, ...]):\n    n[0].bro"), ["broadcast_address"]);
+  assert.deepEqual(hints(net + "net[1].packed[1:].he"), ["hex"]);
+  assert.deepEqual(hints(net + "net[1].packed[0].bit_c"), ["bit_count"]);
+  assert.deepEqual(hints(net + "for octet in net[0].packed:\n    octet.bit_c"), ["bit_count"]);
+  assert.deepEqual(hints(net + "list(net)[1:-1].ap"), ["append"]);
+  assert.deepEqual(hints(net + "list(net)[1:-1].is_pr"), []);
+  assert.deepEqual(hints(net + "sorted = lambda it: []\nsorted(net)[0].is_pr"), []);
+  assert.deepEqual(hints(net + "list(net.hosts())[0].netm"), []);
+});
+
+test("IP comprehensions keep the type of the expression and do not leak the loop name", () => {
+  const net = "net = ip_network(s)\nip = []\n";
+  const ips = net + "ips = [ip for ip in net if ip.is_private]\n";
+  assert.deepEqual(hints(ips + "ips[-1].pa"), ["packed"]);
+  assert.deepEqual(hints(ips + "ip.ap"), ["append"]);
+  assert.deepEqual(hints(net + "bits = [int(ip) for ip in net]\nbits[0].bit_c"), ["bit_count"]);
+  assert.deepEqual(hints(net + "bits = [int(ip) for ip in net]\nbits[0].is_pr"), []);
+  assert.deepEqual(hints(net + "b = [n.broadcast_address for n in net.subnets()]\nb[0].pa"), ["packed"]);
+  assert.deepEqual(hints(net + "hosts = [ip for n in net.subnets() for ip in n.hosts()]\nhosts[-1].pa"), ["packed"]);
+  assert.deepEqual(hints(net + "hosts = {ip for ip in net}\nfor addr in hosts:\n    addr.pa"), ["packed"]);
+  assert.deepEqual(hints(net + "g = (ip for ip in net)\nnext(g).pa"), ["packed"]);
+  assert.deepEqual(hints(net + "next(ip for ip in net if ip.is_private).pa"), ["packed"]);
+  assert.deepEqual(hints(net + "ips = [ip for ip in net]\nips = []\nips[0].is_pr"), []);
+});
+
+test("CSV, regular expressions and date helpers preserve Python call and value syntax", () => {
+  const match = (s, name) => complete(analyze(s), s.length)?.items.find(x => x.name === name);
+  assert.equal(match("import csv as table\ntable.rea", "reader").kind, "функция");
+  assert.equal(match("from csv import rea", "reader").kind, "импорт");
+  assert.equal(match("from csv import reader\nrea", "reader").kind, "функция");
+  assert.equal(match("import re\nfor m in re.finditer(rx, s):\n    m.gr", "group").kind, "метод");
+  assert.deepEqual(hints("import re\nm = re.search(rx, s)\nm.group().cou"), ["count"]);
+  assert.deepEqual(hints("import re\nm = re.search(rx, s)\nm.ap"), []);
+  const date = "import datetime as dt\n";
+  assert.equal(match(date + "dt.da", "date").kind, "функция");
+  assert.equal(match(date + "dt.tim", "timedelta").kind, "функция");
+  const f = date + "def stamp(v):\n    return dt.date(2020, 1, 1) + dt.timedelta(days=v)\n";
+  assert.equal(match(f + "stamp(1).ye", "year").kind, "свойство");
+  assert.deepEqual(hints(f + "stamp(0).year.bit_"), ["bit_count", "bit_length"]);
+  assert.deepEqual(hints("def subnet(s): return ip_network(s)\nsubnet(s).netm"), ["netmask"]);
+  assert.deepEqual(hints("def pair(s): return ip_network(s), 1\npair(s).netm"), []);
+  assert.deepEqual(hints("def amb(s):\n    if s: return []\n    return ip_network(s)\namb(s).netm"), []);
+  assert.deepEqual(hints("def subnet(s) -> list: return ip_network(s)\nsubnet(s).ap"), ["append"]);
+});
+
+test("published Python attributes remain selectable while typing and when revisiting a line", () => {
+  const bank = require("../data/ege_bank.json");
+  const ips = new Set(bank["13"]);
+  const ids = new Set(Object.values(bank).flat());
   const solutions = require("../data/solution_manifest.json").filter(x => ids.has(x.id));
   assert.equal(solutions.length, ids.size);
-  let properties = 0;
+  let ipProperties = 0;
   for (const { id, source } of solutions) {
     const parsed = analyze(source);
     parsed.tree.iterate({ enter(cursor) {
@@ -1052,14 +1115,18 @@ test("every published EGE 13 reference can complete its attributes at the dot", 
       const owner = cursor.node.parent;
       const called = owner.parent.name === "CallExpression" && owner.parent.firstChild.to === cursor.to;
       for (const context of [parsed, analyze(source.slice(0, cursor.from))]) {
-        const found = complete(context, cursor.from)?.items.find(entry => entry.name === property);
-        assert.ok(found, id + " ." + property);
-        assert.equal(["функция", "метод"].includes(found.kind), called, id + " ." + property);
+        const match = complete(context, cursor.from)?.items.find(item => item.name === property);
+        assert.ok(match, id + " ." + property);
+        // map(''.join, words) passes a method as a value. Elsewhere in the
+        // bank bare attributes such as net.netmask and stamp.year are values.
+        if (owner.parent.name !== "ArgList" || ips.has(id)) {
+          assert.equal(["функция", "метод"].includes(match.kind), called, id + " ." + property);
+        }
       }
-      properties++;
+      if (ips.has(id)) ipProperties++;
     } });
   }
-  assert(properties >= ids.size);
+  assert(ipProperties >= ips.size);
 });
 
 test("do not offer completions in strings or comments, or overwrite a full keyword", () => {

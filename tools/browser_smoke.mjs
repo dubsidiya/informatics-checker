@@ -1869,6 +1869,23 @@ async function checkNetworkCompletion(send) {
     assert.equal(await pupil.js("getCode()"), base + line.replace("|", ""));
   }
   console.log("ok  EGE 13 dot completion defers the unfinished member warning and replaces names without duplicating suffixes");
+  for (const [line, choice, inserted] of [
+    ["for ip in list(net)[1:-1]:\n    print(ip.pa|)", "packed", "packed"],
+    ["ips = [a for a in net if a.is_private]\nprint(ips[-1].pa|)", "packed", "packed"],
+    ["subs = sorted(net.subnets())\nprint(subs[0].netm|)", "netmask", "netmask"],
+    ["for ip in list(net.hosts()):\n    print(ip.packed.he|)", "hex", "hex()"],
+    ["ints = [int(ip) for ip in net]\nprint(ints[1].bit_c|)", "bit_count", "bit_count()"],
+  ]) {
+    const [before, after] = line.split("|");
+    const prefix = before.match(/\w+$/)[0];
+    const start = before.slice(0, -prefix.length);
+    await edit(start + "|" + after);
+    for (const text of prefix) await pupil.call("Input.insertText", { text });
+    await pupil.until(suggestion + " === " + JSON.stringify(choice));
+    await key("Tab", 9);
+    assert.equal(await pupil.js("getCode()"), base + start + inserted + after);
+  }
+  console.log("ok  EGE 13 slices and comprehensions keep address, subnet, bytes and integer completions");
   const helper = "def size(net):\n    net = []\n    return len(net)\n";
   await edit(helper + "print(net.netm|)");
   await key(" ", 32, 2);

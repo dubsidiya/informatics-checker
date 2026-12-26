@@ -536,7 +536,7 @@ class TutorApiTests(unittest.TestCase):
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):
                 self.assertIn('/static/editor.js?v=20261226format"', html)
-                self.assertIn('/static/python-tools.js?v=20261225scope"', html)
+                self.assertIn('/static/python-tools.js?v=20261226lists"', html)
                 self.assertIn('/static/debugger.js?v=20261225bits"', html)
                 self.assertIn('/static/debugger.css?v=20261225bits"', html)
         self.assertIn("/api/tutor/status/", app_js)
