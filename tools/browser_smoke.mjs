@@ -39,6 +39,8 @@ if ${JSON.stringify(name)} == "mentor":
         text = "В ответе запиши " + " и ".join(outputs(payload)) + "."
         if payload["action"] == "next_step":
             text = "Проверь отдельно первую и последнюю пару в файле."
+        if payload["action"] == "ask_review" and payload["code"] == "print(-1)" and payload["latest_review"]:
+            text = "В проверенной программе выводится постоянное число."
         tutor_live.save_tutor_reply({"request_id": request_id, "reply": text})
     ans_review.enabled = tutor_live.webhook_configured = lambda: True
     ans_review._deliver, tutor_live._deliver = review, tutor
@@ -706,9 +708,11 @@ async function checkMentor(page) {
   await page.until("replies.length === 1");
   assert(await page.js('replies[0].draft.attempt_id === lastCheck.attempt_id && replies[0].data.reply.length > 0'));
   await page.js('editor.setValue("print(2)"); resumeReview()');
-  assert(await page.js("reviewSignal.aborted"));
+  await page.until('document.querySelector(".ans-review [data-tutor-ask]")');
+  assert(await page.js('!reviewSignal.aborted && document.querySelector(".ans-review p").textContent === "ПРОШЛЫЙ РАЗБОР"'));
+  assert(await page.js('document.querySelector(".ans-review [data-draft-stamp]").getClientRects().length > 0'));
   await page.until('!els.tutorLoading.getClientRects().length && !els.tutorChips.querySelector("button:disabled")');
-  assert(await page.js('!tutorReviewReady && !els.tutorSees.textContent.includes("проверка")'));
+  assert(await page.js('!lastCheck && !els.result.textContent && !els.tutorSees.textContent.includes("проверка")'));
   assert(await page.js('!els.tutorHistory.querySelector("[data-draft-stamp]").hidden && loadTutorHistory(currentId).length === 2'));
   await page.js('els.tutorChips.querySelector("[data-tutor-chip=start]").click()');
   await page.until("replies.length === 2");
@@ -717,7 +721,7 @@ async function checkMentor(page) {
   assert(await page.js('!!els.tutorChips.querySelector("button:disabled") && replies[1].draft.attempt_id === 0'));
   await page.js("replies[1].resolve()");
   await page.until('els.tutorHistory.querySelectorAll("article").length === 4 && !els.tutorHistory.querySelector(".pending")');
-  assert(await page.js('loadTutorHistory(currentId)[3].text === replies[1].data.reply && !tutorReviewReady'));
+  assert(await page.js('loadTutorHistory(currentId)[3].text === replies[1].data.reply && !!document.querySelector(".ans-review")'));
   console.log("ok  edited draft, late review and two out-of-order mentor responses");
 
   await page.js(`
@@ -735,7 +739,7 @@ async function checkMentor(page) {
   await page.until('typeof resumePoll === "function"');
   await page.js('openProblem("ege7-177", true)');
   await page.js('resumePoll(); window.fetch = realFetch');
-  assert(await page.js('pollSignal.aborted && !els.tutorHistory.textContent && loadTutorHistory("sum-two").length === 4'));
+  assert(await page.js('pollSignal.aborted && reviewSignal.aborted && !document.querySelector(".ans-review") && !els.tutorHistory.textContent && loadTutorHistory("sum-two").length === 4'));
   await page.js('openProblem("sum-two", true)');
   console.log("ok  changing tasks cancels mentor polling and preserves only complete messages");
 
@@ -1940,23 +1944,54 @@ async function checkMentorOutput(send) {
   assert(!(await pupil.js('els.tutorHistory.textContent')).includes("В ответе запиши"));
   console.log("ok  private result pairs withheld from both mentor replies, useful feedback survives a reload");
 
+  const firstAttempt = await pupil.js("lastCheck.attempt_id");
+  const label = 'document.querySelector(".ans-review [data-draft-stamp]")';
+  await pupil.js('editor.replaceRange("# ", { line: 0, ch: 0 })');
+  assert.equal(await pupil.js(review), feedback);
+  assert(await pupil.js(`!lastCheck && !els.result.textContent && !${label}.hidden && ${label}.textContent === "К предыдущей версии кода"`));
+  await pupil.js("editor.undo()");
+  assert(await pupil.js(`${label}.hidden`));
+  await pupil.js('editor.setValue("print(-2)")');
+  await pupil.reload();
+  await pupil.until('document.querySelector(".ans-review [data-tutor-ask]")');
+  assert.equal(await pupil.js(review), feedback);
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && !els.result.textContent && getCode() === "print(-2)"`));
+  await pupil.js('document.querySelector(".ans-review [data-tutor-ask]").click()');
+  await pupil.until('!tutorRequest && els.tutorHistory.querySelectorAll(".assistant").length === 3');
+  assert(await pupil.js(`els.tutorHistory.lastElementChild.textContent.includes("В проверенной программе выводится постоянное число.") &&
+    !els.tutorHistory.lastElementChild.querySelector("[data-draft-stamp]").hidden`));
+  await pupil.js('els.run.click()');
+  await pupil.until(`lastCheck?.attempt_id > ${firstAttempt} && document.querySelector(".ans-review [data-tutor-ask]")`);
+  assert(await pupil.js(`document.querySelectorAll(".ans-review").length === 1 && ${label}.hidden &&
+    Number(document.querySelector(".ans-review").dataset.attempt) === lastCheck.attempt_id`));
+  console.log("ok  edits, undo and reload retain the mentor review, follow-ups use its attempt and a new check replaces it");
+
   await pupil.js('openProblem("ege13-32", true)');
   await pupil.until('currentProblem?.id === "ege13-32" && !els.run.disabled');
   await pupil.js(`
     window.baseFetch = window.fetch;
     window.fetch = async (url, opts) => {
+      if (url === "/api/check") {
+        const result = await baseFetch(url, opts);
+        await new Promise(resolve => window.showVerdict = resolve);
+        return result;
+      }
       if (url.startsWith("/api/ans/review?")) await new Promise(resolve => window.deliver = resolve);
       return baseFetch(url, opts);
     };
     editor.setValue("from ipaddress import ip_network\\nnet = ip_network('10.18.134.220/255.255.255.192')\\nprint(net.num_addresses)");
     els.run.click();
   `);
+  await pupil.until('typeof showVerdict === "function"');
+  await pupil.js('editor.setValue("print(3)"); showVerdict()');
   await pupil.until('typeof deliver === "function"');
-  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Подсказка проверки" && !tutorReviewReady'));
+  assert(await pupil.js(`!lastCheck && !${label}.hidden && els.result.textContent.includes("Код изменился")`));
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Подсказка проверки" && !activeReview.ready'));
   assert((await pupil.js(review)).includes("strict"));
   await pupil.js('window.fetch = baseFetch; deliver()');
-  await pupil.until('tutorReviewReady && document.querySelector(".ans-review [data-tutor-ask]")');
-  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review .muted")'));
+  await pupil.until('activeReview?.ready && document.querySelector(".ans-review [data-tutor-ask]")');
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && getCode() === "print(3)"`));
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review p.muted")'));
   assert(!(await pupil.js(review)).includes("Ответ должен быть"));
   console.log("ok  specific IP tip appears before the filtered review and is replaced on delivery");
 
@@ -1977,16 +2012,18 @@ async function checkMentorOutput(send) {
   await pupil.call("Page.enable");
   const hook = await pupil.call("Page.addScriptToEvaluateOnNewDocument", { source: holdReview });
   await pupil.reload();
-  await pupil.until('typeof resumeReview === "function" && !tutorReviewReady');
+  await pupil.until('typeof resumeReview === "function" && !activeReview.ready');
   assert.equal(await pupil.js(review), quick);
   assert.equal(await pupil.js("lastCheck.attempt_id"), attempt);
   await pupil.call("Page.removeScriptToEvaluateOnNewDocument", hook);
   await pupil.js("window.fetch = baseFetch; resumeReview()");
-  await pupil.until("tutorReviewReady");
-  assert.notEqual(await pupil.js(review), quick);
+  await pupil.until("activeReview?.ready");
+  const finalReview = await pupil.js(review);
+  assert.notEqual(finalReview, quick);
   await pupil.js('editor.setValue("print(1)")');
-  await pupil.until('!document.querySelector(".ans-review") && !tutorReviewReady');
-  console.log("ok  EGE hint survives refresh, gives way to the review and clears on editing");
+  assert.equal(await pupil.js(review), finalReview);
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && activeReview.attemptId === ${attempt}`));
+  console.log("ok  EGE hint survives refresh and gives way to the review, which stays visible on editing");
 }
 
 async function checkCompactResults(send) {
