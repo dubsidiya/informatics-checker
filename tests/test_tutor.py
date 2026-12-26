@@ -423,12 +423,36 @@ class TutorApiTests(unittest.TestCase):
         self.assertEqual(last, 429)
         self.assertIn("detail", data)
 
+    def test_reading_previews_are_bounded_and_only_use_the_public_task_files(self):
+        for pid in ("ege3-160", "ege17-410", "ege24-359", "ege26-83", "ege27-66"):
+            with self.subTest(problem=pid):
+                p = get_problem(pid)
+                status, _, card = self._request("GET", "/api/problems/" + pid)
+                self.assertEqual(status, 200)
+                self.assertEqual([f["name"] for f in card["files"]], [Path(n).name for n in p.files])
+                for item, name in zip(card["files"], p.files):
+                    first = (ROOT / "data" / name).read_text(encoding="utf-8").splitlines()[0]
+                    lines = item["preview"].splitlines()
+                    self.assertLessEqual(len(lines), 4)
+                    self.assertTrue(all(len(line) <= 161 for line in lines))
+                    self.assertEqual(lines[0], first[:160] + ("…" if len(first) > 160 else ""))
+                for case in p.tests:
+                    if case.file and case.file not in p.files:
+                        self.assertNotIn(Path(case.file).name, str(card))
+        _, _, image = self._request("GET", "/api/problems/ege1-195")
+        self.assertTrue(image["files"])
+        self.assertNotIn("preview", image["files"][0])
+
     def test_blocked_during_exam_and_control(self):
         cookie, csrf = self._student("Tutor Exam")
         status, _, exam = self._request(
             "POST", "/api/exam", {"action": "start", "topic": "ввод-вывод"}, cookie=cookie, csrf=csrf
         )
         self.assertEqual(status, 200)
+        status, _, card = self._request("GET", "/api/problems/ege17-410", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertFalse(card["practice_assist"])
+        self.assertEqual(card["files"], [{"name": "17-410.txt"}])
         status, _, denied = self._request(
             "POST",
             "/api/tutor/ask",
@@ -530,8 +554,8 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261226format"', index)
-        self.assertIn('/static/style.css?v=20261225compact"', index)
+        self.assertIn('/static/app.js?v=20261226files"', index)
+        self.assertIn('/static/style.css?v=20261226files"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):

@@ -861,6 +861,43 @@ test("table starter and reading help use the same delimiter, file and cell type"
   }
 });
 
+test("every published file exercise offers input help with its public filenames in practice only", () => {
+  const page = practicePage();
+  const ids = new Set(Object.values(require("../data/ege_bank.json")).flat());
+  const tasks = require("../data/problems.json").filter(p => ids.has(p.id));
+  const checked = [];
+  for (const problem of tasks) {
+    const files = problem.files?.map(path => ({ name: path.split("/").pop() })) || [];
+    const card = { ...problem, files };
+    if (!files.length || files.every(f => f.name.endsWith(".png"))) {
+      if (/ввода нет/i.test(problem.input_format) && !problem.tags.includes("ip_restore")) {
+        assert.equal(page.showReadingGuide(card), false, problem.id);
+      }
+      continue;
+    }
+    const guide = page.readingGuide(card);
+    assert.equal(page.showReadingGuide(card), true, problem.id);
+    for (const file of files) assert.ok(guide.code.includes(file.name), problem.id + " " + file.name);
+    const locked = { ...card, practice_assist: false };
+    assert.equal(page.showReadingGuide(locked), false, problem.id);
+    assert.ok(!page.starterFor(locked).includes("open("));
+    checked.push(problem.id);
+  }
+  assert.equal(checked.length, 211);
+});
+
+test("data guides handle headers, matrices, dependencies, multi-field records and decimal commas", () => {
+  const page = practicePage();
+  const code = (tag, name, ...extra) => page.readingGuide({tags:[tag, ...extra], files:[{name}]}).code;
+  assert.match(code("ege18", "grid.txt"), /RIGHT[\s\S]+DOWN/);
+  assert.match(code("ege22", "times.csv"), /\*deps[\s\S]+processes\[pid\] = \(duration, deps\)/);
+  assert.match(code("ege26", "26-82.txt"), /line\.split\(\)/);
+  assert.match(code("ege27", "27-66a.txt", "coordinates"), /map\(float, line.replace\(',', '\.'\).split\(\)\)/);
+  const pictures = {files:[{name:"map.png"}], input_format:"Ввода нет."};
+  assert.equal(page.showReadingGuide(pictures),false);
+  assert.equal(page.fileAlias({ tags: ["ege3"], files: [{name:"Товар.csv"},{name:"Магазин.csv"}] }),"");
+});
+
 function hints(source, files = []) {
   return complete(analyze(source), source.length, files)?.items.map(item => item.name) || [];
 }

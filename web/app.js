@@ -217,32 +217,104 @@ function tableReader(name, letters) {
   return `for line in open('${name}'):\n    a = ${row}`;
 }
 
+function dataFilesFor(problem) {
+  return (problem?.files || []).filter(file => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
+}
+
+function showReadingGuide(problem) {
+  if (examMode || problem.practice_assist === false) return false;
+  return !/ввода нет/i.test(problem.input_format || "") || problem.tags?.includes("ip_restore") === true
+    || (!problem.archived && dataFilesFor(problem).length > 0);
+}
+
+function fileReadingGuide(problem) {
+  const files = dataFilesFor(problem);
+  if (!files.length) return null;
+  const tags = new Set(problem.tags || []);
+  const name = files[0].name;
+  if (tags.has("ege3")) {
+    const names = files.map(file => "    " + JSON.stringify(file.name) + ",").join("\n");
+    return {
+      title: "Как читать таблицы",
+      text: "В первой строке каждой таблицы стоят заголовки. DictReader берёт из них имена полей и учитывает кавычки. Значения пока остаются строками.",
+      code: `import csv\n\nfiles = [\n${names}\n]\ntables = {}\nfor name in files:\n    with open(name) as f:\n        rows = csv.DictReader(\n            f, delimiter=';'\n        )\n        tables[name] = list(rows)`,
+      starter: `import csv\n\nfiles = [\n${names}\n]`,
+    };
+  }
+  if (tags.has("ege9")) {
+    const letters = tags.has("letter_cells");
+    return {
+      title: "Как читать таблицу",
+      text: letters
+        ? "В списке a будут буквы одной строки. Оставь их строками, чтобы сравнивать между собой."
+        : "На каждом шаге цикла в списке a будут числа одной строки таблицы.",
+      code: tableReader(name, letters),
+    };
+  }
+  if (tags.has("ege10")) {
+    return {
+      title: "Как читать текст",
+      text: "Прочитай весь текст с сохранением переносов строк. Сверь с условием, какую часть текста нужно исследовать.",
+      code: `text = open('${name}').read()`,
+    };
+  }
+  if (tags.has("ege18")) {
+    return {
+      title: "Как читать поле",
+      text: "Сначала указан размер поля n. За ним идут n строк с монетами. После меток RIGHT и DOWN находятся ещё две таблицы того же размера со стенами справа и снизу.",
+      code: `def grid(f, n):\n    return [list(map(int, next(f).split())) for _ in range(n)]\n\nwith open('${name}') as f:\n    n = int(next(f))\n    coins = grid(f, n)\n    next(f)  # RIGHT\n    right = grid(f, n)\n    next(f)  # DOWN\n    down = grid(f, n)`,
+      starter: `with open('${name}') as f:\n    lines = f.read().splitlines()`,
+    };
+  }
+  if (tags.has("ege22")) {
+    return {
+      title: "Как читать процессы",
+      text: "Пропусти строку заголовков. Первые два числа задают номер и время процесса. В словаре processes по номеру хранятся время и список зависимостей. Если вместо номеров стоит ноль, список пуст.",
+      code: `processes = {}\nwith open('${name}') as f:\n    next(f)\n    for line in f:\n        row = map(int, line.split(';'))\n        pid, duration, *deps = row\n        if deps == [0]:\n            deps = []\n        processes[pid] = (duration, deps)`,
+    };
+  }
+  if (tags.has("ege24")) {
+    return {
+      title: "Как читать строку",
+      text: "Прочитай последовательность символов целиком. Убери перевод строки в конце, чтобы он не влиял на длину.",
+      code: `text = open('${name}').read().rstrip('\\r\\n')`,
+    };
+  }
+  if (tags.has("ege26")) {
+    return {
+      title: "Как читать записи",
+      text: "Сохрани числа первой строки отдельно в header. Сверь их смысл с условием. В rows каждая следующая непустая строка станет отдельным списком чисел.",
+      code: `with open('${name}') as f:\n    header = list(map(int, next(f).split()))\n    rows = []\n    for line in f:\n        if line.strip():\n            rows.append(list(map(int, line.split())))`,
+    };
+  }
+  if (tags.has("ege27") && files.length === 1 && tags.has("coordinates")) {
+    return {
+      title: "Как читать координаты",
+      text: "В каждой строке два числа. Замени десятичную запятую точкой. Вызов split() без аргументов разделит координаты и по пробелам, и по табуляции.",
+      code: `points = []\nfor line in open('${name}'):\n    x, y = map(float, line.replace(',', '.').split())\n    points.append((x, y))`,
+    };
+  }
+  if (tags.has("ege17")) {
+    return {
+      title: "Как читать последовательность",
+      text: "В каждой строке одно целое число. Собери их в список data в исходном порядке, чтобы соседние элементы остались рядом.",
+      code: `data = [int(x) for x in open('${name}')]`,
+    };
+  }
+  return {
+    title: "Как читать файлы",
+    text: "Файлы уже доступны программе. Сверь порядок строк и значения полей с условием.",
+    code: `files = ${JSON.stringify(files.map(file => file.name))}\nfor name in files:\n    lines = open(name).read().splitlines()`,
+  };
+}
+
 function starterFor(problem) {
   if (examMode || problem.practice_assist === false) {
     return `# ${problem.title}\n# Напиши решение с нуля, как на экзамене.\n\n`;
   }
   const tags = problem.tags || [];
-  const dataFiles = (problem.files || []).filter((file) => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
-  const name = dataFiles[0] ? dataFiles[0].name : "";
-  if (tags.includes("ege3") && name) {
-    return `# ${problem.title}\nfor line in open('${name}'):\n    fields = line.strip().split(';')\n\n`;
-  }
-  if ((tags.includes("ege10") || tags.includes("ege24")) && name) {
-    return `# ${problem.title}\ntext = open('${name}').read()\n\n`;
-  }
-  if (tags.includes("ege9") && name) {
-    return `# ${problem.title}\n${tableReader(name, tags.includes("letter_cells"))}\n\n`;
-  }
-  if (name && tags.includes("ege27")) {
-    const names = dataFiles.map(file => file.name);
-    return `# ${problem.title}\nfiles = ${JSON.stringify(names)}\n\n`;
-  }
-  if (name && (tags.includes("ege22") || tags.includes("ege26") || tags.includes("ege18"))) {
-    return `# ${problem.title}\nwith open('${name}') as f:\n    lines = f.read().splitlines()\n\n`;
-  }
-  if (name) {
-    return `# ${problem.title}\ndata = [int(x) for x in open('${name}')]\n\n`;
-  }
+  const guide = fileReadingGuide(problem);
+  if (guide) return `# ${problem.title}\n${guide.starter || guide.code}\n\n`;
   if (tags.includes("ege8")) {
     return `# ${problem.title}\nfrom itertools import product\n\n`;
   }
@@ -978,6 +1050,61 @@ async function fetchProblem(id, signal) {
   return response.json();
 }
 
+function renderReadingGuide(problem) {
+  const panel = els.readHelp;
+  if (!panel || !assistAllowed() || !showReadingGuide(problem)) return;
+  const guide = readingGuide(problem);
+  const files = dataFilesFor(problem);
+  const samples = files.filter(file => file.preview);
+  panel.classList.remove("hidden");
+  panel.open = false;
+  panel.innerHTML = `<summary>${escapeHtml(guide.title)}</summary>
+    <p>${escapeHtml(guide.text)}</p>`;
+  if (samples.length) {
+    const heading = document.createElement("div");
+    heading.className = "example-tools file-preview-head";
+    heading.textContent = "Начало файла";
+    const preview = document.createElement("pre");
+    preview.className = "file-preview";
+    preview.tabIndex = 0;
+    function select(file) {
+      preview.textContent = file.preview;
+      preview.setAttribute("aria-label", "Первые строки " + file.name);
+      preview.scrollLeft = 0;
+    }
+    if (samples.length > 1) {
+      const picker = document.createElement("select");
+      picker.setAttribute("aria-label", "Файл для просмотра");
+      samples.forEach(file => picker.add(new Option(file.name, file.name)));
+      picker.onchange = () => select(samples[picker.selectedIndex]);
+      heading.append(picker);
+    } else {
+      const name = document.createElement("span");
+      name.textContent = samples[0].name;
+      heading.append(name);
+    }
+    select(samples[0]);
+    panel.append(heading, preview);
+  }
+  if (files.length) {
+    const heading = document.createElement("div");
+    heading.className = "example-tools";
+    heading.innerHTML = `<span>Чтение в Python</span>
+      <button type="button" class="icon-btn" title="Скопировать пример чтения" aria-label="Скопировать пример чтения">
+        <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button>`;
+    const copy = heading.querySelector("button");
+    copy.onclick = () => {
+      if (currentProblem === problem && assistAllowed()) copyText(copy, guide.code);
+    };
+    panel.append(heading);
+  }
+  const code = document.createElement("pre");
+  code.className = "reading-code";
+  code.tabIndex = 0;
+  code.textContent = guide.code;
+  panel.append(code);
+}
+
 async function openProblem(id, updateHash, loadedProblem = null) {
   if (practicePaused || (examMode && !examIds.includes(id))) return;
   // An access refresh must not replace this tab's text or undo history with
@@ -1009,6 +1136,8 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   renderList();
   els.title.textContent = "Загрузка…";
   els.statement.textContent = "";
+  els.fileBox.classList.add("hidden");
+  els.fileBox.replaceChildren();
   setResultOpen(false);
   els.result.innerHTML = "";
   try {
@@ -1027,27 +1156,11 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     showStatement(problem);
     const oldProvenance = document.querySelector(".problem-provenance");
     if (oldProvenance) oldProvenance.remove();
-    const guide = readingGuide(problem);
-    if (els.readHelp) {
-      const noInput = (problem.input_format || "").toLowerCase().includes("ввода нет");
-      const tags = new Set(problem.tags || []);
-      if (!assistAllowed() || (noInput && !tags.has("ip_restore"))) {
-        els.readHelp.classList.add("hidden");
-        els.readHelp.innerHTML = "";
-      } else {
-        els.readHelp.classList.remove("hidden");
-        els.readHelp.open = false;
-        els.readHelp.innerHTML = `
-          <summary>${escapeHtml(guide.title)}</summary>
-          <p>${escapeHtml(guide.text)}</p>
-          <pre>${escapeHtml(guide.code)}</pre>
-        `;
-      }
-    }
+    renderReadingGuide(problem);
     if (problem.files && problem.files.length) {
       els.fileBox.classList.remove("hidden");
       const images = problem.files.filter((file) => /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
-      const dataFiles = problem.files.filter((file) => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
+      const dataFiles = dataFilesFor(problem);
       const parts = [];
       if (images.length) {
         parts.push(`<div class="file-images">${images.map((file) => {
@@ -1060,16 +1173,13 @@ async function openProblem(id, updateHash, loadedProblem = null) {
           const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
           return `<a href="${href}">${escapeHtml(file.name)}</a>`;
         }).join(", ");
-        const opens = dataFiles.map((file) => `<code>open('${escapeHtml(file.name)}')</code>`).join(dataFiles.length > 1 ? " и " : "");
-        const word = dataFiles.length > 1 ? "приложены файлы" : "приложен файл";
-        parts.push(`К задаче ${word} ${links}. Открой ${opens}.`);
+        parts.push(dataFiles.length > 1
+          ? `Файлы уже доступны программе. Скачать ${links}.`
+          : `Приложен файл ${links}. Открой <code>open('${escapeHtml(dataFiles[0].name)}')</code>.`);
       } else if (images.length) {
         parts.push("Рисунок к задаче открывается по клику.");
       }
       els.fileBox.innerHTML = parts.join("");
-    } else if (els.fileBox) {
-      els.fileBox.classList.add("hidden");
-      els.fileBox.innerHTML = "";
     }
     const examTask = problem.topic.startsWith("ЕГЭ ") && !problem.archived;
     const hasExamples = !!problem.examples?.length;
@@ -1515,8 +1625,6 @@ function examFooter(data) {
 
 function readingGuide(problem) {
   const tags = new Set(problem.tags || []);
-  const file = problem.files && problem.files[0] ? problem.files[0].name : "";
-  const alias = fileAlias(problem);
   const sample = ((problem.examples || [])[0] || {}).stdin || "";
   const lines = sample.split("\n").filter((line) => line.trim());
   const first = lines[0] || "";
@@ -1531,40 +1639,8 @@ function readingGuide(problem) {
     };
   }
 
-  if (file) {
-    const name = alias && alias !== file ? alias : file;
-    if (tags.has("ege9")) {
-      const letters = tags.has("letter_cells");
-      return {
-        title: "Как читать таблицу",
-        text: letters
-          ? "В списке a будут буквы одной строки. Оставь их строками, чтобы сравнивать между собой."
-          : "На каждом шаге цикла в списке a будут числа одной строки таблицы.",
-        code: tableReader(file, letters),
-      };
-    }
-    if (tags.has("ege3")) {
-      return {
-        title: "Как читать таблицу",
-        text: "Каждая строка файла — запись с полями через точку с запятой. Сначала раздели строку, затем преобразуй числовые поля.",
-        code: `for line in open('${file}'):\n    fields = line.strip().split(';')`,
-      };
-    }
-    if (tags.has("ege10")) {
-      return {
-        title: "Как читать текст",
-        text: "Прочитай текст и выдели нужные главы. Проверь, какие варианты написания слова указаны в условии.",
-        code: `text = open('${file}').read()`,
-      };
-    }
-    return {
-      title: "Как читать файл",
-      text: "Ничего вводить с клавиатуры не нужно. Файл уже подставлен проверяльщиком: открой его и обработай каждую строку.",
-      code: tags.has("ege24")
-        ? `s = open('${name}').read().strip()`
-        : `data = [int(x) for x in open('${name}')]`,
-    };
-  }
+  const guide = fileReadingGuide(problem);
+  if (guide) return guide;
   if (looksLikeSizedTable(lines, numbers, words, tags)) {
     return {
       title: "Как читать таблицу",
@@ -1617,6 +1693,7 @@ function readingGuide(problem) {
 }
 
 function fileAlias(problem) {
+  if (dataFilesFor(problem).length !== 1) return "";
   const tags = (problem && problem.tags) || [];
   if (tags.includes("ege3")) return "3.txt";
   if (tags.includes("ege9")) return "9.txt";
@@ -1981,6 +2058,7 @@ function clearAssistance() {
   syncAssistVisibility();
   els.coach?.classList.add("hidden");
   els.readHelp?.classList.add("hidden");
+  els.readHelp?.replaceChildren();
   if (els.mistakeGuide) els.mistakeGuide.hidden = true;
   if (els.tutorHistory) els.tutorHistory.replaceChildren();
   if (els.tutorDepth) els.tutorDepth.textContent = "Шаг 1 · Направление";

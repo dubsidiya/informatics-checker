@@ -1797,6 +1797,41 @@ async function checkCompactResults(send) {
   await pupil.until('currentProblem && currentProblem.id !== "sum-two" && !els.run.disabled');
   assert(await pupil.js('!els.result.textContent && !document.querySelector(".ans-review")'));
   console.log("ok  compact verdicts, syntax location, tests and unlocked solution only by request at phone width");
+  await pupil.js('openProblem("ege3-160", true)');
+  await pupil.until('currentProblem?.id === "ege3-160" && assistAllowed() && !els.run.disabled');
+  await pupil.js(`
+    editor.setValue("my_draft = 47");
+    els.readHelp.querySelector("summary").click();
+    Object.defineProperty(navigator, "clipboard", {configurable:true, value:{
+      writeText: async value => { window.copiedReader = value; }
+    }});
+  `);
+  assert(await pupil.js('els.readHelp.open && els.readHelp.querySelector("select").options.length === 3'));
+  for (const [index, title] of ["Артикул", "ID магазина", "ID операции"].entries()) {
+    await pupil.js(`var picker = els.readHelp.querySelector("select");
+      picker.selectedIndex = ${index}; picker.dispatchEvent(new Event("change"))`);
+    assert(await pupil.js(`els.readHelp.querySelector(".file-preview").textContent.startsWith(${JSON.stringify(title)}) &&
+      els.readHelp.querySelector(".file-preview").textContent === currentProblem.files[${index}].preview &&
+      els.readHelp.scrollWidth <= els.readHelp.clientWidth && document.documentElement.scrollWidth <= innerWidth`));
+  }
+  await pupil.js('els.readHelp.querySelector("button").click()');
+  await pupil.until('window.copiedReader?.includes("DictReader")');
+  assert(await pupil.js('getCode() === "my_draft = 47" && currentProblem.files.every(f => copiedReader.includes(f.name))'));
+  await pupil.js('openProblem("ege27-66",true)');
+  await pupil.until('currentProblem?.id === "ege27-66" && assistAllowed() && !els.run.disabled');
+  assert(await pupil.js('!els.readHelp.open && !els.readHelp.querySelector("select") && !els.readHelp.textContent.includes("Магазин")'));
+  await pupil.js('els.readHelp.querySelector("summary").click(); els.readHelp.querySelector("button").click()');
+  await pupil.until('window.copiedReader?.includes("27-66a.txt")');
+  assert(await pupil.js('!copiedReader.includes("27-66b") && copiedReader.includes("map(float")'));
+  await submit(await pupil.js('copiedReader + "\\nprint(len(points))"'), "fail");
+  assert(await pupil.js('lastCheck.tests.every(t => t.verdict === "WA" && !t.expected && !t.stdin && !t.got)'));
+  await pupil.js('openProblem("ege3-160", true)');
+  await pupil.until('currentProblem?.id === "ege3-160" && getCode() === "my_draft = 47" && !els.run.disabled');
+  await pupil.js('openProblem("ege1-195", true)');
+  await pupil.until('currentProblem?.id === "ege1-195" && !els.run.disabled');
+  assert(await pupil.js('!els.readHelp.textContent && !!els.fileBox.querySelector("img")'));
+  console.log("ok  public file snippets, matching CSV headers, coordinate input, preserved draft and no image reader");
+
   await pupil.js('openProblem("ege17-410", true)');
   await pupil.until('currentProblem?.id === "ege17-410" && assistAllowed() && !els.run.disabled');
   await submit("a, b = 22, 44\nprint([a,b])", "fail");
@@ -1810,10 +1845,12 @@ async function checkCompactResults(send) {
   assert(await pupil.js('JSON.stringify(lastCheck.hints).includes("17-410.txt") && !JSON.stringify(lastCheck.hints).includes("скрытый ответ")'));
   await submit("print(22)\nprint(44)", "fail");
   await pupil.until(`${marker}.textContent.includes("в одной строке")`);
+  assert(await pupil.js('els.readHelp.textContent.includes("17-410.txt") && !!els.readHelp.querySelector(".file-preview")'));
   await pupil.js('window.testPaper = pingExam("start", {topic:"ввод-вывод"})');
   assert(await pupil.js("testPaper.then(exam => !!exam?.id)"));
   await pupil.js('window.dispatchEvent(new Event("focus"))');
   await pupil.until(`!assistAllowed() && !${marker}.textContent && !${marker}.title && !document.querySelector(".ide-error-pin")`);
+  assert(await pupil.js('!els.readHelp.textContent && !els.readHelp.querySelector("button")'));
   assert(await pupil.js('testPaper.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
   console.log("ok  practice highlights the faulty print, keeps public filenames and clears help on assessment");
 }

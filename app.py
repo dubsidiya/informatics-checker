@@ -132,6 +132,27 @@ _PLAY_CLASS_WAIT = 1.5
 _PLAY_TIMEOUT = 8.0
 
 
+def _problem_file(relative: str) -> Path | None:
+    root = (ROOT / "data").resolve()
+    path = (root / relative).resolve()
+    return path if root in path.parents and path.is_file() else None
+
+
+def _file_preview(relative: str) -> str:
+    """A small excerpt of a public data file, even for single-line EGE 24 inputs."""
+    if Path(relative).suffix.lower() not in {".csv", ".txt"}:
+        return ""
+    try:
+        path = _problem_file(relative)
+        if not path:
+            return ""
+        with path.open("rb") as stream:
+            start = stream.read(4096).decode("utf-8-sig", errors="ignore")
+    except OSError:
+        return ""
+    return "\n".join(line[:160] + ("…" if len(line) > 160 else "") for line in start.splitlines()[:4])
+
+
 def _playground_response(payload: dict, cancel=None) -> dict:
     if not isinstance(payload, dict):
         raise TypeError("expected an object")
@@ -998,9 +1019,8 @@ class Handler(SimpleHTTPRequestHandler):
                     self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
                     return
                 chosen = match
-            file_path = (ROOT / "data" / chosen).resolve()
-            data_root = (ROOT / "data").resolve()
-            if data_root not in file_path.parents or not file_path.is_file():
+            file_path = _problem_file(chosen)
+            if not file_path:
                 self._send_json({"detail": "Файл не найден"}, 404, head=method == "HEAD")
                 return
             data = file_path.read_bytes()
@@ -1032,7 +1052,14 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 session = self._student()
                 restricted = session and active_assessment(session["student_id"])
-                card = get_problem(problem_id).public_dict(practice_assist=not restricted)
+                problem = get_problem(problem_id)
+                card = problem.public_dict(practice_assist=not restricted)
+                if not restricted and not problem.archived:
+                    # The card and problem.files share the public download order.
+                    # Per-test files can differ and must never be shown here.
+                    for entry, relative in zip(card["files"], problem.files):
+                        if preview := _file_preview(relative):
+                            entry["preview"] = preview
                 self._send_json(card, head=method == "HEAD")
             except KeyError:
                 self._send_json({"detail": "Задача не найдена"}, 404, head=method == "HEAD")

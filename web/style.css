@@ -1421,6 +1421,24 @@ summary { cursor: pointer; }
   background: none; border-radius: 0; font-size: 14px;
 }
 .brief :is(.read-help,.coach,.mistake-guide)[open] > summary { margin-bottom: 10px; }
+.read-help .file-preview-head { flex-wrap: wrap; }
+.read-help .file-preview-head select {
+  min-width: 0; max-width: 100%; width: auto; padding: 5px 8px; font-size: 13px;
+}
+.read-help .file-preview {
+  max-width: 100%; margin-bottom: 8px; white-space: pre; tab-size: 4;
+}
+.read-help .reading-code { max-width: 100%; white-space: pre; }
+.read-help :is(.reading-code, .file-preview) {
+  /* Keep indentation visible and indicate that long lines scroll sideways. */
+  background:
+    linear-gradient(to left, var(--bg) 60%, transparent) right / 28px 100% no-repeat local,
+    linear-gradient(to left, rgb(0 0 0 / 19%), transparent) right / 12px 100% no-repeat scroll,
+    var(--bg);
+}
+@media (max-width: 400px) {
+  .read-help :is(.reading-code, .file-preview) { font-size: 12px; }
+}
 .idea-steps { border-top: 1px solid var(--line); margin-top: 0; }
 .idea-cover { font-size: 14px; border: 0; }
 .idea-cover p { margin-bottom: 10px; }
