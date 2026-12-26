@@ -89,6 +89,7 @@ let searchQuery = "";
 let hideSolved = false;
 let repeatErrorsMode = false;
 let editor = null;
+let trial = null;
 let openGen = 0;
 let studentId = "";
 let examId = null;
@@ -542,6 +543,12 @@ function renderCoach(topic) {
     els.coachSteps.innerHTML = (card.steps || []).map((step) => `<li>${escapeHtml(step)}</li>`).join("");
   }
   if (els.coachWatch) els.coachWatch.textContent = card.watch || "";
+  if (currentProblem?.fast_path) {
+    const fast = document.createElement("p");
+    fast.className = "coach-fast-path";
+    fast.innerHTML = `<strong>Быстрый путь</strong> ${escapeHtml(currentProblem.fast_path)}`;
+    els.coach.appendChild(fast);
+  }
   els.coach.open = false;
 }
 
@@ -764,32 +771,50 @@ async function skipExamTask() {
 }
 
 
-function matchesSearch(item, query) {
-  if (!query) return true;
-  const number = query.match(/^(?:егэ\s*|№\s*)?(\d{1,2})(?:[.\-](\d+))?$/);
-  if (number) {
-    const n = Number(number[1]);
-    const topic = n >= 19 && n <= 21 ? "ЕГЭ 19–21" : "ЕГЭ " + n;
-    if (item.topic !== topic || (item.exam_number && item.exam_number !== n)) return false;
-    return !number[2] || item.id === `ege${n}-${number[2]}`
-      || item.title.includes(`${n}.${number[2]} `);
-  }
-  return item.title.toLowerCase().includes(query) || item.id.includes(query)
-    || item.topic.toLowerCase().includes(query) || aliases.get(query) === item.id;
+const search = catalogSearch(() => {
+  if (!examMode && !practicePaused && search.parse(searchQuery).full) renderList();
+});
+const searchStatus = document.getElementById("search-status");
+const resetFilters = document.getElementById("reset-filters");
+const copyLink = document.getElementById("copy-link");
+
+function selectTopic(topic) {
+  topicFilter = topic;
+  els.topics.value = topic;
+  if (studentId && !examMode) localCache.setItem(workspaceKey() + ":topic", topic);
+}
+
+function clearFilters(topic = "все") {
+  selectTopic(topic);
+  levelFilter = "все";
+  searchQuery = els.search.value = "";
+  hideSolved = els.hideSolved.checked = false;
+  repeatErrorsMode = false;
+  els.repeatErrors.classList.remove("active");
+  els.repeatErrors.setAttribute("aria-pressed", "false");
+  renderChips();
+}
+
+resetFilters.onclick = () => {
+  clearFilters();
+  renderList();
+  els.search.focus({ preventScroll: true });
+};
+
+function catalogResults() {
+  if (examMode) return { items: examProblems(), snippets: new Map() };
+  const solved = solvedSet();
+  const pool = problems.filter(item => {
+    if (topicFilter !== "все" && item.topic !== topicFilter) return false;
+    if (levelFilter !== "все" && item.level !== levelFilter) return false;
+    if ((hideSolved || repeatErrorsMode) && solved.has(item.id)) return false;
+    return !repeatErrorsMode || problemStats[item.id]?.fails > 0;
+  });
+  return search.search(pool, searchQuery);
 }
 
 function filteredProblems() {
-  const q = searchQuery.trim().toLowerCase();
-  const solved = solvedSet();
-  if (examMode) return examProblems();
-  return problems.filter((item) => {
-    const topicOk = topicFilter === "все" || item.topic === topicFilter;
-    const levelOk = levelFilter === "все" || item.level === levelFilter;
-    const searchOk = matchesSearch(item, q);
-    const solvedOk = !hideSolved || !solved.has(item.id);
-    const errorsOk = !repeatErrorsMode || ((problemStats[item.id]?.fails || 0) > 0 && !solved.has(item.id));
-    return topicOk && levelOk && searchOk && solvedOk && errorsOk;
-  });
+  return catalogResults().items;
 }
 
 function renderChips() {
@@ -831,7 +856,14 @@ filterToggle.addEventListener("click", () => {
 });
 
 function renderList() {
-  const items = filteredProblems();
+  const { items, snippets } = catalogResults();
+  const filtered = searchQuery.trim() || levelFilter !== "все" || hideSolved || repeatErrorsMode;
+  searchStatus.parentElement.hidden = examMode || !filtered;
+  const status = search.status(searchQuery);
+  searchStatus.textContent = status || (items.length ? "Найдено " + items.length : "Задач не найдено");
+  const next = nextUnsolvedItem(items);
+  els.next.disabled = !next;
+  els.next.title = next ? "Следующая нерешённая · " + next.title : "Других нерешённых задач в списке нет";
   const solved = solvedSet();
   const passed = items.filter((item) => solved.has(item.id)).length;
   els.count.textContent = passed ? passed + " / " + items.length : String(items.length);
@@ -864,12 +896,22 @@ function renderList() {
         <span class="task-index">${mark}</span><span class="task-title">${escapeHtml(item.title)}</span>
         <small>${escapeHtml(item.topic)} · ${escapeHtml(item.level)}${extra}</small>
       `;
+      const snippet = snippets.get(item.id);
+      if (snippet) {
+        const line = document.createElement("span");
+        const match = document.createElement("mark");
+        line.className = "search-excerpt";
+        match.textContent = snippet[1];
+        line.append(snippet[0], match, snippet[2]);
+        button.append(line);
+      }
       button.addEventListener("click", () => {
         if (catalogToggle.getAttribute("aria-expanded") === "true") {
           catalogToggle.setAttribute("aria-expanded", "false");
           els.title.focus({ preventScroll: true });
         }
-        openProblem(item.id, true);
+        if (currentProblem?.id !== item.id) openProblem(item.id, true);
+        else els.title.focus({ preventScroll: true });
       });
       els.list.appendChild(button);
     }
@@ -897,27 +939,57 @@ function renderList() {
   }
   displayPage();
   if (!items.length) {
-    els.list.innerHTML = `<p class="muted">Нет задач в этом фильтре.</p>`;
+    els.list.innerHTML = search.ready() && status ? "" :
+      '<p class="muted">Попробуй другую тему, номер или слово из условия.</p>';
   }
 }
 
+const retryLoad = document.getElementById("retry-load");
+const statementFold = document.getElementById("statement-fold");
+
+function linkedId() {
+  try { return decodeURIComponent(location.hash.slice(1)); }
+  catch { return ""; }
+}
+
+function alignLinkedTask(id) {
+  if (examMode) return;
+  const task = problems.find(item => item.id === id);
+  if (task && !filteredProblems().includes(task)) clearFilters(task.topic);
+}
+
 async function boot() {
+  retryLoad.hidden = true;
+  els.title.textContent = "Загрузка…";
+  els.run.disabled = true;
+  els.startExam.disabled = true;
+  statementFold.hidden = true;
   studentCsrf = readCookie("student_csrf");
-  setupEditor();
+  const timeout = () => window.AbortSignal?.timeout?.(12000);
+  // An unavailable topic guide must not block opening a problem or drafting code.
+  const topics = fetch("/api/topics", { signal: timeout() })
+    .then(response => response.ok ? response.json() : [])
+    .catch(() => []);
   try {
-    const [problemRes, topicRes] = await Promise.all([
-      fetch("/api/problems"),
-      fetch("/api/topics"),
-    ]);
+    const problemRes = await fetch("/api/problems", { signal: timeout() });
     if (!problemRes.ok) throw new Error("bad");
-    problems = await problemRes.json();
+    const catalog = await problemRes.json();
+    if (!Array.isArray(catalog) || !catalog.length || catalog.some(item => !item?.id || !item.title || !item.topic)) {
+      throw new Error("catalog");
+    }
+    problems = catalog;
     for (const item of problems) {
       for (const alias of item.aliases || []) aliases.set(alias, item.id);
     }
-    if (topicRes.ok) topicCards = await topicRes.json();
+    topics.then(cards => {
+      if (!Array.isArray(cards)) return;
+      topicCards = cards;
+      if (currentProblem && !currentProblem.archived) renderCoach(currentProblem.topic);
+    });
   } catch {
     els.title.textContent = "Не удалось загрузить задачи";
-    els.statement.textContent = "Обнови страницу. Если снова ошибка — сервер проверяльщика недоступен.";
+    retryLoad.hidden = false;
+    retryLoad.onclick = boot;
     return;
   }
   let me = null;
@@ -945,7 +1017,7 @@ async function boot() {
   renderChips();
   renderProgress();
   renderCoach(examMode ? examTopic : topicFilter);
-  const hash = decodeURIComponent(location.hash.slice(1));
+  const hash = linkedId();
   const fromHash = examMode ? hash : aliases.get(hash) || hash;
   const savedTask = studentId && localCache.getItem(workspaceKey() + ":task") || "";
   let start = canOpenLink(fromHash)
@@ -959,6 +1031,7 @@ async function boot() {
       : (nextUnsolvedItem() || items[0] || {}).id || start;
   }
   if (start) {
+    alignLinkedTask(start);
     await openProblem(start, false);
   } else {
     renderList();
@@ -968,7 +1041,7 @@ async function boot() {
 function setupEditor() {
   try {
     editor = PythonEditor.create(els.code, {
-      debugInput: () => ({
+      debugInput: () => trial?.debugInput() ?? ({
         problem_id: currentProblem?.id, stdin: currentProblem?.examples?.[0]?.stdin || "",
       }),
       files: () => [...dataFilesFor(currentProblem).map(file => file.name), fileAlias(currentProblem)],
@@ -977,6 +1050,12 @@ function setupEditor() {
       persistCode();
       forgetStaleResult();
     });
+    if (typeof practiceConsole === "function") {
+      trial = practiceConsole(editor, {
+        allowed: () => assistAllowed() && !checkController,
+        denied: applyAssistPolicy,
+      });
+    }
   } catch (err) {
     console.error(err);
     editor = null;
@@ -1004,9 +1083,15 @@ function canOpenLink(id) {
 }
 
 async function fetchProblem(id, signal) {
-  const response = await fetch(`/api/problems/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+  const response = await fetch(`/api/problems/${encodeURIComponent(id)}`, {
+    cache: "no-store", signal: signal || window.AbortSignal?.timeout?.(12000),
+  });
   if (!response.ok) throw new Error("missing");
-  return response.json();
+  const problem = await response.json();
+  if (problem?.id !== id || !Array.isArray(problem.examples) || typeof problem.statement !== "string") {
+    throw new Error("incomplete");
+  }
+  return problem;
 }
 
 function renderReadingGuide(problem) {
@@ -1080,6 +1165,7 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   const gen = ++openGen;
   currentId = id;
   currentProblem = null;
+  copyLink.disabled = true;
   els.practiceLock.querySelector('[role="status"]').textContent = "Помощник и разборы закрыты до конца проверочной работы.";
   if (!keepDraft) codeDrafts.close();
   clearAssistance();
@@ -1087,12 +1173,14 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   els.run.textContent = "Проверить";
   lockPendingEditor(true);
   if (!keepDraft) setCode("");
-  if (studentId && !examMode && id) localCache.setItem(workspaceKey() + ":task", id);
   lastCheck = null;
   if (updateHash) {
     history.replaceState(null, "", `#${id}`);
   }
   renderList();
+  retryLoad.hidden = true;
+  statementFold.hidden = true;
+  els.level.replaceChildren();
   els.title.textContent = "Загрузка…";
   els.statement.textContent = "";
   els.fileBox.classList.add("hidden");
@@ -1103,6 +1191,10 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     const problem = loadedProblem || await fetchProblem(id);
     if (gen !== openGen) return;
     currentProblem = problem;
+    statementFold.hidden = false;
+    if (studentId && !examMode) localCache.setItem(workspaceKey() + ":task", id);
+    copyLink.disabled = examMode;
+    if (els.progressCard.open) renderLearningProgress();
     if (examMode) renderExamBar();
     els.level.innerHTML = `<span class="difficulty" data-level="${escapeAttr(problem.level)}">${escapeHtml(problem.level)}</span><span>${escapeHtml(problem.topic)}</span>`;
     renderCoach(problem.topic);
@@ -1131,12 +1223,6 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     els.input.textContent = problem.input_format;
     els.output.textContent = problem.output_format;
     els.examples.innerHTML = problemExamplesHtml(problem.examples, { copy: true });
-    if (assistAllowed() && !problem.method && problem.fast_path && els.coach) {
-      const fast = document.createElement("p");
-      fast.className = "coach-fast-path";
-      fast.innerHTML = `<strong>Быстрый путь:</strong> ${escapeHtml(problem.fast_path)}`;
-      els.coach.appendChild(fast);
-    }
     if (els.mistakeGuide) {
       const items = assistAllowed() ? (problem.mistake_hints || []).slice(0, problem.method ? 1 : 3) : [];
       els.mistakeGuide.open = false;
@@ -1152,6 +1238,7 @@ async function openProblem(id, updateHash, loadedProblem = null) {
       finally { loadingDraft = false; }
     }
     lockPendingEditor(false);
+    if (assistAllowed()) trial?.open(problem);
     els.run.disabled = examClosed;
     const awaiting = studentId && !examClosed && pendingCheck(id, getCode());
     const saved = awaiting || (!examMode && !assistAllowed()) ? null : loadResult(id);
@@ -1184,7 +1271,8 @@ async function openProblem(id, updateHash, loadedProblem = null) {
   } catch {
     if (gen !== openGen) return;
     els.title.textContent = "Не удалось открыть задачу";
-    els.statement.textContent = "Обнови страницу или выбери другую задачу из списка.";
+    retryLoad.hidden = false;
+    retryLoad.onclick = () => openProblem(id, false);
   }
 }
 
@@ -1259,6 +1347,7 @@ async function check() {
   els.run.textContent = "Проверяю…";
   const controller = new AbortController();
   checkController = controller;
+  trial?.beforeCheck();
   const timeout = setTimeout(() => controller.abort(), 35_000);
   try {
     const submission = beginCheck(currentId, submittedCode);
@@ -1358,6 +1447,7 @@ async function check() {
     clearTimeout(timeout);
     if (checkController === controller) {
       checkController = null;
+      trial?.sync();
       els.run.disabled = examClosed;
       els.run.textContent = "Проверить";
     }
@@ -1529,15 +1619,24 @@ function verdictLabel(verdict) {
 }
 
 function testsTable(data) {
-  const rows = (data.tests || []).map((test) => `
+  let nextExample = 0;
+  const rows = (data.tests || []).map((test) => {
+    const index = test.hidden ? -1 : nextExample++;
+    const example = currentProblem?.examples[index];
+    const debug = trial && editor?.debugger && example && example.stdout === test.expected &&
+      (example.file_input || example.stdin === test.stdin)
+      ? `<button type="button" class="ghost-link" data-debug-case="${index}" aria-label="Отладить пример ${index + 1}">По шагам</button>` : "";
+    return `
     <tr>
       <td>${test.index + 1}${test.hidden ? " · скрытый" : ""}</td>
-      <td><span class="pill ${escapeAttr(test.verdict)}">${escapeHtml(verdictLabel(test.verdict))}</span></td>
-      <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.stdin))}</code></td>
-      <td><code>${test.hidden ? "скрыт" : escapeHtml(preview(test.expected))}</code></td>
-      <td><code>${test.hidden ? (test.verdict === "OK" ? "совпало" : escapeHtml(test.error || "не совпало")) : escapeHtml(test.verdict === "OK" ? (test.got || "").trim() : (test.got || test.error || "—"))}</code></td>
+      <td><span class="pill ${escapeAttr(test.verdict)}">${escapeHtml(verdictLabel(test.verdict))}</span>${debug}</td>
+      ${test.hidden ? '<td colspan="3" class="muted">Данные скрыты</td>' : `
+      <td data-label="Ввод"><code>${escapeHtml(preview(example?.file_input ? example.stdin : test.stdin))}</code></td>
+      <td data-label="Ожидали"><code>${escapeHtml(preview(test.expected))}</code></td>
+      <td data-label="Получили"><code>${escapeHtml(test.got || test.error || "Нет вывода")}</code></td>`}
     </tr>
-  `).join("");
+  `;
+  }).join("");
   if (!rows) return "";
   return `<table class="tests">
       <thead><tr><th>#</th><th>Вердикт</th><th>Ввод</th><th>Ожидали</th><th>Получили</th></tr></thead>
@@ -1788,13 +1887,11 @@ function markNameState() {
 }
 
 els.topics.addEventListener("change", () => {
-  topicFilter = els.topics.value;
+  selectTopic(els.topics.value);
   searchQuery = "";
   els.search.value = "";
-  if (studentId && !examMode) localCache.setItem(workspaceKey() + ":topic", topicFilter);
   renderChips();
   renderList();
-  renderCoach(topicFilter);
   const items = filteredProblems();
   if (topicFilter !== "все" && items[0] && (!currentProblem || currentProblem.archived || currentProblem.topic !== topicFilter)) {
     openProblem(items[0].id, true);
@@ -1807,19 +1904,34 @@ els.levels.addEventListener("click", (event) => {
   levelFilter = button.dataset.level;
   renderChips();
   renderList();
+  els.levels.querySelector("[aria-pressed=true]").focus({ preventScroll: true });
 });
 
 
-if (els.search) {
-  els.search.addEventListener("input", () => {
-    searchQuery = els.search.value || "";
-    if (/^(?:егэ|№|[0-9])/.test(searchQuery.trim().toLowerCase())) {
-      topicFilter = "все";
-      els.topics.value = topicFilter;
-    }
-    renderList();
-  });
-}
+els.search.addEventListener("input", () => {
+  searchQuery = els.search.value;
+  if (search.parse(searchQuery).number || /^(?:егэ|ege|№|#)/i.test(searchQuery.trim())) {
+    if (topicFilter !== "все") selectTopic("все");
+  }
+  search.prepare(searchQuery);
+  renderList();
+});
+
+els.search.addEventListener("keydown", async event => {
+  if (event.key !== "Enter" || event.isComposing || examMode) return;
+  event.preventDefault();
+  const text = searchQuery;
+  if (search.parse(text).full) await search.ready();
+  if (text !== searchQuery || document.activeElement !== els.search || examMode || practicePaused) return;
+  const first = els.list.querySelector("button[data-id]");
+  if (!first) return;
+  first.click();
+  els.title.focus({ preventScroll: true });
+});
+
+window.addEventListener("online", () => {
+  if (!examMode && !practicePaused) search.prepare(searchQuery);
+});
 
 if (els.hideSolved) {
   els.hideSolved.addEventListener("change", () => {
@@ -1843,9 +1955,11 @@ els.code.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("hashchange", () => {
-  const hash = decodeURIComponent(location.hash.slice(1));
+  if (!problems.length) return;
+  const hash = linkedId();
   const id = examMode ? hash : aliases.get(hash) || hash;
   if (id && id !== currentId && (examMode ? examIds.includes(id) : canOpenLink(id))) {
+    alignLinkedTask(id);
     openProblem(id, false);
   }
 });
@@ -1863,24 +1977,19 @@ document.getElementById("jump-task").addEventListener("click", () => {
 
 els.run.addEventListener("click", check);
 
-async function copyText(button, value) {
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(value);
-    copied = true;
-  } catch {
-    // Plain HTTP on a classroom network can lack the Clipboard API.
-    const temp = document.createElement("textarea");
-    temp.className = "sr-only";
-    temp.value = value;
-    document.body.appendChild(temp);
-    temp.select();
-    try { copied = document.execCommand("copy"); } catch { /* use manual selection */ }
-    temp.remove();
-    button.focus({ preventScroll: true });
+copyLink.onclick = () => {
+  if (!currentProblem || examMode || practicePaused) return;
+  copyText(copyLink, problemUrl(currentProblem.id), "Ссылка на задачу скопирована");
+};
+
+async function copyText(button, value, message = "Скопировано") {
+  const copied = await copyClassroomText(button, value);
+  if (!copied && button === copyLink) {
+    window.prompt("Скопируй ссылку на задачу", value);
+    return;
   }
   const status = document.getElementById("copy-status");
-  status.textContent = copied ? "Скопировано" : "Не удалось скопировать. Выдели текст вручную.";
+  status.textContent = copied ? message : "Не удалось скопировать. Выдели текст вручную.";
   clearTimeout(copyTimer);
   copyTimer = setTimeout(() => { status.textContent = ""; }, 2000);
 }
@@ -1898,9 +2007,8 @@ function resetCode() {
   forgetStaleResult();
 }
 
-function nextUnsolvedItem() {
+function nextUnsolvedItem(items = filteredProblems()) {
   const solved = solvedSet();
-  const items = filteredProblems();
   if (!items.length) return null;
   const idx = items.findIndex((item) => item.id === currentId);
   const wanted = (item) => !solved.has(item.id) && (!examMode || !examSkip.has(item.id));
@@ -1921,6 +2029,12 @@ if (els.reset) els.reset.addEventListener("click", resetCode);
 if (els.next) els.next.addEventListener("click", openNextUnsolved);
 els.details.addEventListener("close", () => {
   if (!els.details.open) els.detailsBody.replaceChildren();
+});
+els.detailsBody.addEventListener("click", event => {
+  const button = event.target.closest("[data-debug-case]");
+  if (!button || !lastCheck || !assistAllowed()) return;
+  closeDetails();
+  trial?.startDebug(Number(button.dataset.debugCase));
 });
 if (els.examples) {
   els.examples.addEventListener("click", async (event) => {
@@ -1987,19 +2101,16 @@ async function viewSolution(button) {
     button.insertAdjacentElement("afterend", note);
   }
 }
+els.progressCard.addEventListener("toggle", () => {
+  if (els.progressCard.open) renderLearningProgress();
+});
 if (els.progressRecommendations) {
   els.progressRecommendations.addEventListener("click", (event) => {
     const button = event.target.closest("[data-progress-task]");
     if (button) {
       const item = problems.find((p) => p.id === button.dataset.progressTask);
       if (!item || examMode) return;
-      topicFilter = item.topic;
-      levelFilter = "все";
-      searchQuery = els.search.value = "";
-      repeatErrorsMode = false;
-      els.repeatErrors.classList.remove("active");
-      els.repeatErrors.setAttribute("aria-pressed", "false");
-      renderChips();
+      clearFilters(item.topic);
       els.progressCard.open = false;
       catalogToggle.setAttribute("aria-expanded", "false");
       openProblem(item.id, true);
@@ -2026,6 +2137,7 @@ function assistAllowed() {
 }
 
 function clearAssistance() {
+  trial?.open(null);
   editor?.clearRunResult?.();
   cancelTutorRequest();
   stopReview();
@@ -2572,6 +2684,7 @@ function bindTutorUi() {
 }
 
 bindTutorUi();
+setupEditor();
 boot();
 const checkPractice = watchPracticePage(editor, updatePractice, () =>
   examMode && !examClosed ? `?exam_id=${examId}` : studentId && !examMode ? "?assist=1" : "");

@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from checker.access import practice_open, set_practice_open
+from checker.assets import accepts_gzip, catalog_bytes, static_bytes
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
 from checker.backup import JournalTooLarge, RestoreBusy, restore_journal, restore_sqlite, sqlite_backup
 from checker.config import get_config, reset_config
@@ -47,11 +48,12 @@ from checker.control import (
 from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
+from checker.logic import normalize, same_answer
 from checker.mailer import REPORT_BODY_LIMIT, ingest_report, report_text, schedule_control_mail
 from checker import ans_review, mentor_retry, mentor_wait
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.tutor_live import read_tutor_request, save_tutor_reply
-from checker.sandbox import run_playground
+from checker.sandbox import run_playground, run_student
 from checker.debugger import debug_pool
 from checker.safety import find_forbidden
 from checker.syntax import explain_syntax, russian_traceback
@@ -117,7 +119,6 @@ from checker.store import (
     summarize,
     update_exam,
 )
-from checker.topics import list_topic_cards
 from checker.version import version_info, version_line
 
 ROOT = Path(__file__).resolve().parent
@@ -154,7 +155,7 @@ def _file_preview(relative: str) -> str:
     return "\n".join(line[:160] + ("…" if len(line) > 160 else "") for line in start.splitlines()[:4])
 
 
-def _playground_response(payload: dict, cancel=None) -> dict:
+def _playground_response(payload: dict, cancel=None, *, files=None) -> dict:
     if not isinstance(payload, dict):
         raise TypeError("expected an object")
     source = str(payload.get("code") or "").replace("\r\n", "\n")
@@ -170,11 +171,14 @@ def _playground_response(payload: dict, cancel=None) -> dict:
         return {"ok": False, "status": "syntax", "line": syntax.line, "detail": syntax.explanation}
     # A zero-byte upload is still a valid readable file.  Use the filename to
     # distinguish "no upload" from an intentionally empty upload.
-    blocked = find_forbidden(source, allow_open=bool(filename.strip()))
+    blocked = find_forbidden(source, allow_open=bool(files or filename.strip()))
     if blocked:
         return {"ok": False, "status": "forbidden", "line": blocked.line, "detail": blocked.explanation}
     started = time.perf_counter()
-    result = run_playground(source, stdin, filename, file_text, timeout=_PLAY_TIMEOUT, cancel=cancel)
+    if files is None:
+        result = run_playground(source, stdin, filename, file_text, timeout=_PLAY_TIMEOUT, cancel=cancel)
+    else:
+        result = run_student(source, stdin, timeout=_PLAY_TIMEOUT, files=files, cancel=cancel)
     elapsed = time.perf_counter() - started
     return {
         "ok": True,
@@ -186,6 +190,40 @@ def _playground_response(payload: dict, cancel=None) -> dict:
         "detail": result.error_message,
         "elapsed_ms": round(elapsed * 1000),
     }
+
+
+def _practice_response(payload: dict, cancel) -> dict:
+    """Run one public example or custom input, without grading or saving."""
+    if not isinstance(payload, dict) or set(payload) - {"code", "stdin", "problem_id", "example"}:
+        raise ValueError
+    try:
+        problem = get_problem(payload.get("problem_id"))
+    except KeyError:
+        raise ValueError("Unknown problem") from None
+    files = problem.files
+    example = None
+    if "example" in payload:
+        index = payload["example"]
+        sample = problem.example_file(index)
+        example = problem.examples[index]
+        if sample:
+            files = [sample]
+        payload["stdin"] = "" if sample else example.stdin
+    result = _playground_response(payload, cancel, files=files)
+    if example and result["ok"] and result["status"] == "ok":
+        got, expected = result["stdout"], example.stdout
+        result["matches"] = same_answer(got, expected)
+        if not result["matches"]:
+            actual, wanted = normalize(got), normalize(expected)
+            pos = next((i for i, (a, b) in enumerate(zip(actual, wanted)) if a != b),
+                       min(len(actual), len(wanted)))
+            result["difference"] = {
+                "line": actual.count("\n", 0, pos) + 1,
+                "column": pos - actual.rfind("\n", 0, pos),
+                "got": actual[pos:pos + 1],
+                "expected": wanted[pos:pos + 1],
+            }
+    return result
 
 
 def _review_response(payload: dict, cancel) -> dict:
@@ -619,7 +657,15 @@ class Handler(SimpleHTTPRequestHandler):
         files = ()
         if practice_file:
             try:
-                files = get_problem(str(payload["problem_id"])).files or ()
+                problem = get_problem(str(payload["problem_id"]))
+                files = problem.files or ()
+                if "example" in payload:
+                    sample = problem.example_file(payload["example"])
+                    if sample:
+                        files = [sample]
+            except ValueError:
+                self._bad_request()
+                return
             except KeyError:
                 self._send_json({"detail": "Задача не найдена."}, 404)
                 return
@@ -638,7 +684,9 @@ class Handler(SimpleHTTPRequestHandler):
         status = 403 if result.pop("access_denied", False) else 200
         self._send_json(result, status)
 
-    def _playground(self, raw: bytes, *, review: bool = False) -> None:
+    def _playground(self, raw: bytes, path: str) -> None:
+        review = path == "/api/teacher/control-run"
+        practice = path == "/api/practice-run"
         session = self._teacher() if review else self._student()
         scope = self.headers.get("X-Control-Token", "")
         if review:
@@ -650,7 +698,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             who = "teacher:" + session["session_id"]
         else:
-            if not self._editor_allowed(session, scope):
+            if not self._editor_allowed(session, scope, practice_file=practice):
                 return
             who = session["student_id"] if session else self._client_ip()
         # One class often shares a single address, so the personal cap is what
@@ -681,10 +729,19 @@ class Handler(SimpleHTTPRequestHandler):
                 if session and (not current or current["session_id"] != session["session_id"]):
                     self._send_json({"ok": False, "detail": "Войди в аккаунт ещё раз."}, 401)
                     return
-                if not review and not self._editor_allowed(current, scope):
+                if not review and not self._editor_allowed(current, scope, practice_file=practice):
                     return
+                session = current
+            if practice and session and active_assessment(session["student_id"]):
+                self._send_json({"ok": False, "practice_assist": False,
+                                 "detail": "Пробный запуск недоступен до конца работы."}, 403)
+                return
             try:
-                run = _review_response if review else _playground_response
+                run = _playground_response
+                if review:
+                    run = _review_response
+                elif practice:
+                    run = _practice_response
                 result = run(json.loads(raw.decode("utf-8")), lambda: peer_closed(self.connection))
                 status = 200
             except ControlError as exc:
@@ -761,11 +818,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _security_headers(self) -> None:
+    def _security_headers(self, *, revalidate=False) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, no-cache" if revalidate else "no-store")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
         self.send_header("X-Request-Id", self.request_id)
 
@@ -919,11 +976,12 @@ class Handler(SimpleHTTPRequestHandler):
         if practice_data and self._practice_closed():
             self._send_json({"detail": "Сейчас открыта только контрольная."}, 403, head=method == "HEAD")
             return
-        if path == "/api/problems":
-            self._send_json(list_summaries(), head=method == "HEAD")
-            return
-        if path == "/api/topics":
-            self._send_json(list_topic_cards(), head=method == "HEAD")
+        if path in {"/api/problems", "/api/topics"}:
+            name = "topics" if path == "/api/topics" else "problems"
+            if name == "problems" and query.get("index") == ["1"]:
+                name = "search"
+            compressed = accepts_gzip(self.headers.get("Accept-Encoding", ""))
+            self._send_asset(catalog_bytes(name, compressed), "application/json; charset=utf-8", method, compressed)
             return
         if path == "/api/progress":
             if not _RATE.allow(f"progress:{self._client_ip()}", self._cfg().progress_limit):
@@ -1260,6 +1318,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/teacher/restore.sqlite3": 32_000_000,
             "/api/check": 96_000,
             "/api/playground": 2_000_000,
+            "/api/practice-run": 2_000_000,
             "/api/debug": 2_000_000,
             "/api/teacher/login": 8_192,
             "/api/student/session": 8_192,
@@ -1629,8 +1688,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/debug":
             self._debug(raw)
             return
-        if path in {"/api/playground", "/api/teacher/control-run"}:
-            self._playground(raw, review=path == "/api/teacher/control-run")
+        if path in {"/api/playground", "/api/teacher/control-run", "/api/practice-run"}:
+            self._playground(raw, path)
             return
         if path == "/api/tutor/ask":
             self._tutor_ask(raw)
@@ -2131,11 +2190,29 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(data)
 
     def _send_file(self, path: Path, content_type: str, method: str = "GET") -> None:
-        data = path.read_bytes()
-        self.send_response(200)
+        if path.suffix not in {".js", ".css", ".svg", ".woff2"}:
+            self._send_asset(path.read_bytes(), content_type, method)
+            return
+        meta = path.stat()
+        compressed = path.suffix != ".woff2" and accepts_gzip(self.headers.get("Accept-Encoding", ""))
+        data, etag = static_bytes(path, meta.st_mtime_ns, meta.st_size, compressed)
+        self._send_asset(data, content_type, method, compressed, etag)
+
+    def _send_asset(self, data: bytes, content_type: str, method: str,
+                    compressed: bool = False, etag: str = "") -> None:
+        unchanged = etag and self.headers.get("If-None-Match") == etag
+        self._status = 304 if unchanged else 200
+        self.send_response(self._status)
         self._headers_sent = True
-        self._status = 200
-        self._security_headers()
+        self._security_headers(revalidate=bool(etag))
+        self.send_header("Vary", "Accept-Encoding")
+        if etag:
+            self.send_header("ETag", etag)
+        if unchanged:
+            self.end_headers()
+            return
+        if compressed:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

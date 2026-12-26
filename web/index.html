@@ -9,7 +9,7 @@
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/storage.js?v=20261225exam"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261226address">
+  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -104,7 +104,7 @@
             <select id="topic-filters"></select>
           </label>
           <label class="filter-label" for="task-search"><span class="sr-only">Найти задачу</span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#find"/></svg>
-            <input id="task-search" class="task-search" type="search" placeholder="Название или номер">
+            <input id="task-search" class="task-search" type="search" maxlength="160" placeholder="Номер, текст или файл" aria-controls="task-list" enterkeyhint="search">
           </label>
           <div>
             <p class="sr-only" id="level-label">Уровень</p>
@@ -123,6 +123,10 @@
         <button id="repeat-errors" type="button" class="ghost-btn practice-only">Повторить ошибки</button>
         </div>
         <button id="start-exam" type="button" class="exam-start">Начать зачёт · 8 задач</button>
+        <div class="catalog-status" hidden>
+          <span id="search-status" role="status"></span>
+          <button type="button" id="reset-filters" class="ghost-link">Сбросить</button>
+        </div>
         <nav id="task-list" class="task-list" aria-label="Список задач"></nav>
         <div id="task-pages" hidden>
           <button type="button" class="icon-btn" data-step="-1" aria-label="Предыдущая страница"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#next"/></svg></button>
@@ -135,9 +139,13 @@
         <div class="brief-top">
           <p id="level" class="level"></p>
           <button type="button" class="ghost-btn" id="jump-code">К коду</button>
+            <button type="button" id="copy-link" class="icon-btn practice-only" title="Скопировать ссылку на задачу" aria-label="Скопировать ссылку на задачу" disabled>
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14l4-4m-2 7-2 2a5 5 0 0 1-7-7l4-4a5 5 0 0 1 7 0m-2-1 2-2a5 5 0 0 1 7 7l-4 4a5 5 0 0 1-7 0"/></svg>
+            </button>
           <button type="button" id="next-task" class="icon-btn" title="Следующая нерешённая" aria-label="Следующая нерешённая"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#next"/></svg></button>
         </div>
         <h2 tabindex="-1" id="title">Загрузка…</h2>
+        <button id="retry-load" type="button" class="ghost-btn" hidden>Повторить загрузку</button>
         <details id="statement-fold" open>
           <summary>Условие</summary>
           <div id="statement"></div>
@@ -188,10 +196,33 @@
           <textarea id="code" aria-label="Редактор Python" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
           <div class="banner warn" role="status" id="draft-warning" hidden>Черновик доступен только в этой вкладке. Скопируй код перед выходом или обновлением страницы.</div>
           <div class="run-bar">
-            <button id="tutor-open" type="button" class="ghost-btn practice-assist">Помощник</button>
+            <button id="tutor-open" type="button" class="ghost-btn practice-assist" title="Помощник"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#spark"/></svg>Помощник</button>
             <div id="result" class="result hidden" aria-live="polite" aria-atomic="true"></div>
+            <div class="trial-buttons" id="trial-buttons" hidden>
+              <button id="trial-run" type="button" aria-controls="trial-panel" title="Запустить без оценки (Ctrl + Shift + Enter)">Запустить</button>
+              <button id="trial-stop" type="button" title="Остановить (Ctrl + F2)" hidden>Остановить</button>
+              <button id="trial-toggle" type="button" aria-expanded="false" aria-controls="trial-panel" title="Выбрать пример или ввести свои данные" aria-label="Ввод и вывод программы"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></button>
+            </div>
             <button id="run" type="button" title="Проверить решение (Ctrl + Enter)">Проверить</button>
           </div>
+          <section id="trial-panel" aria-label="Пробный запуск" hidden>
+            <div class="trial-options">
+              <div id="trial-cases" role="group" aria-label="Данные для запуска"></div>
+              <button type="button" class="ghost-link" id="trial-debug" title="Отладить на выбранных данных">По шагам</button>
+            </div>
+            <div class="trial-grid">
+              <label><span id="trial-label">Ввод</span>
+                <textarea id="trial-input" rows="3" maxlength="80000" spellcheck="false" autocomplete="off" placeholder="Данные для input()"></textarea>
+              </label>
+              <div id="trial-expected" hidden>Ожидается<pre tabindex="0"></pre></div>
+              <div>Вывод<pre id="trial-output" aria-live="polite" tabindex="0">Нажми «Запустить».</pre></div>
+            </div>
+            <div class="trial-foot">
+              <span id="trial-comparison" role="status"></span>
+              <span id="trial-time"></span>
+              <span>Без записи в журнал</span>
+            </div>
+          </section>
         </section>
         <section id="tutor" class="panel tutor-panel practice-assist" aria-labelledby="tutor-title">
           <div class="tutor-head">
@@ -245,8 +276,10 @@
   <script src="/vendor/lezer-python/parser.min.js"></script>
   <script src="/static/python-tools.js?v=20261226address"></script>
   <script src="/static/debugger.js?v=20261226items"></script>
-  <script src="/static/editor.js?v=20261226statement"></script>
-  <script src="/static/statement.js?v=20261226review"></script>
-  <script src="/static/app.js?v=20261226reviewhints"></script>
+  <script src="/static/editor.js?v=20261226trial"></script>
+  <script src="/static/statement.js?v=20261226trial"></script>
+  <script src="/static/practice.js?v=20261226trial"></script>
+  <script src="/static/catalog.js?v=20261226trial"></script>
+  <script src="/static/app.js?v=20261226trial"></script>
 </body>
 </html>

@@ -463,6 +463,7 @@ def run_student(
     stdin: str,
     timeout: float = 1.5,
     files: list[str] | None = None,
+    cancel: Callable[[], bool] | None = None,
 ) -> RunResult:
     # Private workspace with mode 0700: on a shared host another local user
     # must not read the fixtures our student process is allowed to see.
@@ -483,7 +484,7 @@ def run_student(
             encoding="utf-8",
         )
         command = [sys.executable, "-I", "-B", str(wrapper), str(cpu_limit(timeout)), "256", str(work / "_launcher.py")]
-        return _run_command(command, normalize_stdin(stdin), timeout, str(work))
+        return _run_command(command, normalize_stdin(stdin), timeout, str(work), cancel)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

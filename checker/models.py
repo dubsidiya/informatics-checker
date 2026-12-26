@@ -67,6 +67,17 @@ class Problem:
     def self_check(self) -> str:
         return self.mistake_hints[1]["detail"]
 
+    def example_file(self, index: int) -> str | None:
+        """A displayed sequence can be a small file instead of input()."""
+        if type(index) is not int or not 0 <= index < len(self.examples):
+            raise ValueError("Invalid example")
+        # Never use a client-supplied index into tests. Open and hidden cases
+        # may be interleaved, and some tasks have no examples at all.
+        public = [case for case in self.tests if not case.hidden]
+        if index < len(public) and public[index].stdout == self.examples[index].stdout:
+            return public[index].file
+        return None
+
     def public_dict(self, *, practice_assist: bool = True) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -85,7 +96,10 @@ class Problem:
             "method": self.guide.method if self.guide and practice_assist else "",
             "archive_ref": self.archive_ref,
             "archived": self.archived,
-            "examples": [asdict(item) for item in self.examples],
+            "examples": [
+                {**asdict(item), **({"file_input": True} if self.example_file(i) else {})}
+                for i, item in enumerate(self.examples)
+            ],
             "files": [{"name": item.rsplit("/", 1)[-1]} for item in self.files],
         }
 

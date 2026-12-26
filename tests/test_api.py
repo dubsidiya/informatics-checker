@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import gzip
 import json
 import os
 import tempfile
@@ -124,6 +125,57 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertGreaterEqual(len(data), 30)
         self.assertIn("id", data[0])
+
+    def test_search_index_only_contains_published_statements_and_filenames(self):
+        from checker.problems import distinct_problems
+        url = "/api/problems?index=1"
+        status, headers, data = self._request("GET", url)
+        self.assertEqual(status, 200)
+        self.assertEqual(dict(headers)["Cache-Control"], "no-store")
+        self.assertEqual(data, {
+            p.id: " ".join([p.statement] + [Path(path).name for path in p.files])
+            for p in distinct_problems()
+        })
+        self.assertIn("Магазин.csv", data["ege3-153"])
+        self.assertNotIn("-sample.txt", data["ege17-271"])
+        with patch("app.practice_open", return_value=False):
+            self.assertEqual(self._request("GET", url)[0], 403)
+
+    def test_compressed_assets_and_browser_revalidation(self):
+        def request(path, encoding="br, gzip", method="GET", **extra):
+            conn = HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                conn.request(method, path, headers={"Accept-Encoding": encoding, **extra})
+                response = conn.getresponse()
+                return response.status, dict(response.getheaders()), response.read()
+            finally:
+                conn.close()
+        for path in ("/api/problems", "/api/topics", "/api/problems?index=1", "/static/app.js", "/vendor/codemirror/lib/codemirror.min.css"):
+            status, headers, body = request(path)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Vary"], "Accept-Encoding")
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            self.assertEqual(int(headers["Content-Length"]), len(body))
+            _, plain_headers, plain = request(path, encoding="gzip;q=0, identity")
+            self.assertNotIn("Content-Encoding", plain_headers)
+            self.assertEqual(gzip.decompress(body), plain)
+            self.assertLess(len(body), len(plain))
+            _, head, empty = request(path, method="HEAD")
+            self.assertEqual(head["Content-Length"], headers["Content-Length"])
+            self.assertFalse(empty)
+            if path.startswith("/api"):
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertNotIn("ETag", headers)
+            else:
+                self.assertIn("no-cache", headers["Cache-Control"])
+                self.assertNotEqual(headers["ETag"], plain_headers["ETag"])
+                status, _, empty = request(path, **{"If-None-Match": headers["ETag"]})
+                self.assertEqual(status, 304)
+                self.assertFalse(empty)
+        for path in ("/", "/teacher", "/control", "/playground", "/api/student/me"):
+            _, headers, _ = request(path)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertNotIn("ETag", headers)
 
     def test_head_unknown_is_404(self):
         status, _, _ = self._request("HEAD", "/no-such-page")
@@ -340,6 +392,64 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["stdout"].strip(), "hello")
+
+    def test_practice_runs_are_not_attempts_and_compare_only_examples(self):
+        cookie, _ = self._student("Пробный запуск")
+        route = "/api/practice-run"
+
+        def run(**overrides):
+            payload = {"problem_id": "sum-two", "code": "print(sum(map(int,input().split())))", **overrides}
+            status, _, reply = self._request("POST", route, payload, cookie=cookie)
+            self.assertEqual(status, 200, reply)
+            return reply
+
+        before = self._request("GET", "/api/progress", cookie=cookie)[2]
+        self.assertTrue(run(example=1, stdin="1 1")["matches"])
+        self.assertTrue(run(example=0, code="print('5  '); print()")["matches"])
+        wrong = run(example=0, code="print('51')")
+        self.assertFalse(wrong["matches"])
+        self.assertEqual(wrong["difference"], {"line": 1, "column": 2, "got": "1", "expected": ""})
+        own = run(stdin="100 20")
+        self.assertEqual(own["stdout"].strip(), "120")
+        self.assertNotIn("matches", own)
+        self.assertEqual(run(code="print(")["status"], "syntax")
+        self.assertEqual(run(code="print(1/0)")["line"], 1)
+        self.assertEqual(run(code="print(open('x').read())")["status"], "forbidden")
+        self.assertEqual(self._request("GET", "/api/progress", cookie=cookie)[2], before)
+
+    def test_practice_uses_example_fixture_or_full_attachments(self):
+        payload = {"problem_id": "ege17-271", "code": "print(sum(map(int, open('17-271.txt'))))"}
+        status, _, reply = self._request("POST", "/api/practice-run", {**payload, "example": 0})
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["stdout"].strip(), "44")
+        self.assertFalse(reply["matches"])
+        _, _, full = self._request("POST", "/api/practice-run", payload)
+        self.assertNotIn("matches", full)
+        self.assertEqual(int(full["stdout"]), sum(map(int, Path("data/ege17/17-271.txt").read_text().split())))
+        _, _, table = self._request("POST", "/api/practice-run", {
+            "problem_id": "ege3-153", "code": "print(open('Магазин.csv').readline().strip())",
+        })
+        self.assertIn("Район;Адрес", table["stdout"])
+        self.assertNotIn("matches", table)
+
+    def test_practice_rejects_non_public_inputs_and_assessment_runs(self):
+        route = "/api/practice-run"
+        body = {"problem_id": "sum-two", "code": "print(2)"}
+        cookie, _ = self._student("Доступ к примерам")
+        with patch("app.run_student") as launch:
+            for extra in ({"example": 2}, {"example": -1}, {"example": False}, {"example": 0.5},
+                          {"file": "upload"}, {"problem_id": "ege17-243", "example": 0}):
+                self.assertEqual(self._request("POST", route, {**body, **extra}, cookie=cookie)[0], 400)
+            self.assertEqual(self._request("POST", route, body, headers={"X-Control-Token": "paper"})[0], 403)
+            with patch("app.practice_open", return_value=False):
+                self.assertEqual(self._request("POST", route, body)[0], 403)
+            with patch("app._PLAY_GATE") as gate, patch("app.active_assessment", return_value=True):
+                gate.acquire.side_effect = [False, True]
+                status, _, reply = self._request("POST", route, body, cookie=cookie)
+                self.assertEqual(status, 403)
+                self.assertFalse(reply["practice_assist"])
+                gate.release.assert_called_once_with()
+            launch.assert_not_called()
 
     def test_debugger_rechecks_access_after_waiting_for_a_slot(self):
         from app import Handler

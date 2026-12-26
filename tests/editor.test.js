@@ -853,13 +853,33 @@ test("the teacher can read one complete statement per game and download the pupi
 
 function practicePage() {
   const app = require("node:fs").readFileSync(require.resolve("../web/app.js"), "utf8");
+  const catalog = require("node:fs").readFileSync(require.resolve("../web/catalog.js"), "utf8");
   const dom = { addEventListener() {}, getElementById() { return this; } };
   const ctx = { document: dom, window: dom, studentDrafts: () => ({}), watchPracticePage() {},
     crypto: require("node:crypto").webcrypto };
   // Load page functions without starting the network client or mounting the tutor.
-  require("node:vm").runInNewContext(statement + app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
+  require("node:vm").runInNewContext(statement + catalog + app +
+    "\nfunction boot() {} function setupEditor() {} function bindTutorUi() {}", ctx);
   return ctx;
 }
+
+test("catalog keeps exact numbers and aliases distinct and normalizes Russian text", () => {
+  const search = practicePage().catalogSearch(() => {});
+  const rows = [
+    { id: "ege19-157", title: "ЕГЭ 19.157 — Демо", topic: "ЕГЭ 19–21", exam_number: 19 },
+    { id: "ege20-157", title: "ЕГЭ 20.157 — Демо", topic: "ЕГЭ 19–21", exam_number: 20 },
+    { id: "ege27-98-2027", title: "ЕГЭ 27.98 — координаты", topic: "ЕГЭ 27", exam_number: 27 },
+    { id: "a", aliases: ["author-io-13"], title: "Сумма трёх", topic: "ввод-вывод" },
+  ];
+  const results = text => Array.from(search.search(rows, text).items, row => row.id);
+  for (const text of ["20", "№ 20", "ЕГЭ №20.157", "ege20-157", "20 157"]) {
+    assert.deepEqual(results(text), ["ege20-157"]);
+  }
+  assert.deepEqual(results("20.15"), []);
+  assert.deepEqual(results("27.98"), ["ege27-98-2027"]);
+  assert.deepEqual(results("  ТРЕХ  сумма "), ["a"]);
+  assert.deepEqual(results("author-io-13"), ["a"]);
+});
 
 test("pending check follows the exact code, student, exercise and exam until confirmed", () => {
   const entries = new Map();

@@ -267,6 +267,7 @@ function buildPanel(textarea) {
   const actions = outer.querySelector(".editor-actions");
   const keys = [
     [mod + " + Enter / Shift + F10", actions ? "Проверить" : "Запустить"],
+    ...(outer.querySelector("#trial-run") ? [[mod + " + Shift + Enter", "Пробный запуск в тренировке"]] : []),
     ["Ctrl / Alt + Space", "Подсказки"], ["Tab", "Принять подсказку или раскрыть шаблон"],
     ["Shift + Tab", "Уменьшить отступ"], ["Shift + Enter", "Добавить строку ниже"],
     [mod + " + /", "Комментарий"], [mod + " + D", "Дублировать"],
@@ -945,7 +946,8 @@ function create(textarea, { files, debugInput, executionHeaders }) {
 
 // The console always belongs to one exact run of the current draft. A
 // discarded file read or a late HTTP reply must not paint the next task.
-function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, canRun, beforeRun }) {
+function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, canRun, beforeRun,
+                          endpoint = "/api/playground", onResult, onReset }) {
   const empty = output.textContent;
   let active = null;
   let hasOutput = false;
@@ -972,6 +974,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
     active?.controller.abort();
     hasOutput = false;
     finish(text);
+    onReset?.();
   }
   function changed(inputChanged) {
     const debugClosed = inputChanged && cm.debugger?.invalidateInput();
@@ -981,7 +984,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
     }
   }
   async function launch() {
-    if (active || run.disabled || cm.getOption("readOnly")) return;
+    if (active || run.disabled || cm.getOption("readOnly") || (canRun && !canRun())) return;
     beforeRun?.();
     const source = cm.getValue();
     const input = stdin.value;
@@ -1003,7 +1006,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
     try {
       const file = await readFile(job.controller.signal);
       if (active !== job) return;
-      const response = await fetch("/api/playground", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...cm.executionHeaders?.() },
         signal: job.controller.signal,
@@ -1018,6 +1021,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
         const reason = response.status === 413 ? "Программа, ввод и файл вместе превышают 2 МБ."
           : "Не удалось запустить программу. Проверь связь и повтори запуск.";
         finish(data?.detail || reason);
+        onResult?.(data);
         return;
       }
       if (!["ok", "timeout", "error"].includes(data.status) || typeof data.stdout !== "string" ||
@@ -1029,6 +1033,7 @@ function bindRunner(cm, { run, stop, stdin, timer, output, upload, readFile, can
       const parts = [data.stdout, data.stderr, data.detail, data.translation].filter(Boolean);
       if (data.status === "timeout" && !data.detail) parts.push("Программа остановлена по ограничению времени.");
       finish(parts.join("\n") || "Программа завершилась без вывода.", data.elapsed_ms);
+      onResult?.(data);
     } catch (error) {
       if (active !== job) return;
       hasOutput = true;

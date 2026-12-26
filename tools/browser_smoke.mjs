@@ -265,6 +265,133 @@ async function checkFullscreenTask(page, control = false) {
   console.log("ok  fullscreen statement on desktop and phone, scroll and exit", control ? "control" : "practice");
 }
 
+async function checkCatalog(page, site) {
+  await page.call("Page.enable");
+  const { identifier } = await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.realFetch = fetch;
+    window.fetch = async (...args) => {
+      if (["/api/problems", "/api/topics"].includes(args[0])) throw new TypeError("offline");
+      return realFetch(...args);
+    };
+  ` });
+  await page.visit(site + "/#%E0%A4%A");
+  await page.call("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  await page.until('!retryLoad.hidden');
+  await page.js(`
+    window.fetch = async (...args) => {
+      if (args[0] === "/api/topics") throw new TypeError("offline");
+      return realFetch(...args);
+    };
+    retryLoad.click();
+  `);
+  await page.until('currentProblem?.id === "sum-two" && !els.run.disabled');
+  assert.equal(await page.js('document.querySelectorAll(".CodeMirror").length'), 1);
+  await page.js(`
+    if (catalogToggle.offsetWidth) catalogToggle.click();
+    window.query = text => {
+      els.search.focus();
+      els.search.value = text;
+      els.search.dispatchEvent(new Event("input"));
+    };
+    editor.setValue("print(475)");
+    window.fetch = async (...args) => {
+      if (args[0] === "/api/problems?index=1") throw new TypeError("offline");
+      return realFetch(...args);
+    };
+    query("сумма двух");
+  `);
+  await page.until('searchStatus.textContent.includes("Нет связи")');
+  assert(await page.js('els.list.querySelector("button").dataset.id === "sum-two"'));
+  await page.js('window.fetch = realFetch; query("магазин.csv")');
+  await page.until('els.list.querySelector("mark")?.textContent === "Магазин.csv"');
+  assert(await page.js('els.list.querySelector("[data-id=ege3-153]") && !els.next.disabled'));
+  await page.js('query("сумма последних цифр")');
+  assert(await page.js('!!els.list.querySelector("[data-id=ege17-271] mark")'));
+  await page.js('query("авввввввввввв")');
+  assert(await page.js('!els.list.querySelector("button") && els.next.disabled && !!resetFilters.offsetWidth'));
+  await page.js('resetFilters.click(); query("ЕГЭ № 17.243")');
+  assert.deepEqual(await page.js('filteredProblems().map(p => p.id)'), ["ege17-243"]);
+  await page.js(`
+    window.fetch = async (...args) => {
+      if (args[0] === "/api/problems/ege17-243") throw new TypeError("offline");
+      return realFetch(...args);
+    };
+    els.search.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter"}));
+  `);
+  await page.until('!retryLoad.hidden && els.run.disabled && statementFold.hidden');
+  await page.js('window.fetch = realFetch; retryLoad.click()');
+  await page.until('currentProblem?.id === "ege17-243" && !els.run.disabled');
+  assert(await page.js('!statementFold.hidden && !copyLink.disabled && els.next.disabled'));
+  await page.js('location.hash = "sum-two"');
+  await page.until('currentProblem?.id === "sum-two" && editor.getValue() === "print(475)"');
+  assert(await page.js('!els.search.value && !!els.list.querySelector(".active")'));
+  console.log("ok  offline catalog and task recovery, broken link, statement and filename search, Enter, filters and intact draft");
+}
+
+async function checkTrial(page, site) {
+  await page.visit(site + "/#sum-two");
+  await page.until('currentProblem?.id === "sum-two" && editor && !els.run.disabled');
+  await page.js(`
+    window.part = s => document.getElementById("trial-" + s);
+    window.choose = i => part("cases").querySelector('[data-case="' + i + '"]').click();
+    editor.setValue("print(sum(map(int, input().split())))");
+    editor.focus();
+  `);
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 10 });
+  await page.until('part("comparison").dataset.match === "true"');
+  assert(await page.js('!part("panel").hidden && part("output").textContent.trim() === "5" && !lastCheck'));
+  await page.js('choose(1); editor.setValue("print(60)"); part("run").click()');
+  await page.until('part("comparison").dataset.match === "false"');
+  assert(await page.js('part("comparison").textContent.includes("столбец 2") && part("input").value === "-4 10"'));
+  await page.js(`
+    choose(-1);
+    part("input").value = "21 18";
+    part("input").dispatchEvent(new Event("input"));
+    choose(0); choose(-1);
+    editor.setValue("n = sum(map(int, input().split()))\\nprint(n)");
+    part("run").click();
+  `);
+  await page.until('part("output").textContent.trim() === "39"');
+  assert(await page.js('!part("comparison").textContent && part("expected").hidden'));
+  await page.js('part("debug").click()');
+  await page.until('!document.querySelector(".dbg-continue").disabled');
+  await page.js('document.querySelector(".dbg-continue").click()');
+  await page.until('document.querySelector(".dbg-terminal pre").textContent.trim() === "39"');
+  await page.js('document.querySelector(".dbg-close").click(); openProblem("ege17-271", true)');
+  await page.until('currentProblem?.id === "ege17-271" && !part("run").disabled');
+  await page.js(`editor.setValue("print(sum(map(int, open('17.txt'))))"); part("run").click()`);
+  await page.until('part("output").textContent.trim() === "44"');
+  await page.js('part("debug").click()');
+  await page.until('!document.querySelector(".dbg-continue").disabled');
+  await page.js('document.querySelector(".dbg-continue").click()');
+  await page.until('document.querySelector(".dbg-terminal pre").textContent.trim() === "44"');
+  await page.js('choose(-1); part("run").click()');
+  await page.until('!part("run").hidden && !part("comparison").textContent && !isNaN(parseInt(part("output").textContent))');
+  assert.notEqual(await page.js('part("output").textContent.trim()'), "44");
+  await page.js(`
+    window.realFetch = fetch;
+    window.fetch = async (...args) => {
+      const response = await realFetch(...args);
+      if (args[0] === "/api/practice-run") await new Promise(resolve => window.resumeTrial = resolve);
+      return response;
+    };
+    editor.setValue("print(812)"); part("run").click();
+  `);
+  await page.until('typeof resumeTrial === "function"');
+  await page.js('window.fetch = realFetch; openProblem("sum-two", true)');
+  await page.until('currentProblem?.id === "sum-two" && !part("run").disabled');
+  await page.js('part("run").click()');
+  await page.until('part("output").textContent.trim() === "5"');
+  await page.js('resumeTrial()');
+  await pause(80);
+  assert.equal(await page.js('part("output").textContent.trim()'), "5");
+  await page.js('editor.setValue("while True: pass"); part("run").click(); part("stop").click()');
+  assert(await page.js('part("output").textContent.includes("остановлен") && !part("run").disabled'));
+  await page.js('applyAssistPolicy({practice_assist:false})');
+  assert(await page.js('part("panel").hidden && part("buttons").hidden && !part("input").value && !part("comparison").textContent'));
+  console.log("ok  ungraded examples, mismatch location, custom input, file fixture in both runners, late response, cancellation and lock");
+}
+
 async function checkConsole(page, site) {
   await page.visit(site + "/#sum-two");
   await page.until('currentProblem?.id === "sum-two" && editor');
@@ -1291,6 +1418,16 @@ async function checkTeacherStatements(send) {
   await page.js('attemptBox.querySelector(".history-item:not(.active)").click()');
   await page.until('document.getElementById("attempt-code")?.innerText === "print(0)"');
   assert(await page.js('attemptBox.querySelector(".review-statement").innerText.includes("два целых числа")'));
+  // The actual classroom site uses HTTP. Exercise the fallback without
+  // writing any test data into the host computer's clipboard.
+  await page.js(`
+    Object.defineProperty(navigator, "clipboard", {value: undefined, configurable: true});
+    window.copiedTexts = [];
+    document.execCommand = cmd => cmd === "copy" && !!copiedTexts.push(document.activeElement.value);
+    attemptBox.querySelector("[data-copy-task]").click();
+    attemptBox.querySelector("[data-copy-code]").click();
+  `);
+  assert.deepEqual(await page.js("copiedTexts"), [site + "/#sum-two", "print(0)"]);
   await review("ege2-283");
   assert.equal(await page.js('attemptBox.querySelector(".statement-table table").rows.length'), 4);
   await review("ege1-181");
@@ -2056,8 +2193,12 @@ async function checkCompactResults(send) {
   await submit("print(91)", "fail");
   await pupil.js('els.result.querySelector("[data-show-tests]").click()');
   assert(await pupil.js('els.details.open && !!els.details.querySelector("table.tests")'));
-  await pupil.js('els.details.querySelector("button").click()');
+  assert(await pupil.js('els.detailsBody.scrollWidth <= els.detailsBody.clientWidth && els.details.querySelectorAll("[data-debug-case]").length === 2'));
+  await pupil.js('els.details.querySelectorAll("[data-debug-case]")[1].click()');
   await pupil.until('!els.details.open && !els.detailsBody.textContent');
+  await pupil.until('!document.querySelector(".dbg-continue").disabled');
+  assert.equal(await pupil.js('document.querySelector(".dbg-data textarea, textarea.dbg-data").value'), "-4 10");
+  await pupil.js('document.querySelector(".dbg-close").click()');
   for (let i = 2; i < 10; i++) {
     assert(await pupil.js('!els.result.querySelector("[data-view-solution]")'));
     await submit(`print(${i})`, "fail");
@@ -2887,6 +3028,8 @@ async function checkClassroom() {
   const target = await startServer("target");
   const send = launchChrome();
   const first = await openTab(send);
+  await checkCatalog(first, source);
+  await checkTrial(first, source);
   await checkConsole(first, source);
   await checkRecursiveFrames(first, source);
   await checkBusyDebugger(first);

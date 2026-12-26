@@ -1225,6 +1225,7 @@ function practiceQuestionHtml(problem) {
     <summary>Условие задачи</summary>
     <div class="review-statement"></div>${files}
     ${input}${output}${examples}
+    <button class="ghost-btn" type="button" data-copy-task="${escapeHtml(problem.id)}">Скопировать ссылку на задачу</button>
   </details>`;
 }
 
@@ -1689,6 +1690,16 @@ document.addEventListener("click", async (event) => {
 });
 
 attemptBox.addEventListener("click", async (event) => {
+  const taskLink = event.target.closest("[data-copy-task]");
+  if (taskLink) {
+    const url = problemUrl(taskLink.dataset.copyTask);
+    if (await copyClassroomText(taskLink, url)) {
+      taskLink.textContent = "Ссылка скопирована";
+    } else {
+      window.prompt("Скопируйте ссылку на задачу", url);
+    }
+    return;
+  }
   const jump = event.target.closest("[data-show-discussion]");
   if (jump) {
     if (attemptBox.classList.contains("only-wrong")) attemptBox.querySelector("[data-only-wrong]")?.click();
@@ -1724,12 +1735,8 @@ attemptBox.addEventListener("click", async (event) => {
       event.target.textContent = "Нет кода для копирования";
       return;
     }
-    try {
-      await navigator.clipboard.writeText(text || "");
-      event.target.textContent = "Скопировано";
-    } catch {
-      event.target.textContent = "Не вышло";
-    }
+    event.target.textContent = await copyClassroomText(event.target, text)
+      ? "Скопировано" : "Выделите код и скопируйте вручную";
     return;
   }
   const button = event.target.closest("button.history-item[data-id]");
