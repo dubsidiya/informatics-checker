@@ -17,11 +17,9 @@ import re
 import secrets
 import threading
 import time
-import urllib.error
-import urllib.request
 from typing import Any
 
-from checker import mentor_wait
+from checker import mentor_retry, mentor_wait
 from checker.mentor_safety import exposes_answer, safe_hint
 from checker.problems import get_problem
 from checker.store import _LOCK, _connect, init_store
@@ -135,6 +133,16 @@ def previous_attempt_summary(student_id: str, problem_id: str, attempt_id: int, 
     }
 
 
+def practice_step(problem: Any, result: dict) -> str:
+    """Offer a small, task-specific experiment without guessing the student's mistake."""
+    if (getattr(problem, "guide", None) and {"ege12", "ege15", "ege16"}.intersection(problem.tags)
+            and (result.get("explanation") or {}).get("kind") == "logic"
+            and any(t.get("verdict") == "WA" for t in result.get("tests") or [])):
+        if not exposes_answer(problem.self_check, problem):
+            return problem.self_check
+    return ""
+
+
 def build_payload(
     attempt_id: int,
     problem: Any,
@@ -167,6 +175,8 @@ def build_payload(
         "tests": tests[:12],
         "checker_explanation": {k: explanation.get(k) for k in ("headline", "what", "why", "how", "mentor") if explanation.get(k)},
     }
+    if step := practice_step(problem, result_dict):
+        payload["checker_explanation"]["next_step"] = step
     previous = previous_attempt_summary(student_id, problem.id, attempt_id, code) if student_id else None
     if previous:
         payload["previous_attempt"] = previous
@@ -338,11 +348,13 @@ def queue_attempt(
         now = time.time()
         with _LOCK:
             conn = _connect()
-            conn.execute(
+            inserted = conn.execute(
                 "INSERT OR IGNORE INTO ans_reviews (attempt_id, student_id, problem_id, state, created, updated) VALUES (?, ?, ?, 'pending', ?, ?)",
                 (attempt_id, student_id or "", problem.id, now, now),
             )
             conn.commit()
+            if not inserted.rowcount:
+                return None
         payload = build_payload(attempt_id, problem, code, result_dict, attempt_no, student_id=student_id)
         threading.Thread(target=_deliver, args=(attempt_id, payload), daemon=True).start()
     except Exception as exc:  # never break the check itself
@@ -355,24 +367,21 @@ def _deliver(attempt_id: int, payload: dict) -> None:
     for delay in _RETRY_DELAYS:
         if delay:
             time.sleep(delay)
-        req = urllib.request.Request(
-            _env("ANS_WEBHOOK_URL"),
-            data=body,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + _env("ANS_WEBHOOK_SECRET"),
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                if 200 <= resp.status < 300:
-                    _set_state(attempt_id, "sent")
+            with _LOCK:
+                if not _connect().execute(
+                    "SELECT 1 FROM ans_reviews WHERE attempt_id=? AND state='pending'", (attempt_id,)
+                ).fetchone():
                     return
-        except urllib.error.HTTPError as exc:
-            print(f"ans_review webhook HTTP {exc.code} for attempt {attempt_id}", flush=True)
-        except Exception as exc:
-            print(f"ans_review webhook error for attempt {attempt_id}: {type(exc).__name__}", flush=True)
+        if mentor_retry.post("review", attempt_id, body):
+            with _LOCK, _connect() as conn:
+                conn.execute(
+                    "UPDATE ans_reviews SET state='sent', updated=? WHERE attempt_id=? AND state='pending'",
+                    (time.time(), attempt_id),
+                )
+                row = conn.execute("SELECT created FROM ans_reviews WHERE attempt_id=?", (attempt_id,)).fetchone()
+                if row:
+                    mentor_retry.schedule(conn, "review", attempt_id, body, row[0] + mentor_retry.REVIEW_LIFETIME)
+            return
     _set_state(attempt_id, "undelivered")
 
 
@@ -397,11 +406,19 @@ def save_review(payload: object) -> tuple[int, dict]:
     if type(attempt_id) is not int or not 0 < attempt_id < 2**63 or not isinstance(review, str) or not review.strip():
         return 400, {"detail": "Некорректный запрос"}
     ensure_table()
-    with _LOCK:
-        conn = _connect()
-        row = conn.execute("SELECT problem_id FROM ans_reviews WHERE attempt_id = ?", (attempt_id,)).fetchone()
+    with _LOCK, _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT problem_id, state, review FROM ans_reviews WHERE attempt_id=?", (attempt_id,)
+        ).fetchone()
         if row is None:
             return 404, {"detail": "Попытка не найдена"}
+        # A late duplicate must not change a review the student has read.
+        # A blocked answer, however, can still be replaced by a useful reply.
+        if row["state"] == "done" and row["review"]:
+            previous = _safe_review(row["problem_id"], row["review"])
+            if previous and previous != safe_hint(get_problem(row["problem_id"])):
+                return 200, {"ok": True}
         review = _safe_review(row[0], review)
         if not review:
             return 404, {"detail": "Задача не найдена"}
@@ -409,7 +426,7 @@ def save_review(payload: object) -> tuple[int, dict]:
             "UPDATE ans_reviews SET review = ?, state = 'done', updated = ? WHERE attempt_id = ?",
             (review, time.time(), attempt_id),
         )
-        conn.commit()
+        conn.execute("DELETE FROM mentor_retries WHERE kind='review' AND item_id=?", (attempt_id,))
     mentor_wait.notify(("review", attempt_id))
     return 200, {"ok": True}
 

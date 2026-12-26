@@ -556,7 +556,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261226mentor"', index)
+        self.assertIn('/static/app.js?v=20261226retry"', index)
         self.assertIn('/static/style.css?v=20261226address"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
@@ -865,7 +865,7 @@ class TutorLiveAnsTests(unittest.TestCase):
 
             return _Resp()
 
-        self._patch = mock.patch("checker.tutor_live.urllib.request.urlopen", side_effect=fake_urlopen)
+        self._patch = mock.patch("checker.mentor_retry.urllib.request.urlopen", side_effect=fake_urlopen)
         self._patch.start()
 
     def tearDown(self):
@@ -1030,6 +1030,27 @@ class TutorLiveAnsTests(unittest.TestCase):
                 self._wait_hooks(i)
                 self.assertIn(expected, result["check_tip"].lower())
                 self.assertEqual(result["check_tip"], self.hooks[-1]["body"]["checker_explanation"]["why"])
+
+    def test_ege_mentor_gets_the_same_small_experiment_as_the_student(self):
+        cookie, csrf = self._student("Concrete hints")
+        cases = [
+            ("ege12-480", "print(0)", "110 и 1110"),
+            ("ege15-543", "print(0)", "x = y = 9"),
+            ("ege16-131", "def f(n):\n    return 1 if n == 1 else n * f(n-1)\nprint(f(2023)//f(2020))",
+             "общий множитель"),
+        ]
+        for i, (pid, code, phrase) in enumerate(cases, 1):
+            with self.subTest(pid=pid):
+                status, _, result = self._request("POST", "/api/check", {"problem_id": pid, "code": code},
+                                                  cookie=cookie, csrf=csrf)
+                self.assertEqual(status, 200)
+                self._wait_hooks(i)
+                self.assertIn(phrase, result["check_tip"])
+                exp = self.hooks[i - 1]["body"]["checker_explanation"]
+                self.assertEqual(exp.get("next_step", exp["why"]), result["check_tip"])
+                if pid == "ege16-131":
+                    self.assertIn("F(6)", exp["how"])
+                    self.assertNotIn("lru_cache", str(result["explanation"]))
 
     def test_waiting_question_rechecks_session_and_exam_before_delivery(self):
         for action in ("allow", "logout", "exam"):

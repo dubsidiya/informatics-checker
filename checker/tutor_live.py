@@ -4,18 +4,19 @@ from __future__ import annotations
 import json
 import os
 import threading
-import urllib.error
-import urllib.request
+import time
 from datetime import datetime, timezone
 from typing import Any
 
-from checker import mentor_wait
+from checker import mentor_retry, mentor_wait
 from checker.ans_review import _env
 from checker.config import get_config
 from checker.mentor_safety import exposes_answer, safe_hint
 from checker.models import Problem
 from checker.problems import get_problem
 from checker.store import (
+    _LOCK,
+    _connect,
     complete_tutor_request,
     create_tutor_request,
     fallback_tutor_request,
@@ -45,11 +46,12 @@ def webhook_configured() -> bool:
 
 
 def tutor_timeout_seconds() -> float:
-    raw = (os.environ.get("ANS_TUTOR_TIMEOUT_SECONDS") or "55").strip()
+    # Allow a second response window after the callback grace period.
+    raw = (os.environ.get("ANS_TUTOR_TIMEOUT_SECONDS") or "135").strip()
     try:
         value = float(raw)
     except ValueError:
-        value = 55.0
+        value = 135.0
     return max(0.0, value)
 
 
@@ -224,21 +226,9 @@ def _seconds_left(created_at: str) -> float:
 
 def _deliver(request_id: int, payload: dict) -> None:
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    req = urllib.request.Request(
-        _env("ANS_WEBHOOK_URL"),
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + _env("ANS_WEBHOOK_SECRET"),
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            if 200 <= resp.status < 300:
-                return
-    except urllib.error.HTTPError as exc:
-        print(f"tutor webhook HTTP {exc.code} for request {request_id}", flush=True)
-    except Exception as exc:
-        print(f"tutor webhook error for request {request_id}: {type(exc).__name__}", flush=True)
-    # The poll endpoint falls back to the local reply after the timeout.
+    accepted = mentor_retry.post("tutor", request_id, body)
+    with _LOCK, _connect() as conn:
+        row = conn.execute("SELECT created_at FROM tutor_requests WHERE id=?", (request_id,)).fetchone()
+        if row:
+            expires = time.time() + _seconds_left(row[0])
+            mentor_retry.schedule(conn, "tutor", request_id, body, expires, accepted=accepted)

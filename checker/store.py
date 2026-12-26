@@ -97,6 +97,16 @@ def init_store() -> None:
                 CREATE INDEX IF NOT EXISTS idx_recent_check_results
                 ON check_submissions(attempt_id) WHERE result_json IS NOT NULL
             """)
+            # One short-lived webhook body per unanswered request. No webhook URL,
+            # auth headers or bot credentials are persisted here.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS mentor_retries (
+                    kind TEXT NOT NULL, item_id INTEGER NOT NULL,
+                    due REAL NOT NULL, expires REAL NOT NULL, body BLOB NOT NULL,
+                    PRIMARY KEY (kind, item_id)
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_mentor_due ON mentor_retries(due)")
         _READY_FOR = marker
 
 
@@ -2328,8 +2338,7 @@ def get_tutor_request_by_id(request_id: int) -> dict[str, Any] | None:
 def complete_tutor_request(request_id: int, reply: str, source: str) -> bool:
     ensure_tutor_requests()
     now = _tutor_now()
-    with _LOCK:
-        conn = _connect()
+    with _LOCK, _connect() as conn:
         cursor = conn.execute(
             """
             UPDATE tutor_requests
@@ -2338,7 +2347,7 @@ def complete_tutor_request(request_id: int, reply: str, source: str) -> bool:
             """,
             (reply or "", source or "ans", now, int(request_id)),
         )
-        conn.commit()
+        conn.execute("DELETE FROM mentor_retries WHERE kind='tutor' AND item_id=?", (request_id,))
         return cursor.rowcount > 0
 
 

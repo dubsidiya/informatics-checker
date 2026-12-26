@@ -7,7 +7,7 @@ import zlib
 from pathlib import Path
 
 from checker.migrations import require_supported_schema
-from checker.store import db_path, init_store, reset_ready, restore_backup_json, revoke_restored_sessions
+from checker.store import _LOCK, db_path, init_store, reset_ready, restore_backup_json, revoke_restored_sessions
 
 
 _RESTORE_LOCK = threading.Lock()
@@ -48,6 +48,13 @@ def restore_journal(raw: bytes, *, compressed: bool) -> dict:
         _RESTORE_LOCK.release()
 
 
+def _discard_retries(conn: sqlite3.Connection) -> None:
+    # A backup represents the journal. Restoring it must not replay webhooks.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mentor_retries'").fetchone():
+        with conn:
+            conn.execute("DELETE FROM mentor_retries")
+
+
 def sqlite_backup(dest: Path) -> None:
     init_store()
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +63,9 @@ def sqlite_backup(dest: Path) -> None:
         dst = sqlite3.connect(str(dest))
         try:
             src.backup(dst)
+            _discard_retries(dst)
+            # Rebuild only the downloadable copy to omit deleted draft bodies.
+            dst.execute("VACUUM")
             row = dst.execute("PRAGMA integrity_check").fetchone()
             if not row or row[0] != "ok":
                 raise RuntimeError("integrity_check failed")
@@ -82,7 +92,9 @@ def restore_sqlite(src: Path) -> None:
     try:
         outgoing = sqlite3.connect(str(target))
         try:
-            incoming.backup(outgoing)
+            with _LOCK:
+                incoming.backup(outgoing)
+                _discard_retries(outgoing)
         finally:
             outgoing.close()
     finally:

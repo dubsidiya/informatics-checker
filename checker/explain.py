@@ -16,6 +16,17 @@ def attach_explanation(problem: Problem, result: GradeResult, source: str = "") 
         return result
 
     result.explanation = explain_result(problem, result, source)
+    if problem.guide and "ege16" in problem.tags and result.explanation.kind == "runtime":
+        failed = next((t for t in result.tests if t.verdict != "OK"), None)
+        if failed and failed.error_type == "RecursionError":
+            # A terminating recurrence can also exceed Python's stack depth.
+            # Caching repeated values does not shorten that first chain.
+            why = "Даже при верном условии выхода цепочка вызовов может оказаться слишком длинной. " + problem.fast_path
+            exp = result.explanation
+            exp.headline = "Превышена глубина рекурсии"
+            exp.why, exp.how, exp.question = why, problem.guide.start, problem.self_check
+            result.hints = [Hint(kind="runtime", title=exp.headline, detail=why, advice=exp.how, line=exp.line)]
+            return result
     return apply_intent(problem, result, source)
 
 

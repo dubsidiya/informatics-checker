@@ -1832,6 +1832,9 @@ function watchAnsReview(attemptId, problemId, tip) {
       box.querySelector(".muted").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
       return;
     }
+    if (Date.now() - started > 65000) {
+      box.querySelector(".muted").textContent = "Разбор задерживается. Повторно нажимать «Проверить» не нужно.";
+    }
     ansReviewTimer = setTimeout(tick, delay);
   };
   tick();
@@ -2427,7 +2430,7 @@ async function askTutor(action) {
     if (!stillOpen()) return;
     cancelTutorRequest();
     pushTutorMessage("Наставник не успел ответить. Попробуй ещё раз.");
-  }, 70000);
+  }, 150000);
   openTutorPanel();
   setTutorLoading(true);
   renderTutorChips();

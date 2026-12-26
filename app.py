@@ -48,7 +48,7 @@ from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
 from checker.mailer import REPORT_BODY_LIMIT, ingest_report, report_text, schedule_control_mail
-from checker import ans_review, mentor_wait
+from checker import ans_review, mentor_retry, mentor_wait
 from checker.mentor_safety import exposes_answer
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.tutor_live import read_tutor_request, save_tutor_reply
@@ -1886,8 +1886,10 @@ class Handler(SimpleHTTPRequestHandler):
             explanation = payload_out.get("explanation") or {}
             if explanation.get("action") == "ip_help" or explanation.get("kind") in {"syntax", "runtime"}:
                 tip = (explanation.get("why") or "").strip().replace("`", "")
-                if tip and len(tip) <= 260 and "скрытый ответ" not in tip and not exposes_answer(tip, problem):
-                    payload_out["check_tip"] = tip
+            else:
+                tip = ans_review.practice_step(problem, payload_out)
+            if tip and len(tip) <= 260 and "скрытый ответ" not in tip and not exposes_answer(tip, problem):
+                payload_out["check_tip"] = tip
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]
         )
@@ -2143,6 +2145,8 @@ def main() -> None:
         cfg.require_runner()
     init_store()
     server = BoundedThreadingHTTPServer((cfg.host, cfg.port), Handler, cfg.http_threads)
+    if ans_review.enabled():
+        mentor_retry.start()
     print(f"Проверяльщик: http://{cfg.host}:{cfg.port}")
     server.serve_forever()
 
