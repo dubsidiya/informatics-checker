@@ -568,6 +568,8 @@ class GradeTests(unittest.TestCase):
                 self.assertEqual(exp.get("action"), "ip_help")
                 self.assertEqual(exp["line"], 2)
                 self.assertIn(fragment, exp["why"] + exp["how"])
+                self.assertNotIn("скрытый ответ", str(exp))
+                self.assertNotIn("скрытый ответ", str(public["hints"]))
                 self.assertTrue(exp["question"])
                 self.assertEqual(public["hints"][0]["title"], exp["headline"])
                 self.assertNotIn("192.0.2.", str(public))
