@@ -48,7 +48,8 @@ from checker.explain import deepen_explanation
 from checker.mentor import add_mentor
 from checker.grade import grade_solution
 from checker.mailer import REPORT_BODY_LIMIT, ingest_report, report_text, schedule_control_mail
-from checker import ans_review
+from checker import ans_review, mentor_wait
+from checker.mentor_safety import exposes_answer
 from checker.tutor import ALLOWED_ACTIONS, ask_tutor, build_idea_steps, tutor_status
 from checker.tutor_live import read_tutor_request, save_tutor_reply
 from checker.sandbox import run_playground
@@ -246,6 +247,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         # while the accept loop dispatches workers, keeping the worker cap below.
         self.request_queue_size = max(self.request_queue_size, thread_limit)
         super().__init__(addr, handler)
+        self.mentor_capacity = thread_limit // 3
         self._sema = threading.BoundedSemaphore(thread_limit)
 
     def process_request(self, request, client_address):
@@ -974,7 +976,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if not attempt or str(attempt.get("student_id") or "") != str(session["student_id"]):
                     self._send_json({"state": "none"}, head=method == "HEAD")
                     return
-                review = ans_review.read_review(attempt_id, session["student_id"])
+                review = self._mentor_status(method, session, "review", attempt_id, ans_review.read_review)
+                if review is None:
+                    return
                 if self._tutor_blocked(session):
                     review = {"state": "none", "practice_assist": False}
                 self._send_json(review, head=method == "HEAD")
@@ -1876,6 +1880,14 @@ class Handler(SimpleHTTPRequestHandler):
                 )
             except Exception:
                 traceback.print_exc()
+        if not restricted and not success and ans_review.enabled():
+            # Use only the public diagnosis while @ans is working. Never show
+            # a traceback, test values or unfiltered model output here.
+            explanation = payload_out.get("explanation") or {}
+            if explanation.get("action") == "ip_help" or explanation.get("kind") in {"syntax", "runtime"}:
+                tip = (explanation.get("why") or "").strip().replace("`", "")
+                if tip and len(tip) <= 260 and "скрытый ответ" not in tip and not exposes_answer(tip, problem):
+                    payload_out["check_tip"] = tip
         failed_count = failed_attempt_count(
             session["student"], problem_id, student_id=session["student_id"]
         )
@@ -1933,6 +1945,27 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._deny_tutor(session, head=method == "HEAD"):
             self._send_json(data, head=method == "HEAD")
 
+    def _mentor_status(self, method, session, kind, item_id, read):
+        """Return immediately for older clients, busy servers and finished work."""
+        owner = session["student_id"]
+        if (method != "GET" or self.headers.get("Prefer") != f"wait={mentor_wait.MAX_WAIT}"
+                or self._tutor_blocked(session)):
+            return read(item_id, owner)
+        capacity = getattr(self.server, "mentor_capacity", self._cfg().http_threads // 3)
+        with mentor_wait.listen((kind, item_id), owner, capacity) as event:
+            data = read(item_id, owner)
+            if not event or not data or data.get("state") not in {"pending", "sent"}:
+                return data
+            mentor_wait.wait(event, self.connection, data.get("expires_in", mentor_wait.MAX_WAIT))
+
+        # A login can expire while the request is open. The caller also
+        # rechecks assessment restrictions after reading the final reply.
+        current = self._student()
+        if not current or current["student_id"] != owner:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401)
+            return None
+        return read(item_id, owner)
+
     def _tutor_request_status(self, path: str, method: str) -> None:
         session = self._student()
         if not session:
@@ -1946,9 +1979,11 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
             return
-        payload = read_tutor_request(request_id, session["student_id"]) if 0 < request_id < 2**63 else None
+        payload = (self._mentor_status(method, session, "tutor", request_id, read_tutor_request)
+                   if 0 < request_id < 2**63 else None)
         if payload is None:
-            self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
+            if not self._headers_sent:
+                self._send_json({"detail": "Запрос не найден"}, 404, head=method == "HEAD")
             return
         if not self._deny_tutor(session, head=method == "HEAD"):
             self._send_json(payload, head=method == "HEAD")

@@ -9,6 +9,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
+from checker import mentor_wait
 from checker.ans_review import _env
 from checker.config import get_config
 from checker.mentor_safety import exposes_answer, safe_hint
@@ -164,12 +165,14 @@ def save_tutor_reply(payload: object) -> tuple[int, dict]:
         problem = get_problem(str(row.get("problem_id") or ""))
     except KeyError:
         fallback_tutor_request(request_id)
+        mentor_wait.notify(("tutor", request_id))
         return 200, {"ok": True}
     cleaned = sanitize_reply(reply, problem, {})
     if cleaned:
         complete_tutor_request(request_id, cleaned, "ans")
     else:
         complete_tutor_request(request_id, str(row.get("fallback_reply") or ""), "local")
+    mentor_wait.notify(("tutor", request_id))
     return 200, {"ok": True}
 
 
@@ -177,7 +180,8 @@ def read_tutor_request(request_id: int, student_id: str) -> dict[str, Any] | Non
     row = get_tutor_request(request_id, student_id)
     if row is None:
         return None
-    if row.get("state") == "pending" and _expired(str(row.get("created_at") or "")):
+    remaining = _seconds_left(str(row.get("created_at") or "")) if row.get("state") == "pending" else 0
+    if row.get("state") == "pending" and remaining <= 0:
         row = fallback_tutor_request(request_id) or row
         if row.get("student_id") != student_id:
             return None
@@ -196,6 +200,7 @@ def read_tutor_request(request_id: int, student_id: str) -> dict[str, Any] | Non
     return {
         "ok": True,
         "state": row.get("state") or "pending",
+        **({"expires_in": remaining} if row.get("state") == "pending" and remaining < mentor_wait.MAX_WAIT else {}),
         "request_id": int(row["id"]),
         "reply": reply,
         "source": source,
@@ -208,17 +213,17 @@ def read_tutor_request(request_id: int, student_id: str) -> dict[str, Any] | Non
     }
 
 
-def _expired(created_at: str) -> bool:
+def _seconds_left(created_at: str) -> float:
     try:
         created = datetime.strptime(created_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
-        return True
+        return 0
     age = (datetime.now(timezone.utc) - created).total_seconds()
-    return age >= tutor_timeout_seconds()
+    return max(0.0, tutor_timeout_seconds() - age)
 
 
 def _deliver(request_id: int, payload: dict) -> None:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     req = urllib.request.Request(
         _env("ANS_WEBHOOK_URL"),
         data=body,

@@ -1412,7 +1412,7 @@ async function check() {
     lastCheck = data;
     renderResult(data, checkPagePosition);
     refreshTutorChrome();
-    if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId);
+    if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId, data.check_tip);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     if (examClosed) {
@@ -1750,17 +1750,32 @@ function ruPlural(n, one, few, many) {
 }
 
 let ansReviewTimer = null;
+let reviewController = null;
 let reviewBox = null;
 function stopReview() {
   clearTimeout(ansReviewTimer);
   ansReviewTimer = null;
+  reviewController?.abort();
+  reviewController = null;
   reviewBox?.remove();
   reviewBox = null;
   tutorReviewReady = false;
 }
 
-function watchAnsReview(attemptId, problemId) {
+// A waiting GET completes as soon as the callback is saved. Pace short polls
+// if the server is busy or doesn't support waiting yet.
+function mentorStatus(url, signal) {
+  return fetch(url, { cache: "no-store", signal, headers: { Prefer: "wait=8" } });
+}
+
+function nextMentorPoll(sent) {
+  return Math.max(0, 1400 + Math.random() * 200 - (Date.now() - sent));
+}
+
+function watchAnsReview(attemptId, problemId, tip) {
   stopReview();
+  reviewController = new AbortController();
+  const { signal } = reviewController;
   const gen = openGen;
   const started = Date.now();
   const box = document.createElement("section");
@@ -1769,6 +1784,11 @@ function watchAnsReview(attemptId, problemId) {
   box.setAttribute("aria-labelledby", "review-title");
   box.dataset.attempt = String(attemptId);
   box.innerHTML = `<h2 id="review-title">Разбор наставника</h2><p class="muted">Наставник читает твоё решение…</p>`;
+  if (tip) {
+    box.querySelector("h2").textContent = "Подсказка проверки";
+    box.querySelector("p").before(Object.assign(document.createElement("p"), { textContent: tip }));
+    box.querySelector(".muted").textContent = "Наставник готовит разбор…";
+  }
   box.addEventListener("click", event => {
     if (event.target.closest("[data-tutor-ask]") && isCurrent()) askTutor("ask_review");
   });
@@ -1778,11 +1798,13 @@ function watchAnsReview(attemptId, problemId) {
     && lastCheck?.attempt_id === attemptId && reviewBox === box && box.isConnected;
   const tick = async () => {
     if (!isCurrent()) return;
+    const sent = Date.now();
+    let delay = 2500;
     try {
-      const response = await fetch(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, { cache: "no-store" });
+      const response = await mentorStatus(`/api/ans/review?attempt_id=${encodeURIComponent(attemptId)}`, signal);
       if (!isCurrent()) return;
-      if (response.status === 401) {
-        box.remove();
+      if (response.status === 401 || response.status === 403) {
+        stopReview();
         return;
       }
       if (response.ok) {
@@ -1791,25 +1813,28 @@ function watchAnsReview(attemptId, problemId) {
         if (info.state === "done" && info.review) {
           tutorReviewReady = true;
           const ask = `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`;
-          box.querySelector("p").replaceWith(Object.assign(document.createElement("p"), { textContent: info.review }));
+          const title = box.querySelector("h2");
+          title.textContent = "Разбор наставника";
+          box.replaceChildren(title, Object.assign(document.createElement("p"), { textContent: info.review }));
           box.insertAdjacentHTML("beforeend", ask);
           refreshTutorChrome();
           return;
         }
         if (info.state === "none") {
-          box.remove();
+          stopReview();
           return;
         }
+        delay = nextMentorPoll(sent);
       }
     } catch (err) { /* повторим позже */ }
     if (!isCurrent()) return;
     if (Date.now() - started > 8 * 60 * 1000) {
-      box.querySelector("p").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
+      box.querySelector(".muted").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
       return;
     }
-    ansReviewTimer = setTimeout(tick, 6000);
+    ansReviewTimer = setTimeout(tick, delay);
   };
-  ansReviewTimer = setTimeout(tick, 1500);
+  tick();
 }
 
 function escapeHtml(value) {
@@ -2309,7 +2334,8 @@ async function refreshTutorStatus(manual = false) {
       els.tutorDepth.textContent = `Шаг ${data.hint_level || 1} · ${data.hint_title || "Направление"}`;
     }
     if (els.tutorNote) els.tutorNote.textContent = data.anti_spoiler || "Подсказываю по шагам, готовый ответ не выдаю";
-    if (data.review_ready && data.attempt_id && data.attempt_id === lastCheck?.attempt_id) tutorReviewReady = true;
+    // Only watchAnsReview enables follow-ups, once the review is visible.
+    // This metadata request can finish before the review itself arrives.
     if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
     renderTutorChips();
   } catch {
@@ -2454,11 +2480,18 @@ async function askTutor(action) {
 
 async function pollTutorReply(requestId, signal) {
   while (!signal.aborted) {
-    await waitMs(1500);
-    if (signal.aborted) break;
-    const response = await fetch(`/api/tutor/status/${encodeURIComponent(requestId)}`, { cache: "no-store", signal });
-    const data = await response.json();
-    if (!response.ok || data.state !== "pending" || data.practice_assist === false) return { response, data };
+    const sent = Date.now();
+    try {
+      const response = await mentorStatus(`/api/tutor/status/${encodeURIComponent(requestId)}`, signal);
+      if (response.status >= 500) throw new Error("Status temporarily unavailable");
+      const data = await response.json();
+      if (!response.ok || data.state !== "pending" || data.practice_assist === false) return { response, data };
+      await waitMs(nextMentorPoll(sent));
+    } catch {
+      if (signal.aborted) break;
+      // Only retry the status GET, never submit the question twice.
+      await waitMs(2000);
+    }
   }
   return null;
 }

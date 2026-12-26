@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from checker import mentor_wait
 from checker.mentor_safety import exposes_answer, safe_hint
 from checker.problems import get_problem
 from checker.store import _LOCK, _connect, init_store
@@ -350,7 +351,7 @@ def queue_attempt(
 
 
 def _deliver(attempt_id: int, payload: dict) -> None:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     for delay in _RETRY_DELAYS:
         if delay:
             time.sleep(delay)
@@ -409,6 +410,7 @@ def save_review(payload: object) -> tuple[int, dict]:
             (review, time.time(), attempt_id),
         )
         conn.commit()
+    mentor_wait.notify(("review", attempt_id))
     return 200, {"ok": True}
 
 

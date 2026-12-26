@@ -6,6 +6,8 @@ import os
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -554,7 +556,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261226address"', index)
+        self.assertIn('/static/app.js?v=20261226mentor"', index)
         self.assertIn('/static/style.css?v=20261226address"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
@@ -967,6 +969,121 @@ class TutorLiveAnsTests(unittest.TestCase):
                 self.assertEqual(body["latest_message"], "СТАРАЯ" if index == 1 else "")
                 self.assertEqual(body["latest_review"], "РАЗБОР" if index == 1 else "")
                 self.assertEqual(body["latest_status"], "fail" if index == 1 else "")
+
+    @contextmanager
+    def _waiting(self, path, cookie):
+        from checker import mentor_wait
+        entered = threading.Event()
+        original = mentor_wait.wait
+
+        def wait(*args):
+            entered.set()
+            return original(*args)
+
+        with mock.patch.object(mentor_wait, "wait", side_effect=wait), ThreadPoolExecutor(1) as pool:
+            response = pool.submit(self._request, "GET", path, cookie=cookie, headers={"Prefer": "wait=8"})
+            self.assertTrue(entered.wait(3))
+            yield response
+        self.assertFalse(mentor_wait._listeners)
+
+    def test_waiting_review_receives_filtered_callback_without_another_get(self):
+        cookie, csrf = self._student("Review delivery")
+        problem = get_problem("ege13-32")
+        code = "from ipaddress import ip_network\nnet = ip_network('10.18.134.220/255.255.255.192')\nprint(net.num_addresses)"
+        status, _, checked = self._request("POST", "/api/check", {"problem_id": problem.id, "code": code},
+                                           cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        self.assertIn("strict", checked["check_tip"])
+        self._wait_hooks(1)
+        self.assertEqual(self.hooks[0]["body"]["code"], code)
+        self.assertEqual(self.hooks[0]["body"]["statement"], problem.statement)
+        aid = checked["attempt_id"]
+        path = f"/api/ans/review?attempt_id={aid}"
+        with self._waiting(path, cookie) as response:
+            other, _ = self._student("Review delivery other")
+            self.assertEqual(self._request("GET", path, cookie=other, headers={"Prefer": "wait=8"})[2],
+                             {"state": "none"})
+            value = next(t.stdout.strip() for t in problem.tests if t.hidden)
+            status, _, _ = self._request("POST", "/api/ans/review", {"attempt_id": aid, "review": f"Ответ: {value}"},
+                                         headers={"Authorization": "Bearer tutor-token"})
+            self.assertEqual(status, 200)
+            status, _, result = response.result(timeout=3)
+            self.assertEqual(status, 200)
+            self.assertEqual(result, {"state": "done", "review": problem.guide.start})
+
+    def test_waiting_question_rechecks_session_and_exam_before_delivery(self):
+        for action in ("allow", "logout", "exam"):
+            with self.subTest(action=action):
+                cookie, csrf = self._student("Delivery " + action)
+                _, _, data = self._request("POST", "/api/tutor/ask",
+                                           {"problem_id": "sum-two", "action": "why_fail", "code": "print(2)"},
+                                           cookie=cookie, csrf=csrf)
+                rid = data["request_id"]
+                with self._waiting(f"/api/tutor/status/{rid}", cookie) as response:
+                    if action != "allow":
+                        path = "/api/exam" if action == "exam" else "/api/student/logout"
+                        status, _, _ = self._request("POST", path, {"action": "start", "topic": "ввод-вывод"},
+                                                     cookie=cookie, csrf=csrf)
+                        self.assertEqual(status, 200)
+                    reply = "Сравни действие в программе с условием задачи."
+                    status, _, _ = self._request("POST", "/api/ans/tutor-reply", {"request_id": rid, "reply": reply},
+                                                 headers={"Authorization": "Bearer tutor-token"})
+                    self.assertEqual(status, 200)
+                    status, _, result = response.result(timeout=3)
+                    self.assertEqual(status, {"allow": 200, "logout": 401, "exam": 403}[action])
+                    if action == "allow":
+                        self.assertEqual(result["source"], "ans")
+                        self.assertEqual(result["reply"], reply)
+                    else:
+                        self.assertNotIn(reply, str(result))
+
+    def test_wait_slots_are_bounded_isolated_and_released(self):
+        from checker import mentor_wait
+        key = ("review", 42)
+        with mentor_wait.listen(key, "first", 3) as review, mentor_wait.listen(("tutor", 42), "first", 3) as tutor:
+            with mentor_wait.listen(key, "first", 3) as excess:
+                self.assertIsNone(excess)
+            with mentor_wait.listen(key, "second", 3) as second, mentor_wait.listen(key, "third", 3) as full:
+                self.assertIsNone(full)
+                mentor_wait.notify(key)
+                self.assertTrue(review.is_set() and second.is_set())
+                self.assertFalse(tutor.is_set())
+        self.assertFalse(mentor_wait._listeners)
+
+    def test_full_wait_budget_and_legacy_requests_return_pending(self):
+        cookie, csrf = self._student("Delivery capacity")
+        _, _, data = self._request("POST", "/api/tutor/ask", {"problem_id": "sum-two", "action": "start"},
+                                   cookie=cookie, csrf=csrf)
+        self._wait_hooks(1)
+        path = f"/api/tutor/status/{data['request_id']}"
+        with mock.patch("checker.mentor_wait.wait") as wait:
+            self.assertEqual(self._request("GET", path, cookie=cookie)[2]["state"], "pending")
+            with mock.patch.object(self.server, "mentor_capacity", 0, create=True):
+                self.assertEqual(self._request("GET", path, cookie=cookie, headers={"Prefer": "wait=8"})[2]["state"],
+                                 "pending")
+            wait.assert_not_called()
+
+    def test_wait_does_not_extend_deadline_or_replace_an_early_reply(self):
+        cookie, csrf = self._student("Delivery deadline")
+        for i in range(2):
+            _, _, asked = self._request("POST", "/api/tutor/ask", {"problem_id": "sum-two", "action": "why_fail"},
+                                        cookie=cookie, csrf=csrf)
+            self._wait_hooks(i + 1)
+            rid = asked["request_id"]
+            path = f"/api/tutor/status/{rid}"
+            if i == 0:
+                # The remaining timeout is shorter than the wait slot.
+                with mock.patch("checker.tutor_live._seconds_left", side_effect=[0.01, 0.0]):
+                    _, _, done = self._request("GET", path, cookie=cookie, headers={"Prefer": "wait=8"})
+                    self.assertEqual((done["state"], done["source"]), ("done", "local"))
+            else:
+                reply = "Проверь, как программа читает два числа."
+                self._request("POST", "/api/ans/tutor-reply", {"request_id": rid, "reply": reply},
+                              headers={"Authorization": "Bearer tutor-token"})
+                with mock.patch("checker.mentor_wait.wait") as wait:
+                    _, _, done = self._request("GET", path, cookie=cookie, headers={"Prefer": "wait=8"})
+                    wait.assert_not_called()
+                    self.assertEqual((done["source"], done["reply"]), ("ans", reply))
 
     def test_callback_requires_token_and_status_returns_ans_reply(self):
         cookie, csrf = self._student("Tutor Live Two")

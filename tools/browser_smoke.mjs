@@ -631,6 +631,8 @@ async function checkMentor(page) {
     window.replies = [];
     window.fetch = async (url, opts) => {
       if (url.startsWith("/api/ans/review?")) {
+        window.reviewSignal = opts.signal;
+        window.waitHeader = opts.headers?.Prefer;
         await new Promise(resolve => window.resumeReview = resolve);
         return Response.json({state: "done", review: "ПРОШЛЫЙ РАЗБОР"});
       }
@@ -644,12 +646,14 @@ async function checkMentor(page) {
     els.run.click();
   `);
   await page.until('lastCheck?.attempt_id && typeof resumeReview === "function"');
+  assert(await page.js('waitHeader === "wait=8" && !reviewSignal.aborted'));
   await page.js('els.tutorChips.querySelector("[data-tutor-chip=next_step]").click()');
   await page.until('els.tutorHistory.querySelector("[data-draft-stamp]")?.hidden');
   await page.js('els.tutorChips.querySelector("[data-tutor-chip=why_fail]").click()');
   await page.until("replies.length === 1");
   assert(await page.js('replies[0].draft.attempt_id === lastCheck.attempt_id && replies[0].data.reply.length > 0'));
   await page.js('editor.setValue("print(2)"); resumeReview()');
+  assert(await page.js("reviewSignal.aborted"));
   await page.until('!els.tutorLoading.getClientRects().length && !els.tutorChips.querySelector("button:disabled")');
   assert(await page.js('!tutorReviewReady && !els.tutorSees.textContent.includes("проверка")'));
   assert(await page.js('!els.tutorHistory.querySelector("[data-draft-stamp]").hidden && loadTutorHistory(currentId).length === 2'));
@@ -1842,6 +1846,26 @@ async function checkMentorOutput(send) {
   assert.equal(await pupil.js(review), feedback);
   assert(!(await pupil.js('els.tutorHistory.textContent')).includes("В ответе запиши"));
   console.log("ok  private result pairs withheld from both mentor replies, useful feedback survives a reload");
+
+  await pupil.js('openProblem("ege13-32", true)');
+  await pupil.until('currentProblem?.id === "ege13-32" && !els.run.disabled');
+  await pupil.js(`
+    window.baseFetch = window.fetch;
+    window.fetch = async (url, opts) => {
+      if (url.startsWith("/api/ans/review?")) await new Promise(resolve => window.deliver = resolve);
+      return baseFetch(url, opts);
+    };
+    editor.setValue("from ipaddress import ip_network\\nnet = ip_network('10.18.134.220/255.255.255.192')\\nprint(net.num_addresses)");
+    els.run.click();
+  `);
+  await pupil.until('typeof deliver === "function"');
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Подсказка проверки" && !tutorReviewReady'));
+  assert((await pupil.js(review)).includes("strict"));
+  await pupil.js('window.fetch = baseFetch; deliver()');
+  await pupil.until('tutorReviewReady && document.querySelector(".ans-review [data-tutor-ask]")');
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review .muted")'));
+  assert(!(await pupil.js(review)).includes("Ответ должен быть"));
+  console.log("ok  specific IP tip appears before the filtered review and is replaced on delivery");
 }
 
 async function checkCompactResults(send) {
