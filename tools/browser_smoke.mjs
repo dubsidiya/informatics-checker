@@ -214,9 +214,55 @@ async function checkBreakpointInput(page, editor, expected) {
   assert(!await page.js('debugEl(".dbg-dot")'));
 }
 
+async function checkFullscreenTask(page, control = false) {
+  const draft = await page.js('editor.getValue()');
+  await page.js(`
+    window.taskPanel = document.querySelector("[data-editor-task]");
+    window.fold = document.getElementById("statement-fold");
+    if (fold) fold.open = false;
+    document.querySelector("[data-action=expand]").click();
+  `);
+  for (const [width, height] of [[1280, 740], [568, 320], [360, 740]]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    assert(await page.js(`(() => {
+      const rect = node => node.getBoundingClientRect();
+      const task = rect(taskPanel);
+      const text = rect(taskPanel.querySelector("#statement, .control-statement"));
+      const code = rect(document.querySelector(".CodeMirror"));
+      const run = rect(els.run);
+      return taskPanel.contains(document.elementFromPoint(text.left + 5, text.top + 5)) &&
+        text.height > 0 && text.top < task.bottom && code.height >= 130 && run.bottom <= innerHeight &&
+        (innerWidth === 360 ? task.bottom <= code.top && task.width === innerWidth
+                            : task.right <= code.left && task.height === innerHeight);
+    })()`), `Task and editor must be visible together at ${width}×${height}`);
+  }
+  if (control) {
+    assert(await page.js('!!document.querySelector(".ide-console #clock") && !!taskPanel.querySelector("input[name]")'));
+  } else {
+    assert(await page.js(`fold.open && taskPanel.contains(els.examples) &&
+      els.statement.textContent === currentProblem.statement`));
+    await page.js('taskPanel.scrollTop = taskPanel.scrollHeight');
+    assert(await page.js('taskPanel.scrollTop > 0 && els.examples.getBoundingClientRect().top < taskPanel.getBoundingClientRect().bottom && editor.hasFocus()'));
+  }
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  assert(await page.js('!document.body.classList.contains("editor-full") && !fold?.open && !document.querySelector(".ide-console")'));
+  if (!control) {
+    const scrollY = await page.js('fold.open = true; editor.focus(); document.querySelector(".editor-wrap").scrollIntoView(); scrollY');
+    assert(scrollY > 0);
+    await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F11", code: "F11", windowsVirtualKeyCode: 122 });
+    assert(await page.js('document.body.classList.contains("editor-full") && taskPanel.scrollTop === 0 && els.statement.getBoundingClientRect().top > 0'));
+    await page.js('document.querySelector("[data-action=expand]").click()');
+    assert(await page.js(`fold.open && Math.abs(scrollY - ${scrollY}) < 2`));
+  }
+  assert.equal(await page.js('editor.getValue()'), draft);
+  await page.call("Emulation.clearDeviceMetricsOverride");
+  console.log("ok  fullscreen statement on desktop and phone, scroll and exit", control ? "control" : "practice");
+}
+
 async function checkConsole(page, site) {
   await page.visit(site + "/#sum-two");
   await page.until('currentProblem?.id === "sum-two" && editor');
+  await checkFullscreenTask(page);
   await checkBreakpointInput(page, "editor", 5);
   await page.visit(site + "/playground");
   await page.js('stdin.value = "11 37"; stdin.dispatchEvent(new Event("input"))');
@@ -246,6 +292,7 @@ async function checkConsole(page, site) {
   assert.equal(await page.js('output.textContent.trim()'), "two");
   await page.js('code.setValue("while True:\\n    pass"); findEl("[data-action=expand]").click(); run.click()');
   await page.until('!findEl(".ide-console #stop-run").hidden && timer.textContent.includes("0.")');
+  assert.equal(await page.js('findEl(".editor-wrap").getBoundingClientRect().width'), await page.js('innerWidth'));
   await pause(280);
   await page.js('findEl("#stop-run").click()');
   assert(await page.js('output.textContent.includes("остановлен") && !run.disabled'));
@@ -476,6 +523,7 @@ async function handIn(page, site) {
   await page.until("tokenKey && !els.start.disabled");
   await page.js("els.start.click()");
   await page.until("examLive() && tasks.length === 10");
+  await checkFullscreenTask(page, true);
   await page.js('editor.setValue("print(74)"); els.run.click()');
   await page.until('els.output.textContent.trim() === "74"');
   await page.js('els.stdin.value = "42"; els.stdin.dispatchEvent(new Event("input"));');
