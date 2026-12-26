@@ -535,10 +535,10 @@ class TutorApiTests(unittest.TestCase):
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):
-                self.assertIn('/static/editor.js?v=20261226format"', html)
+                self.assertIn('/static/editor.js?v=20261226watch"', html)
                 self.assertIn('/static/python-tools.js?v=20261226lists"', html)
-                self.assertIn('/static/debugger.js?v=20261225bits"', html)
-                self.assertIn('/static/debugger.css?v=20261225bits"', html)
+                self.assertIn('/static/debugger.js?v=20261226watch"', html)
+                self.assertIn('/static/debugger.css?v=20261226watch"', html)
         self.assertIn("/api/tutor/status/", app_js)
         self.assertIn("pollTutorReply", app_js)
         self.assertIn("Наставник готовит ответ", index)

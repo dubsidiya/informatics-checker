@@ -18,7 +18,11 @@
   margin-top: calc(.81em - 5.5px); cursor: pointer;
 }
 .dbg-dot.conditional { outline: 2px solid var(--ed-bg); outline-offset: -4px; }
-.ide .CodeMirror .dbg-line { background: var(--ed-select); box-shadow: inset 3px 0 var(--ed-accent); }
+.ide .CodeMirror .dbg-line {
+  background: color-mix(in srgb, var(--ed-select) 45%, var(--ed-bg));
+  box-shadow: inset 3px 0 var(--ed-accent);
+}
+.ide.debugging .CodeMirror-selected { box-shadow: inset 0 -2px var(--ed-accent); }
 .ide .CodeMirror .dbg-fault { background: var(--ed-alert); box-shadow: inset 3px 0 var(--ed-red); }
 .ide.debugging .ide-bottom { border-radius: 0; }
 .ide.debugging .ide-content { max-height: 46vh; }
@@ -103,6 +107,7 @@ body.editor-full .ide.debugging ~ .ide-console .ide-io { display: none; }
 .dbg input::placeholder { color: var(--ed-dim); opacity: 1; }
 .ide .dbg form button { color: var(--ed-accent); }
 .ide .dbg-watch button { font: 19px/1 var(--ed-font); }
+.ide .dbg-watch .dbg-from-code { flex: none; font: 12px/1.5 var(--sans); white-space: nowrap; }
 .dbg-terminal pre {
   border-radius: 0; padding: 10px 12px; margin: 0; font: 13px/1.6 var(--ed-font);
   white-space: pre-wrap; overflow-wrap: anywhere; background: var(--ed-bg); color: var(--ed-fg);

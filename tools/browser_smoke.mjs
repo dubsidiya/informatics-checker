@@ -1833,9 +1833,9 @@ async function checkNetworkCompletion(send) {
   const starter = await pupil.js("getCode()");
   assert(starter.includes("from ipaddress import ip_address, ip_network"));
   const base = starter + "net = ip_network('192.0.2.9/29', strict=False)\n";
-  async function edit(line) {
-    const code = base + line.replace("|", "");
-    const at = base.length + line.indexOf("|");
+  async function edit(line, setup = base) {
+    const code = setup + line.replace("|", "");
+    const at = setup.length + line.indexOf("|");
     await pupil.js(`editor.setValue(${JSON.stringify(code)}); editor.focus(); editor.setCursor(editor.posFromIndex(${at}))`);
   }
   async function key(key, code, modifiers = 0) {
@@ -1965,6 +1965,55 @@ async function checkNetworkCompletion(send) {
   assert(await pupil.js('!debugEl(".dbg-watch input").list && !debugEl(".dbg-watch datalist").childElementCount'));
   assert.deepEqual(await bits(), []);
   console.log("ok  network and address watches follow the loop, stop on a specific octet and leave the program output intact");
+
+  await pupil.js('openProblem("ege17-410", true)');
+  await pupil.until('currentProblem?.id === "ege17-410" && !els.run.disabled');
+  const setup = "from ipaddress import ip_network\nnet = ip_network('192.0.2.8/29')\n";
+  const program = "a = [1, -137, 54, 1002, -8]\nfor i in range(len(a)-2):\n    |print(sum(a[i:i+3]), net[2].packed.hex())";
+  await edit(program, setup);
+  await key("F8", 119, 2);
+  await pupil.js('debugEl(".dbg-start").click()');
+  await pupil.until(paused);
+  assert(await pupil.js('debugEl(".dbg-from-code").hidden && !debugEl(".dbg-value .dbg-close")'));
+  const select = text => pupil.js(`(() => {
+    const target = ${JSON.stringify(text)};
+    const at = getCode().lastIndexOf(target);
+    if (at < 0) throw Error("Missing expression");
+    editor.focus();
+    editor.setSelection(editor.posFromIndex(at), editor.posFromIndex(at + target.length));
+  })()`);
+  await pupil.js('debugEl(".dbg-watch input").value = "a[i]"');
+  await select("a = [1, -137, 54, 1002, -8]\nfor i");
+  assert(await pupil.js('debugEl(".dbg-from-code").disabled'));
+  await select("sum(a[i:i+3])");
+  await pupil.until('!debugEl(".dbg-from-code").hidden && !debugEl(".dbg-from-code").disabled');
+  await key("F8", 119, 1);
+  await pupil.until(paused + ' && debugEl(".dbg-value code").textContent === "-82"');
+  assert(await pupil.js('debugEl(".dbg-watch input").value === "a[i]" && debugEl(".dbg-from-code").disabled'));
+  await key("F8", 119, 1);
+  assert.equal(await pupil.js('document.querySelectorAll(".dbg-value .dbg-close").length'), 1);
+  await select("net[2].packed.hex()");
+  await pupil.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 800, deviceScaleFactor: 1, mobile: false });
+  await pupil.until('!debugEl(".dbg-from-code").disabled && debugEl(".dbg-from-code").offsetWidth > 0');
+  assert(await pupil.js('debugEl(".dbg-watch").scrollWidth <= debugEl(".dbg-watch").clientWidth'));
+  await pupil.js('debugEl(".dbg-from-code").click()');
+  await pupil.until(paused + ' && debugEl(".dbg-value code").textContent.includes("c000020a")');
+  assert.equal((await rows())["sum(a[i:i+3])"], "-82");
+  assert.equal(await pupil.js("getCode()"), setup + program.replace("|", ""));
+  await pupil.js('debugEl(".dbg-watch").requestSubmit()');
+  await pupil.until(paused);
+  assert.equal((await rows())["a[i]"], "1");
+  await pupil.js('debugEl(".dbg-continue").click()');
+  await pupil.until(paused);
+  assert.equal((await rows())["sum(a[i:i+3])"], "919");
+  assert.equal((await rows())["a[i]"], "-137");
+  await pupil.js('debugEl(".dbg-watch input").value = "a[99]"; debugEl(".dbg-watch").requestSubmit()');
+  await pupil.until(paused + ' && debugEl(".dbg-list").textContent.includes("Индекс за границами")');
+  assert(await pupil.js('debugEl(".dbg-list").scrollWidth <= debugEl(".dbg-list").clientWidth'));
+  await pupil.call("Emulation.clearDeviceMetricsOverride");
+  await pupil.js('debugEl(".dbg-close").click()');
+  assert(await pupil.js('debugEl(".dbg-from-code").hidden && !debugEl(".dbg-list").childElementCount'));
+  console.log("ok  Alt+F8 and selection button inspect list windows and IPv4 bytes without changing the current step or manual draft");
 }
 
 async function checkGradingQueue(send) {

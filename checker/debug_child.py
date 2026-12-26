@@ -91,10 +91,35 @@ NUMBERS = (int, float, bool)
 SCALARS = NUMBERS + (str, type(None))
 CONTAINERS = (bytes, list, tuple, range, dict, set, frozenset)
 BINARY_FORMATS = {"b"} | {f"0{width}b" for width in range(1, 129)}
+MAX_WINDOW = 256
+
+
+class WindowLimit(ValueError):
+    pass
+
+
+def small_number(value):
+    return type(value) is float or (type(value) in (int, bool) and value.bit_length() <= 1024)
+
+
+def aggregate(name, items):
+    # Only materialised sequences of plain numbers. Reading a generator would
+    # advance the student's loop, and overloaded comparisons may change state.
+    if type(items) not in (list, tuple):
+        raise ValueError
+    if len(items) > MAX_WINDOW:
+        raise WindowLimit
+    if not all(small_number(item) for item in items):
+        raise ValueError
+    if name == "sum":
+        return sum(items)
+    return min(items) if name == "min" else max(items)
 
 
 def binary_text(value, spec):
     # Never use an arbitrary format string or call a pupil's __format__.
+    if type(value) in IP_ADDRESSES and type(spec) is str and spec == "b":
+        return format(int(value), "032b" if type(value) is IPv4Address else "0128b")
     if (type(value) is int and value.bit_length() <= 1024 and type(spec) is str
             and len(spec) <= 5 and spec in BINARY_FORMATS):
         return format(value, spec)
@@ -143,9 +168,9 @@ def evaluate(text, frame):
         if isinstance(node, ast.Name) and not node.id.startswith("__"):
             if node.id in frame.f_locals:
                 return frame.f_locals[node.id]
-            if local(node.id):
-                # The local or enclosing binding exists, but has no value at this stop.
-                raise ValueError
+            if local(node.id) or node.id not in frame.f_globals:
+                # An unbound local must not fall through to a global of the same name.
+                raise NameError
             return frame.f_globals[node.id]
         if isinstance(node, ast.Constant) and type(node.value) in SCALARS:
             return node.value
@@ -165,10 +190,16 @@ def evaluate(text, frame):
             raise ValueError
         if isinstance(node, ast.Subscript):
             seq = read(node.value)
-            if isinstance(node.slice, ast.Slice) and type(seq) in (str, bytes) and len(seq) <= 16000:
+            if isinstance(node.slice, ast.Slice) and type(seq) in (str, bytes, list, tuple):
                 parts = [read(n) if n else None for n in (node.slice.lower, node.slice.upper, node.slice.step)]
                 if all(n is None or type(n) is int for n in parts):
-                    return seq[slice(*parts)]
+                    span = slice(*parts)
+                    size = len(range(*span.indices(len(seq))))
+                    if type(seq) in (list, tuple) and size > MAX_WINDOW:
+                        raise WindowLimit
+                    if size <= 16000:
+                        return seq[span]
+                raise ValueError
             key = read(node.slice)
             if type(seq) in IP_NETWORKS and type(key) is int:
                 return network_snapshot(seq)[key]
@@ -181,31 +212,59 @@ def evaluate(text, frame):
                     raise ValueError
                 if name == "format" and len(node.args) == 2:
                     return binary_text(read(node.args[0]), read(node.args[1]))
+                if name == "int" and len(node.args) == 2:
+                    digits, base = map(read, node.args)
+                    if type(digits) is str and len(digits) <= 128 and type(base) is int and 2 <= base <= 36:
+                        return int(digits, base)
+                    raise ValueError
+                if name in ("min", "max") and len(node.args) >= 2:
+                    return aggregate(name, [read(arg) for arg in node.args])
                 if len(node.args) != 1:
                     raise ValueError
                 value = read(node.args[0])
                 kind = type(value)
+                if name in ("min", "max", "sum"):
+                    return aggregate(name, value)
+                if name == "abs" and small_number(value):
+                    return abs(value)
                 if name == "len" and (kind is str or kind in CONTAINERS):
                     return len(value)
                 if name == "int" and (kind in IP_ADDRESSES or (kind is str and len(value) <= 128)
                                       or (kind in (int, bool) and value.bit_length() <= 1024)):
                     return int(value)
                 if name == "str":
+                    if small_number(value):
+                        return str(value)
                     return ip_text(value)
                 if name == "bin" and kind is int and value.bit_length() <= 1024:
                     return bin(value)
             if isinstance(node.func, ast.Attribute):
                 value = read(node.func.value)
-                if node.func.attr == "bit_count" and not node.args and type(value) is int and value.bit_length() <= 1024:
-                    return value.bit_count()
-                if node.func.attr == "count" and len(node.args) == 1 and type(value) is str and len(value) <= 16000:
+                method = node.func.attr
+                if not node.args and type(value) is int and small_number(value):
+                    if method == "bit_count":
+                        return value.bit_count()
+                    if method == "bit_length":
+                        return value.bit_length()
+                if method == "hex" and not node.args and type(value) is bytes and len(value) <= 80:
+                    return value.hex()
+                if type(value) is str and len(value) <= 160:
+                    if method == "zfill" and len(node.args) == 1:
+                        width = read(node.args[0])
+                        if type(width) is int and 0 <= width <= 128:
+                            return value.zfill(width)
+                    if method == "replace" and len(node.args) == 2:
+                        old, new = map(read, node.args)
+                        if type(old) is str and type(new) is str and len(old) == 1 and len(new) <= 1:
+                            return value.replace(old, new)
+                    if method == "split" and len(node.args) == 1:
+                        sep = read(node.args[0])
+                        if type(sep) is str and len(sep) == 1:
+                            return value.split(sep)
+                if method == "count" and len(node.args) == 1 and type(value) is str and len(value) <= 16000:
                     target = read(node.args[0])
                     if type(target) is str:
                         return value.count(target)
-                if node.func.attr == "split" and len(node.args) == 1 and type(value) is str and len(value) <= 160:
-                    sep = read(node.args[0])
-                    if type(sep) is str and len(sep) == 1:
-                        return value.split(sep)
             raise ValueError
         if isinstance(node, ast.BoolOp):
             # Like Python, return the actual operand and skip unnecessary reads.
@@ -249,6 +308,17 @@ def evaluate(text, frame):
 
 def describe(name, value):
     return {"name": name[:120], "type": type(value).__name__[:40], "value": preview(value)[:300]}
+
+
+WATCH_REASONS = {
+    WindowLimit: f"Возьми срез до {MAX_WINDOW} элементов",
+    NameError: "Имя пока не определено",
+    KeyError: "Такого ключа нет",
+    IndexError: "Индекс за границами",
+    ZeroDivisionError: "Деление на ноль",
+    SyntaxError: "Проверь запись выражения",
+    TypeError: "Проверь типы значений",
+}
 
 
 def variables(scope, limit):
@@ -297,8 +367,9 @@ class Debugger:
                 for text in self.cmd["watches"]:
                     try:
                         watches.append(describe(text, evaluate(text, current)))
-                    except Exception:
-                        watches.append({"name": text, "type": "", "value": "недоступно"})
+                    except Exception as error:
+                        reason = WATCH_REASONS.get(type(error), "Проверь выражение или разбей его на части")
+                        watches.append({"name": text, "type": "", "value": "недоступно", "reason": reason})
                 data["frames"].append({
                     "id": token, "name": current.f_code.co_name[:100], "line": line, "watches": watches,
                     "locals": [] if current.f_locals is current.f_globals else

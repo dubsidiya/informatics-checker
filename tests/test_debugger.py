@@ -182,6 +182,83 @@ class DebugTests(unittest.TestCase):
                          [repr(bits), repr(bits), "29", "248", "'00000010'"] + ["недоступно"] * 5)
         self.assertEqual(self.command("continue")["stdout"], bits + " 248\n")
 
+    def test_ip_text_and_bits_agree_with_the_program_at_a_conditional_stop(self):
+        source = ("from ipaddress import ip_network\n"
+                  "net = ip_network('10.0.0.0/29')\n"
+                  "for ip in net:\n"
+                  "    print(ip.packed.hex(), f'{ip:b}')")
+        condition = "int(bin(int(ip))[2:].zfill(32)[-8:], 2) == 6 and f'{ip:b}'.count('1') == 4"
+        watches = ["ip.packed.hex()", "ip.packed[-2:].hex()", "bin(int(ip))[2:].zfill(32)", "f'{ip:b}'",
+                   "format(ip, 'b')", "str(ip).replace('.', '')", "int(f'{ip:b}'[-8:], 2)",
+                   "int(ip).bit_length()", "f'{ip:b}'[:16].count('1')", "int(ip.packed.hex(), 16)"]
+        result = self.start(source, points=[{"line": 4, "condition": condition}], watches=watches)
+        self.assertEqual(result["detail"], "Точка останова")
+        self.assertEqual(len(result["stdout"].splitlines()), 6)
+        bits = "00001010000000000000000000000110"
+        self.assertEqual(list(values(result["frames"][0]["watches"]).values()),
+                         ["'0a000006'", "'0006'"] + [repr(bits)] * 3 + ["'10006'", "6", "28", "2", "167772166"])
+        self.assertEqual(self.command("continue")["stdout"].splitlines()[6], "0a000006 " + bits)
+
+    def test_triple_observations_do_not_advance_the_loop_or_change_the_list(self):
+        source = ("a = [1, -137, 54, 1002, -8]\n"
+                  "for i in range(len(a)-2):\n"
+                  "    print(sum(a[i:i+3]))\n"
+                  "print(a)")
+        opts = {"points": [{"line": 3, "condition": "sum(a[i:i+3]) == 919 and abs(a[i]) > 100"}],
+                "watches": ["a[i:i+3]", "sum(a[i:i+3])", "min(a[i:i+3])", "max(a[i:i+3])", "abs(a[i])",
+                            "str(abs(a[i]))[-1]", "min(a[i], a[i+1])", "max(a[i], a[i+1], a[i+2])",
+                            "a[i:i+3][::-1]", "sum(a[i:i+2]) % 10 == 7"]}
+        result = self.start(source, **opts)
+        self.assertEqual(result["detail"], "Точка останова")
+        self.assertEqual(result["stdout"], "-82\n")
+        self.assertEqual(list(values(result["frames"][0]["watches"]).values()), [
+            "[-137, 54, 1002]", "919", "-137", "1002", "137", "'7'", "-137", "1002", "[1002, 54, -137]", "True"])
+        self.assertEqual(self.command("inspect", **opts)["frames"], result["frames"])
+        self.assertEqual(self.command("continue", **opts)["stdout"], "-82\n919\n1048\n[1, -137, 54, 1002, -8]\n")
+
+    def test_bounded_watch_operations_allow_short_windows_in_long_sequences(self):
+        source = "a = [1]*10000\nt = (3, 5, 6)\nprint(len(a))"
+        exprs = ["sum(a[-3:])", "max(t[:2])", "sum(t[::-1])", "sum(a)", "a[:]", "a[::0]",
+                 "'1'.zfill(10000000)", "int('10', 100)", "min(t[:0])", "abs(1 << 1024)"]
+        result = self.start(source, points=[{"line": 3}], watches=exprs)
+        self.assertEqual(list(values(result["frames"][0]["watches"]).values()),
+                         ["3", "5", "14"] + ["недоступно"] * 7)
+        for row in result["frames"][0]["watches"][3:5]:
+            self.assertEqual(row["reason"], "Возьми срез до 256 элементов")
+        self.assertEqual(self.command("continue")["stdout"], "10000\n")
+
+    def test_unavailable_watches_show_the_cause_and_recover_on_the_next_line(self):
+        opts = {"watches": ["n", "a[2]", "1 / 0", "a[", "d['missing']", "a.pop()"]}
+        result = self.start("a=[2]\nd={}\nn = a[0]\nprint(n)", points=[{"line": 3}], **opts)
+        rows = result["frames"][0]["watches"]
+        self.assertEqual([w["reason"] for w in rows[:5]],
+                         ["Имя пока не определено", "Индекс за границами", "Деление на ноль",
+                          "Проверь запись выражения", "Такого ключа нет"])
+        self.assertEqual(rows[-1]["value"], "недоступно")
+        n = self.command("next", **opts)["frames"][0]["watches"][0]
+        self.assertEqual(n, {"name": "n", "type": "int", "value": "2"})
+        self.assertEqual(self.command("continue")["stdout"], "2\n")
+
+    def test_only_plain_numbers_and_text_are_used_in_watches(self):
+        source = ("seen = []\n"
+                  "class Custom:\n"
+                  "    def __abs__(self): seen.append('abs')\n"
+                  "    def __lt__(self, other): seen.append('lt')\n"
+                  "    def __radd__(self, other): seen.append('sum')\n"
+                  "    def hex(self): seen.append('hex')\n"
+                  "    def zfill(self, n): seen.append('zfill')\n"
+                  "    def replace(self, *args): seen.append('replace')\n"
+                  "x = Custom()\n"
+                  "a = [3,x]\n"
+                  "it = iter([8, 9])\n"
+                  "max = lambda *args: seen.append('max')\n"
+                  "print(seen, next(it))")
+        watches = ["sum(a)", "abs(x)", "min(a)", "max(1,2)", "sum(it)", "x.hex()",
+                   "x.zfill(32)", "x.replace('.', '')", "str(x)", "int(x,2)"]
+        r = self.start(source, points=[{"line": 13}], watches=watches)
+        self.assertEqual(list(values(r["frames"][0]["watches"]).values()), ["недоступно"] * 10)
+        self.assertEqual(self.command("continue")["stdout"], "[] 8\n")
+
     def test_conditions_do_not_dispatch_truth_comparison_or_format_to_user_code(self):
         source = ("calls = []\n"
                   "class Custom:\n"

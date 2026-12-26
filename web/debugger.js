@@ -89,6 +89,8 @@ window.PythonDebugger = (() => {
             <input aria-label="Выражение для наблюдения" maxlength="120" spellcheck="false"
               placeholder="Выражение, например a[i]" autocomplete="off">
             <button type="submit" title="Добавить выражение" aria-label="Добавить выражение">+</button>
+            <button type="button" class="dbg-from-code" hidden aria-label="Наблюдать выделенное выражение"
+              aria-keyshortcuts="Alt+F8">Из кода</button>
           </form>
         </div>
         <div class="dbg-terminal" hidden>
@@ -117,6 +119,7 @@ window.PythonDebugger = (() => {
     const prompt = find(".dbg-prompt");
     const input = prompt.querySelector("input");
     const watch = find(".dbg-watch input");
+    const fromCode = find(".dbg-from-code");
     const watchPlaceholder = watch.placeholder;
     const suggestions = node("datalist");
     suggestions.id = "dbg-watches-" + (++watchListId);
@@ -182,7 +185,8 @@ window.PythonDebugger = (() => {
       start.disabled = !!cm.getOption("readOnly");
       start.setAttribute("aria-expanded", String(!panel.hidden));
       watch.disabled = busy || prepared;
-      find(".dbg-watch button").disabled = watch.disabled || watches.length >= 10;
+      find(".dbg-watch button[type=submit]").disabled = watch.disabled || watches.length >= 10;
+      syncSelection();
       input.disabled = busy;
       prompt.querySelector("button").disabled = busy;
     }
@@ -361,7 +365,7 @@ window.PythonDebugger = (() => {
           const changed = old && (v.value !== old.value || v.type !== old.type);
           const value = node("code", changed ? "changed" : "", v.value);
           if (changed) value.title = "Было " + old.value;
-          row.append(node("b", "", v.name), node("span", "", "="), value, node("small", "", v.type));
+          row.append(node("b", "", v.name), node("span", "", "="), value, node("small", "", v.reason || v.type));
           list.append(row);
           showBits(row, v, JSON.stringify([frame?.id, label, v.name]), expanded);
           if (canRemove) {
@@ -389,6 +393,32 @@ window.PythonDebugger = (() => {
       if (session && !busy && current?.status !== "ready") execute("inspect");
       else { renderValues(); syncControls(); }
     }
+    function syncSelection() {
+      const paused = !panel.hidden && session && current?.status === "paused";
+      const text = paused && cm.somethingSelected() ? cm.getSelection().trim() : "";
+      fromCode.hidden = !text;
+      if (!text) return "";
+      const problem = cm.listSelections().length !== 1 || /[\r\n]/.test(text) ? "Выдели одно выражение в одной строке"
+        : text.length > watch.maxLength ? "Выдели не больше 120 символов"
+        : watches.includes(text) ? "Выражение уже в наблюдении"
+        : watches.length >= 10 ? "Сначала убери одно из 10 выражений" : "";
+      fromCode.title = problem || "Наблюдать выделенное выражение (Alt+F8)";
+      fromCode.disabled = busy || !!problem;
+      return text;
+    }
+    function observeSelection() {
+      if (!session || busy || current?.status !== "paused") return;
+      selectTab("vars");
+      const text = syncSelection();
+      if (!text) return watch.focus();
+      if (fromCode.disabled) return;
+      // Keep any expression the pupil is still typing in the watch field.
+      watches.unshift(text);
+      list.scrollTop = 0;
+      refreshWatches();
+    }
+    cm.on("cursorActivity", syncSelection);
+    fromCode.onclick = observeSelection;
     find(".dbg-watch").onsubmit = event => {
       event.preventDefault();
       const text = watch.value.trim();
@@ -592,12 +622,13 @@ window.PythonDebugger = (() => {
         + (event.altKey ? "Alt+" : "") + event.key;
       const action = {
         "Ctrl+F8": "point", "Shift+F9": "restart", F8: "next", F7: "step", F9: "continue",
-        "Shift+F8": "out", "Alt+F9": "cursor", "Ctrl+F2": "stop",
+        "Shift+F8": "out", "Alt+F8": "watch", "Alt+F9": "cursor", "Ctrl+F2": "stop",
       }[key];
       if (!action || (panel.hidden && !["restart", "point"].includes(action))) return;
       event.preventDefault();
       event.stopPropagation();
       if (action === "point") togglePoint(cm.getCursor().line);
+      else if (action === "watch") observeSelection();
       else if (!controls[action].disabled) execute(action);
     }, true);
     cm.on("changes", () => {
