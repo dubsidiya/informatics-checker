@@ -47,12 +47,14 @@ const EMPTY_SUMMARY = {
   solution_views: [],
   controls: { latest: [], live: [] },
   recent: [],
+  discussions: [],
 };
 
 let teacherCsrf = "";
 let problems = [];
 let summary = { ...EMPTY_SUMMARY };
 let solutionViews = [];
+let discussionIds = new Set();
 let topicFilter = "все";
 let colMode = "attempted";
 let period = "all";
@@ -225,7 +227,7 @@ function loadPrefs() {
   } catch {
     view = "now";
   }
-  if (!["now", "journal", "controls", "analytics", "accounts", "archive"].includes(view)) view = "now";
+  if (!["now", "journal", "discuss", "controls", "analytics", "accounts", "archive"].includes(view)) view = "now";
   if (boardPeriod) boardPeriod.value = period;
   if (boardSort) boardSort.value = sortMode;
   if (boardCols) boardCols.value = colMode;
@@ -266,6 +268,8 @@ function clearTeacherState() {
   boardPeriod.value = period;
   loadedSince = 0;
   solutionViews = [];
+  discussionIds.clear();
+  document.getElementById("discuss-count").hidden = true;
   teacherCsrf = "";
   loginSubmit.disabled = false;
   pin.value = "";
@@ -286,7 +290,7 @@ function clearTeacherState() {
   closeDrawer();
   if (grid) grid.innerHTML = "";
   if (stats) stats.innerHTML = "";
-  for (const id of ["now", "analytics", "controls-board", "account-list", "account-note"]) {
+  for (const id of ["now", "analytics", "discuss-list", "discuss-count", "controls-board", "account-list", "account-note"]) {
     const box = document.getElementById(id);
     if (box) box.innerHTML = "";
   }
@@ -515,6 +519,7 @@ async function loadSummary() {
     }
     loadedSince = since;
     summary = data;
+    discussionIds = new Set((summary.discussions || []).map(item => item.id));
     const hadArchive = problems.some(item => item.archived);
     problems = problems.filter(item => !item.archived);
     for (const item of summary.archived_problems || []) {
@@ -693,7 +698,8 @@ function topicScore(student) {
 function setView(next, persist) {
   view = next;
   document.getElementById("board-filters").hidden = view === "archive";
-  stats.hidden = view === "archive";
+  stats.hidden = view === "archive" || view === "discuss";
+  boardCols.hidden = boardSort.hidden = view === "discuss";
   for (const tab of document.querySelectorAll(".teacher-tab")) {
     const on = tab.dataset.view === view;
     tab.setAttribute("aria-selected", on ? "true" : "false");
@@ -807,6 +813,7 @@ async function saveAccount(form, details) {
 function renderAll() {
   renderStats();
   renderNow();
+  renderDiscussions();
   renderGrid();
   renderControls();
   syncCountdowns();
@@ -815,6 +822,30 @@ function renderAll() {
 
 function listOrEmpty(items, empty, render) {
   return items.length ? `<ul>${items.map(render).join("")}</ul>` : `<p class="muted">${empty}</p>`;
+}
+
+function discussionMark(id) {
+  return discussionIds.has(id) ? ' <span class="discussion-mark">Обсудить</span>' : "";
+}
+
+function renderDiscussions() {
+  const count = document.getElementById("discuss-count");
+  const box = document.getElementById("discuss-list");
+  const q = queryText();
+  const topics = topicFilter === "все" ? null : new Set(topicProblems().map(problem => problem.id));
+  const rows = (summary.discussions || []).filter(item =>
+    inPeriod(item.ts) && (!topics || topics.has(item.problem_id))
+    && (!q || [item.student, problemTitle(item.problem_id), item.problem_id].some(value => value.toLowerCase().includes(q)))
+  );
+  count.hidden = !rows.length;
+  count.textContent = rows.length || "";
+  box.innerHTML = rows.length ? `<ul class="discussion-list">${rows.map(item =>
+    `<li><button type="button" class="discussion-row" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}"
+        data-student-id="${escapeHtml(item.student_id)}" data-problem="${escapeHtml(item.problem_id)}">
+      <strong>${escapeHtml(item.student)}</strong><span>${escapeHtml(problemTitle(item.problem_id))}</span>
+      <span class="discussion-mark">${escapeHtml(item.label)}</span><time>${when(item.ts)}</time>
+    </button></li>`
+  ).join("")}</ul>` : '<p class="muted">По выбранным фильтрам нет отмеченных попыток.</p>';
 }
 
 function renderNow() {
@@ -856,7 +887,7 @@ function renderNow() {
     ? `<ol class="activity-list">${recent.map((item) => {
       const klass = item.status === "ok" ? "ok" : item.status === "syntax" ? "warn" : "bad";
       const mark = item.status === "ok" ? "сдано" : `${item.passed}/${item.total}`;
-      return `<li class="${klass}"><button type="button" class="ghost-link" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${mark} · ${ago(item.ts)}</li>`;
+      return `<li class="${klass}"><button type="button" class="ghost-link" data-attempt="${item.id}" data-student="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}" data-problem="${escapeHtml(item.problem_id)}">${escapeHtml(item.student)}</button> · ${escapeHtml(problemTitle(item.problem_id))} · ${mark} · ${ago(item.ts)}${discussionMark(item.id)}</li>`;
     }).join("")}</ol>`
     : `<p class="muted">В этом срезе ещё нет сдач.</p>`;
   const viewsHtml = listOrEmpty(
@@ -941,7 +972,7 @@ function renderControls() {
           const passed = item.status === "ok";
           return `<tr>
             <td><button type="button" class="ghost-link" data-control="${item.id}" data-student="${escapeHtml(item.student)}" data-student-id="${escapeHtml(item.student_id || "")}">${escapeHtml(item.student)}</button></td>
-            <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}</td>
+            <td class="${passed ? "ok" : "bad"}">${passed ? "Сдал" : "Не сдал"}${discussionMark(item.id)}</td>
             <td>${item.passed} из ${item.total}</td>
             <td>${item.percent}%</td>
             <td>${when(item.ts)}${item.attempts > 1 ? ` · ${ruPlural(item.attempts, "сдача", "сдачи", "сдач")}` : ""}</td>
@@ -1077,7 +1108,16 @@ function renderGrid() {
       const attemptId = cell.best_attempt_id || cell.attempt_id;
       const views = cell.solution_views || 0;
       const viewMark = views ? `<small class="solution-view-mark">решение ×${views}</small>` : "";
-      return `<td class="cell ${klass}" tabindex="0" role="button" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${problem.id}" data-id="${attemptId}">${label}<small>${triesLabel(cell.attempts)}</small>${viewMark}</td>`;
+      const identity = `data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}"`;
+      const result = `${label}<small>${triesLabel(cell.attempts)}</small>${viewMark}`;
+      if (cell.discussion_id) {
+        // The flagged submission and the best result can belong to different attempts.
+        return `<td class="cell ${klass} discussion-cell">
+          <button type="button" class="cell-result" ${identity} data-attempt="${attemptId}">${result}</button>
+          <button type="button" class="discussion-mark" ${identity} data-attempt="${cell.discussion_id}">Обсудить</button>
+        </td>`;
+      }
+      return `<td class="cell ${klass}" tabindex="0" role="button" ${identity} data-id="${attemptId}">${result}</td>`;
     }).join("");
     return `<tr>
       <th class="name-col" tabindex="0" data-student-card="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" title="Открыть карточку ученика">${escapeHtml(student.name)}<small>${topicScore(student)}</small></th>
@@ -1112,14 +1152,14 @@ function showStudent(name, studentId) {
     ? `<ul class="student-task-list">${rows.map(({ problem, cell }) => {
       const klass = cell.best_status === "ok" ? "ok" : cell.best_status === "syntax" ? "warn" : "bad";
       const label = cell.best_status === "ok" ? "сдано" : `${cell.passed}/${cell.total}`;
-      return `<li><button type="button" class="history-item ${klass}" data-id="${cell.best_attempt_id || cell.attempt_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)} · ${label} · ${triesLabel(cell.attempts)}</button></li>`;
+      return `<li><button type="button" class="history-item ${klass}" data-id="${cell.best_attempt_id || cell.attempt_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">${escapeHtml(problem.title)} · ${label} · ${triesLabel(cell.attempts)}</button>${cell.discussion_id ? ` <button type="button" class="discussion-mark" data-attempt="${cell.discussion_id}" data-student="${escapeHtml(student.name)}" data-student-id="${escapeHtml(student.id || "")}" data-problem="${escapeHtml(problem.id)}">Обсудить</button>` : ""}</li>`;
     }).join("")}</ul>`
     : `<p class="muted">В этом срезе у ученика нет сдач.</p>`;
   const control = (summary.controls?.latest || []).find((item) =>
     inPeriod(item.ts) && (item.student_id ? item.student_id === student.id : item.student === student.name)
   );
   const controlHtml = control
-    ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}" data-student-id="${escapeHtml(control.student_id || "")}">Контрольная · ${control.passed} из ${control.total}</button></p>`
+    ? `<p><button type="button" class="ghost-link" data-control="${control.id}" data-student="${escapeHtml(name)}" data-student-id="${escapeHtml(control.student_id || "")}">Контрольная · ${control.passed} из ${control.total}${discussionMark(control.id)}</button></p>`
     : "";
   attemptBox.innerHTML = `
     <div class="teacher-drawer-head">
@@ -1138,10 +1178,10 @@ function showStudent(name, studentId) {
 
 // A game has one program for three answers. The first row can be correct
 // even when the teacher needs the program to discuss the second or third.
-function controlReviewGroups(review) {
+function controlReviewGroups(review, notes = []) {
   const groups = [];
   const games = new Map();
-  for (const row of review) {
+  for (const [index, row] of review.entries()) {
     if (!row || typeof row !== "object") continue;
     const shared = row.part && row.id;
     let group = shared && games.get(row.id);
@@ -1155,6 +1195,8 @@ function controlReviewGroups(review) {
       if (shared) games.set(row.id, group);
     }
     group.rows.push(row);
+    const note = notes.find(item => item.row === index);
+    if (note) group.discussion = note;
     if (!row.ok) group.ok = false;
     if (typeof row.code === "string" && !group.code) group.code = row.code;
   }
@@ -1176,6 +1218,22 @@ function controlQuestionHtml(question, archived) {
   </details>`;
 }
 
+function discussionHtml(note) {
+  if (!note) return "";
+  return `<aside class="discussion-note">
+    <strong>Обсудить с учеником${note.line ? ` · строка ${Number(note.line)}` : ""}</strong>
+    <p>${escapeHtml(note.reason)}</p>
+    <p><b>Спросите ученика</b> «${escapeHtml(note.question)}»</p>
+    <small>Это повод уточнить ход решения. Отметка не доказывает использование ИИ и не влияет на балл.</small>
+  </aside>`;
+}
+
+function discussedCode(code, note) {
+  if (!note?.line) return escapeHtml(code);
+  return code.split("\n").map((line, i) => i + 1 === note.line
+    ? `<mark>${escapeHtml(line)}</mark>` : escapeHtml(line)).join("\n");
+}
+
 function controlReviewHtml(group, attemptId) {
   const title = escapeHtml(group.title);
   const { stdin, id, question, archived } = group.rows[0];
@@ -1183,7 +1241,7 @@ function controlReviewHtml(group, attemptId) {
     ? `<details class="control-input"><summary>Ввод для input()</summary><pre class="snippet"><code>${escapeHtml(stdin)}</code></pre></details>`
     : "";
   const code = group.code === undefined ? "" : group.code.trim()
-    ? `<pre class="snippet control-code" data-title="${title}"><code>${escapeHtml(group.code)}</code></pre>`
+    ? `<pre class="snippet control-code" data-title="${title}"><code>${discussedCode(group.code, group.discussion)}</code></pre>`
     : `<p class="muted">В редакторе кода не было.</p>`;
   const canRun = archived && question && (!question.file || question.file_version) && typeof stdin === "string";
   const check = !group.code?.trim() ? "" : canRun
@@ -1204,7 +1262,8 @@ function controlReviewHtml(group, attemptId) {
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}<span>Ответ ученика — ${escapeHtml(answer)} · ${mark}</span>${right}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(question, archived)}${lines}${input}${code}${check}
+    <b>${escapeHtml(group.topic)} · ${title}</b>${discussionHtml(group.discussion)}
+    ${controlQuestionHtml(question, archived)}${lines}${input}${code}${check}
   </li>`;
 }
 
@@ -1310,7 +1369,11 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         review = [];
       }
     }
-    const groups = controlReviewGroups(review);
+    const groups = controlReviewGroups(review, item.discussion);
+    const marked = groups.filter(group => group.discussion);
+    const prompt = isControl
+      ? marked.map((group, i) => `<button type="button" class="discussion-mark" data-show-discussion="${i}">Обсудить · ${escapeHtml(group.title || group.topic || "Задание")}</button>`).join(" ")
+      : discussionHtml(item.discussion?.[0]);
     const wrongCount = groups.filter(group => !group.ok).length;
     const onlyWrong = wrongCount && groups.some(group => group.rows.some(row => row.ok))
       ? `<button type="button" class="ghost-btn" data-only-wrong="1" aria-pressed="false">Только ошибки · ${wrongCount}</button>`
@@ -1322,7 +1385,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     const historyHtml = (history || []).filter((entry) => inPeriod(entry.ts)).map((entry) => {
       const klass = entry.status === "ok" ? "ok" : entry.status === "syntax" ? "warn" : "bad";
       const active = String(entry.id) === currentId ? " active" : "";
-      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${escapeHtml(entry.problem_id)}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
+      return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${escapeHtml(entry.problem_id)}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}${discussionMark(entry.id)}${item.discussion?.[0]?.previous_id === entry.id ? " · до замены" : ""}</button>`;
     }).join("");
     const exp = item.explanation;
     const explanationHtml = exp && (exp.headline || exp.what || exp.how)
@@ -1348,6 +1411,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         ${escapeHtml(item.message)}
       </div>
       <p class="muted">${when(item.ts)} · ${ago(item.ts)}${isControl ? "" : ` · тесты ${item.passed} / ${item.total}`}</p>
+      ${prompt}
       ${isControl ? "" : explanationHtml}
       ${isControl && history?.length <= 1 ? "" : `<h3>История попыток</h3>
       <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>`}
@@ -1355,7 +1419,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
       </div>
       ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${checkNote}${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
-      <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
+      <pre class="snippet" id="attempt-code">${discussedCode(item.code || "", item.discussion?.[0])}</pre>`}
     `;
   } catch (error) {
     if (openCell !== requested) return;
@@ -1585,6 +1649,13 @@ document.addEventListener("click", async (event) => {
 });
 
 attemptBox.addEventListener("click", async (event) => {
+  const jump = event.target.closest("[data-show-discussion]");
+  if (jump) {
+    if (attemptBox.classList.contains("only-wrong")) attemptBox.querySelector("[data-only-wrong]")?.click();
+    const note = attemptBox.querySelectorAll(".discussion-note")[Number(jump.dataset.showDiscussion)];
+    note?.scrollIntoView({ block: "center" });
+    return;
+  }
   const checkOutput = event.target.closest("[data-check-output]");
   if (checkOutput) {
     await checkControlOutput(checkOutput);

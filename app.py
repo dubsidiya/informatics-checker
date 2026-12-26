@@ -87,6 +87,7 @@ from checker.store import (
     get_attempt,
     get_student_session,
     get_teacher_session,
+    teacher_discussions,
     import_journal,
     init_store,
     latest_attempt,
@@ -2065,9 +2066,13 @@ class Handler(SimpleHTTPRequestHandler):
         if not attempt:
             self._send_json({"detail": missing}, 404, head=method == "HEAD")
             return
-        if attempt.get("problem_id") == "control" and method != "HEAD":
+        if method != "HEAD":
             attempt = dict(attempt)
-            attempt["code"] = annotate_review(str(attempt.get("code") or ""))
+            notes = teacher_discussions(attempt["id"]).get(attempt["id"])
+            if notes:
+                attempt["discussion"] = notes
+            if attempt.get("problem_id") == "control":
+                attempt["code"] = annotate_review(str(attempt.get("code") or ""))
         self._send_json(attempt, head=method == "HEAD")
 
     def _send_json(
