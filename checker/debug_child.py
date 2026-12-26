@@ -306,8 +306,64 @@ def evaluate(text, frame):
     return read(expression(text))
 
 
+PAGE_SIZE = 20
+
+
+def collection_size(value):
+    kind = type(value)
+    if kind is IPv4Network:
+        prefix = value.prefixlen
+        if type(prefix) is int and 0 <= prefix <= 32:
+            return 1 << (32 - prefix)
+    if kind in (list, tuple, range, dict, set, frozenset, bytes):
+        # A range may be larger than Py_ssize_t or an exact JS integer.
+        try:
+            size = len(value)
+        except OverflowError:
+            return None
+        return size if size < 2**53 else None
+    return None
+
+
 def describe(name, value):
-    return {"name": name[:120], "type": type(value).__name__[:40], "value": preview(value)[:300]}
+    row = {"name": name[:120], "type": type(value).__name__[:40], "value": preview(value)[:300]}
+    size = collection_size(value)
+    if size is not None and len(name) <= 120:
+        row["size"] = size
+    return row
+
+
+def entries(value, start, stop):
+    # Never look up a dictionary by key here. Hashing or comparing a key
+    # could invoke pupil methods. Positions refer to this stop's iteration order.
+    kind = type(value)
+    if kind is dict:
+        for key, item in itertools.islice(value.items(), start, stop):
+            yield "[" + preview(key)[:96] + "]", item
+    elif kind in (set, frozenset):
+        for i, item in enumerate(itertools.islice(value, start, stop), start):
+            yield "#" + str(i), item
+    else:
+        if kind is IPv4Network:
+            value = network_snapshot(value)
+        for i in range(start, stop):
+            yield f"[{i}]", value[i]
+
+
+def collection_page(view, value):
+    trail = []
+    for index in view["path"]:
+        if index >= (collection_size(value) or 0):
+            return None
+        label, value = next(entries(value, index, index + 1))
+        trail.append(label)
+    size = collection_size(value)
+    if size is None:
+        return None
+    start = view["start"] if view["start"] < size else 0
+    rows = entries(value, start, min(size, start + PAGE_SIZE))
+    items = [dict(describe(label, item), index=i) for i, (label, item) in enumerate(rows, start)]
+    return dict(view, start=start, size=size, limit=PAGE_SIZE, trail=trail, items=items)
 
 
 WATCH_REASONS = {
@@ -321,12 +377,12 @@ WATCH_REASONS = {
 }
 
 
-def variables(scope, limit):
+def variables(scope, limit, describe_row):
     rows = []
     for key, value in scope.items():
         if type(key) is not str or key.startswith("__") or type(value) in (types.ModuleType, types.FunctionType):
             continue
-        rows.append(describe(key, value))
+        rows.append(describe_row(key, value))
         if len(rows) == limit:
             break
     return rows
@@ -356,7 +412,19 @@ class Debugger:
         if self.returned:
             data["returned"] = self.returned
         if frame:
-            data["globals"] = variables(frame.f_globals, 60)
+            view = self.cmd.get("collection") if status in ("input", "paused") else None
+
+            def describe_visible(scope, token, name, value):
+                # Only expand rows already visible at this stop. A page request
+                # cannot introduce an expression or reach into another frame.
+                if view and view["scope"] == scope and view["frame"] == token and view["name"] == name:
+                    page = collection_page(view, value)
+                    if page is not None:
+                        data["collection"] = page
+                return describe(name, value)
+
+            data["globals"] = variables(frame.f_globals, 60,
+                                        lambda k, v: describe_visible("globals", 0, k, v))
             visible = {}
             for i, current in enumerate(itertools.islice(stack(frame), 16)):
                 # Match calls across stops without retaining frames or sending memory addresses.
@@ -366,14 +434,15 @@ class Debugger:
                 watches = []
                 for text in self.cmd["watches"]:
                     try:
-                        watches.append(describe(text, evaluate(text, current)))
+                        watches.append(describe_visible("watches", token, text, evaluate(text, current)))
                     except Exception as error:
                         reason = WATCH_REASONS.get(type(error), "Проверь выражение или разбей его на части")
                         watches.append({"name": text, "type": "", "value": "недоступно", "reason": reason})
                 data["frames"].append({
                     "id": token, "name": current.f_code.co_name[:100], "line": line, "watches": watches,
                     "locals": [] if current.f_locals is current.f_globals else
-                    variables(current.f_locals, 40 if i == 0 else 8),
+                    variables(current.f_locals, 40 if i == 0 else 8,
+                              lambda k, v: describe_visible("locals", token, k, v)),
                 })
             self.frame_ids = visible
             data["line"] = data["frames"][0]["line"]

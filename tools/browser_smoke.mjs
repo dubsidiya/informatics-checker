@@ -269,6 +269,94 @@ async function checkConsole(page, site) {
   console.log("ok  breakpoint, step in, watch, step out, finish and changed input");
 }
 
+async function checkCollections(page) {
+  const site = await startServer("collections");
+  await page.visit(site + "/playground");
+  const source = "from ipaddress import ip_network\nnet=ip_network('0.0.0.0/0')\na=list(range(10000))\nrows=[{'field': (7, 9)}]\na[-1]=-8\nprint(a[-1])\nprint(input())";
+  await page.js(`window.el = s => document.querySelector(s);
+    code.setValue(${JSON.stringify(source)});code.setCursor(4,0);code.focus()`);
+  await page.call("Input.dispatchKeyEvent", { type:"keyDown", key:"F8", code:"F8", modifiers:2 });
+  await page.js('el(".dbg-start").click()');
+  const ready = '!el(".dbg-next").disabled';
+  const inspect = async name => {
+    await page.js(`Array.from(document.querySelectorAll(".dbg-expand")).find(b => b.dataset.name === ${JSON.stringify(name)}).click()`);
+    await page.until('el(".dbg-path") && !el(".dbg-back").disabled');
+  };
+  const jump = async index => {
+    await page.js(`el(".dbg-page input").value="${index}"; el(".dbg-page").requestSubmit()`);
+    await page.until('el(".dbg-path") && !el(".dbg-back").disabled');
+  };
+  const back = async () => {
+    await page.js('el(".dbg-back").click()');
+    await page.until('!el(".dbg-back") || !el(".dbg-back").disabled');
+  };
+  const value = 'el(".dbg-value code").textContent';
+  await page.until(ready);
+  await inspect("a");
+  assert.equal(await page.js('document.querySelectorAll(".dbg-value").length'),20);
+  await page.js('el(".dbg-more").click()');
+  await page.until(ready);
+  assert.equal(await page.js(value), "20");
+  await jump(-1);
+  assert.equal(await page.js(value), "9999");
+  assert(await page.js('el(".dbg-status").textContent.includes("стр. 5") && el(".dbg-more").disabled'));
+  await page.js('el(".dbg-next").click()');
+  await page.until(ready);
+  assert.equal(await page.js('el(".dbg-value code.changed").title'),"Было 9999");
+  assert.equal(await page.js(value),"-8");
+  await back();
+  await inspect("rows");
+  await inspect("[0]");
+  await inspect("['field']");
+  assert.equal(await page.js('el(".dbg-path b").textContent'),"rows[0]['field']");
+  assert.equal(await page.js(value),"7");
+  await back();
+  await back();
+  await back();
+  await inspect("net");
+  await jump(4294967295);
+  assert.equal(await page.js(value),"255.255.255.255");
+  await page.js('el(".dbg-bit-toggle").click()');
+  assert.equal(await page.js('el(".dbg-bits").textContent'),"1".repeat(32));
+  await page.js('el(".dbg-continue").click()');
+  await page.until('!el(".dbg-prompt").hidden');
+  await page.js('el(".dbg-prompt input").value="42"; el(".dbg nav button").click()');
+  await jump(4);
+  assert.equal(await page.js(value),"0.0.0.4");
+  assert(await page.js('!el(".dbg-vars").hidden && el(".dbg-prompt input").value==="42"'));
+  await page.js('el(".dbg-prompt").requestSubmit()');
+  await page.until('el(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await page.js('el(".dbg-terminal pre").textContent'),"-8\n42\n42\n");
+  assert(await page.js('!el(".dbg-path") && !el(".dbg-expand")'));
+  console.log("ok  inspect nested collections and IPv4 on pause, follow updates and preserve input");
+
+  await page.js('el(".dbg-restart").click()');
+  await page.until(ready);
+  await inspect("a");
+  await page.js('el(".dbg-stop").click()');
+  assert(await page.js('el(".dbg-page").hidden && !el(".dbg-path") && !el(".dbg-expand")'));
+  await page.js('el(".dbg-restart").click()');
+  await page.until(ready);
+  await inspect("net");
+  await page.js(`
+    window.actualFetch = fetch;
+    window.fetch = async (url, opts) => {
+      const result = await actualFetch(url, opts);
+      if (url === "/api/debug" && JSON.parse(opts.body).action === "inspect")
+        await new Promise(resolve => window.resumePage = resolve);
+      return result;
+    };
+    el(".dbg-more").click();
+  `);
+  await page.until('typeof resumePage === "function"');
+  await page.js('code.setValue("print(117)"); window.fetch = actualFetch; resumePage()');
+  await pause(100);
+  assert(await page.js('el(".dbg").hidden && el(".dbg-page").hidden && !el(".dbg-page span").textContent && !el(".dbg-list").textContent'));
+  await page.js('run.click()');
+  await page.until('output.textContent.trim() === "117"');
+  console.log("ok  stop and edit discard snapshots, including a page already in flight");
+}
+
 async function checkBusyDebugger(page) {
   const site = await startServer("debug-busy");
   await page.visit(site + "/playground");
@@ -2614,6 +2702,7 @@ async function checkClassroom() {
   await checkConsole(first, source);
   await checkRecursiveFrames(first, source);
   await checkBusyDebugger(first);
+  await checkCollections(first);
   await handIn(first, source);
   const second = await openTab(send);
   await protectDrafts(first, second, source);

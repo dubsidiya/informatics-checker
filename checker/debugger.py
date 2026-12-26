@@ -39,6 +39,19 @@ def _line(n):
     return n
 
 
+def _collection(view):
+    if view is None:
+        return None
+    scope, frame, path, start = view["scope"], view["frame"], view["path"], view["start"]
+    if scope not in ("globals", "locals", "watches") or not isinstance(path, list) or len(path) > 6:
+        raise ValueError
+    if any(type(n) is not int or not 0 <= n < 2**53 for n in (frame, start, *path)):
+        raise ValueError
+    if (frame == 0) != (scope == "globals"):
+        raise ValueError
+    return dict(scope=scope, frame=frame, path=path, start=start, name=_text(view["name"], 120))
+
+
 def _command(payload):
     points, watches = payload.get("points", []), payload.get("watches", [])
     if not isinstance(points, list) or not isinstance(watches, list) or len(points) > 100 or len(watches) > 10:
@@ -50,6 +63,7 @@ def _command(payload):
         "points": [{"line": _line(p["line"]), "condition": _text(p.get("condition", ""), 120)}
                    for p in points],
         "watches": [_text(w, 120) for w in watches],
+        "collection": _collection(payload.get("collection")),
         "line": _line(payload["line"]) if action == "cursor" else 0,
         "value": _text(payload.get("value", ""), 8000) if action == "input" else "",
         "stdin": normalize_stdin(_text(payload.get("stdin", ""), 80000)) if action == "start" else "",
@@ -100,7 +114,8 @@ class _Session:
             if not isinstance(reply, dict) or reply.get("status") not in ("ready", "paused", "input", "done", "error"):
                 raise ValueError
             self.status = reply["status"]
-            return {k: reply[k] for k in ("status", "line", "steps", "detail", "stdout", "frames", "globals", "returned")
+            return {k: reply[k] for k in ("status", "line", "steps", "detail", "stdout", "frames", "globals", "returned",
+                                         "collection")
                     if k in reply}
         finally:
             watchdog.cancel()

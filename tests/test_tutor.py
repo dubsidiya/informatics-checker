@@ -561,8 +561,8 @@ class TutorApiTests(unittest.TestCase):
             with self.subTest(surface=surface):
                 self.assertIn('/static/editor.js?v=20261226address"', html)
                 self.assertIn('/static/python-tools.js?v=20261226address"', html)
-                self.assertIn('/static/debugger.js?v=20261226watch"', html)
-                self.assertIn('/static/debugger.css?v=20261226watch"', html)
+                self.assertIn('/static/debugger.js?v=20261226items"', html)
+                self.assertIn('/static/debugger.css?v=20261226items"', html)
         self.assertIn("/api/tutor/status/", app_js)
         self.assertIn("pollTutorReply", app_js)
         self.assertIn("Наставник готовит ответ", index)

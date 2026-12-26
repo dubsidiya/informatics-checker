@@ -78,6 +78,95 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(self.command("cursor", line=3)["line"], 3)
         self.assertEqual(self.command("next")["line"], 4)
 
+    def test_collection_pages_do_not_step_and_follow_changes(self):
+        state = self.start("a=list(range(10000))\na[-1]=-8\nprint(a[-1])", points=[{"line": 2}])
+        self.assertNotIn("collection", state)
+        self.assertEqual(state["globals"][0]["size"], 10000)
+        root = dict(scope="globals", frame=0, name="a", path=[], start=500)
+        page = self.command("inspect", collection=root)
+        self.assertEqual((page["steps"], page["line"]), (state["steps"], 2))
+        items = page["collection"]["items"]
+        self.assertEqual([x["index"] for x in items], list(range(500, 520)))
+        self.assertEqual(values(items)["[519]"], "519")
+        root["start"] = 9999
+        self.assertEqual(values(self.command("inspect", collection=root)["collection"]["items"]), {"[9999]": "9999"})
+        step = self.command("next", collection=root)
+        self.assertEqual(step["line"], 3)
+        self.assertEqual(values(step["collection"]["items"]), {"[9999]": "-8"})
+        self.assertEqual(self.command("continue")["stdout"], "-8\n")
+
+    def test_collection_nested_frames_and_watches(self):
+        source = ("a = [(5, 6)]\ndef show(a):\n print(a[0]['x'][1])\n"
+                  "show([{'x': (8, 9)}])")
+        state = self.start(source, points=[{"line": 3}])
+        local, main = state["frames"]
+        root = dict(scope="locals", frame=local["id"], name="a", path=[0, 0], start=0)
+        page = self.command("inspect", collection=root)["collection"]
+        self.assertEqual(page["trail"], ["[0]", "['x']"])
+        self.assertEqual(values(page["items"]), {"[0]": "8", "[1]": "9"})
+        other = dict(root, scope="watches", frame=main["id"], name="a[0]", path=[])
+        page = self.command("inspect", watches=["a[0]"], collection=other)["collection"]
+        self.assertEqual(values(page["items"]), {"[0]": "5", "[1]": "6"})
+        for missing in (other, dict(root, frame=main["id"]), dict(root, path=[5]), dict(root, name="__builtins__")):
+            self.assertNotIn("collection", self.command("inspect", collection=missing))
+        self.assertEqual(self.command("continue")["stdout"], "9\n")
+
+    def test_collection_offsets_and_scope_are_checked_before_inspection(self):
+        source = ("d={i*i: i for i in range(50)}\ns={12,24,36}\nf=frozenset(s)\n"
+                  "b=bytes(range(40))\nr=range(3,10**12,7)\nprint(len(d))")
+        state = self.pool.handle(dict(action="start", code=source, points=[{"line": 6}]), "alice", scope="paper")
+        self.assertEqual(state["status"], "paused")
+        root = dict(scope="globals", frame=0, name="d", path=[], start=49)
+        cmd = dict(action="inspect", session=state["session"], collection=root)
+        for owner, scope in (("alice", ""), ("alice", "other"), ("bob", "paper")):
+            result = self.pool.handle(cmd, owner, scope=scope)
+            self.assertFalse(result["ok"])
+            self.assertNotIn("collection", result)
+
+        def page(name, start):
+            cmd["collection"] = dict(root, name=name, start=start)
+            return self.pool.handle(cmd, "alice", scope="paper")["collection"]
+
+        self.assertEqual(values(page("d", 49)["items"]), {"[2401]": "49"})
+        for name in ("s", "f"):
+            self.assertEqual({row["value"] for row in page(name, 0)["items"]}, {"12", "24", "36"})
+        self.assertEqual(values(page("b", 38)["items"]), {"[38]": "38", "[39]": "39"})
+        self.assertEqual(page("r", 10**11)["items"][0]["value"], "700000000003")
+        self.assertEqual(page("b", 80)["start"], 0)
+
+    def test_collection_view_is_bounded_even_for_large_networks_and_cycles(self):
+        state = self.start("from ipaddress import ip_network\nnet=ip_network('0.0.0.0/0')\n"
+                           "a=[]\na.append(a)\nr=range(10**80)\ns=input()\nprint(s)", points=[{"line": 6}])
+        root = dict(scope="globals", frame=0, name="net", path=[], start=2**32-2)
+        page = self.command("inspect", collection=root)["collection"]
+        self.assertEqual(page["size"], 2**32)
+        self.assertEqual([x["value"] for x in page["items"]], ["255.255.255.254", "255.255.255.255"])
+        self.assertEqual(self.command("continue")["status"], "input")
+        cycle = dict(root, name="a", path=[0]*6, start=0)
+        waiting = self.command("inspect", collection=cycle)
+        self.assertEqual(waiting["status"], "input")
+        self.assertEqual(waiting["collection"]["items"][0]["size"], 1)
+        for invalid in (dict(root, frame=True), dict(root, scope="unknown"), dict(root, start=-1),
+                        dict(root, path=[False]), dict(root, path=[0]*7), dict(root, start=2**53)):
+            reply = self.pool.handle(dict(session=self.token, action="inspect", collection=invalid), "alice")
+            self.assertFalse(reply["ok"])
+        self.assertEqual(self.command("input", value="abc")["stdout"], "abc\nabc\n")
+
+    def test_collection_inspection_never_consumes_iterators_or_calls_pupil_methods(self):
+        source = ("calls=[]\nclass Custom(list):\n"
+                  " def __iter__(self): calls.append(1); return iter([])\n"
+                  " def __getitem__(self,k): calls.append(2); return 42\n"
+                  " def __len__(self): calls.append(3); return 4\n"
+                  " def __repr__(self): calls.append(4); return 'custom'\n"
+                  "x=Custom([2])\nit=iter(range(5))\na=[x,it]\nprint(next(it),calls)")
+        state = self.start(source, points=[{"line": 10}])
+        root = dict(scope="globals", frame=0, name="a", path=[], start=0)
+        for var in ("x", "it"):
+            self.assertNotIn("collection", self.command("inspect", collection=dict(root, name=var)))
+        page = self.command("inspect", collection=root)["collection"]
+        self.assertEqual(values(page["items"])["[0]"], "<Custom>")
+        self.assertEqual(self.command("continue")["stdout"], "0 []\n")
+
     def test_conditional_and_repeated_breakpoint(self):
         bp = [{"line": 2, "condition": "i >= 2"}]
         s = self.start("for i in range(4):\n print(i)", points=bp)

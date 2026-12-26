@@ -85,6 +85,13 @@ window.PythonDebugger = (() => {
             <div class="dbg-stack" aria-label="Вызовы"></div>
             <div class="dbg-list"></div>
           </div>
+          <form class="dbg-page" hidden aria-label="Просмотр элементов">
+            <button type="button" class="dbg-prev" aria-label="Предыдущие элементы">‹</button>
+            <span role="status"></span>
+            <button type="button" class="dbg-more" aria-label="Следующие элементы">›</button>
+            <input type="number" step="1" required placeholder="Индекс" aria-label="Перейти к индексу">
+            <button type="submit" aria-label="Перейти">→</button>
+          </form>
           <form class="dbg-watch">
             <input aria-label="Выражение для наблюдения" maxlength="120" spellcheck="false"
               placeholder="Выражение, например a[i]" autocomplete="off">
@@ -115,6 +122,8 @@ window.PythonDebugger = (() => {
     const stack = find("select");
     const calls = find(".dbg-stack");
     const list = find(".dbg-list");
+    const pager = find(".dbg-page");
+    const jump = pager.querySelector("input");
     const output = find("pre");
     const prompt = find(".dbg-prompt");
     const input = prompt.querySelector("input");
@@ -189,6 +198,8 @@ window.PythonDebugger = (() => {
       syncSelection();
       input.disabled = busy;
       prompt.querySelector("button").disabled = busy;
+      for (const el of list.querySelectorAll(".dbg-expand, .dbg-back")) el.disabled = busy;
+      for (const el of pager.elements) el.disabled = busy || el.dataset.limit === "true";
     }
 
     function highlight(line, error = false) {
@@ -337,7 +348,63 @@ window.PythonDebugger = (() => {
       list.append(bits);
     }
 
-    function renderValues() {
+    function collectionRequest(page, start = page.start, path = page.path) {
+      return { name: page.name, scope: page.scope, frame: page.frame, path, start };
+    }
+
+    function clearCollection() {
+      pager.hidden = true;
+      pager.onsubmit = null;
+      pager.querySelector(".dbg-prev").onclick = pager.querySelector(".dbg-more").onclick = null;
+      pager.querySelector("span").textContent = "";
+      jump.value = jump.min = jump.max = jump.title = "";
+      find(".dbg-watch").hidden = false;
+    }
+
+    function showCollection(page) {
+      const { name, trail, size, items, path, start } = page;
+      const head = node("div", "dbg-path");
+      const back = node("button", "dbg-back", "← Назад");
+      back.type = "button";
+      back.onclick = () => {
+        if (path.length) return execute("inspect", collectionRequest(page, path.at(-1), path.slice(0, -1)));
+        delete current.collection;
+        renderValues();
+        syncControls();
+        list.querySelectorAll(".dbg-expand").forEach(el => {
+          if (el.dataset.scope === page.scope && el.dataset.name === name) el.focus();
+        });
+      };
+      const title = node("b", "", name + trail.join(""));
+      title.title = title.textContent;
+      head.append(back, title);
+      list.append(head);
+      if (!size) list.append(node("div", "dbg-note", "Здесь пока нет элементов."));
+      const prev = pager.querySelector(".dbg-prev");
+      const more = pager.querySelector(".dbg-more");
+      prev.dataset.limit = String(start === 0);
+      more.dataset.limit = String(start + items.length >= size);
+      const to = index => execute("inspect", collectionRequest(page, index));
+      prev.onclick = () => to(Math.max(0, start - page.limit));
+      more.onclick = () => to(start + items.length);
+      const end = start + items.length - 1;
+      pager.querySelector("span").textContent = size ? `[${start}${end === start ? "" : "–" + end}] · ${size}` : "Пусто";
+      jump.min = -size;
+      jump.max = size - 1;
+      jump.value = "";
+      jump.title = "Индекс от 0 до " + (size - 1) + ". Последний элемент — −1";
+      jump.dataset.limit = pager.querySelector("[type=submit]").dataset.limit = String(!size);
+      pager.onsubmit = event => {
+        event.preventDefault();
+        const index = jump.valueAsNumber;
+        if (!busy && Number.isSafeInteger(index) && index >= -size && index < size) {
+          to(index < 0 ? size + index : index);
+        }
+      };
+    }
+
+    function renderValues(keepPosition = false) {
+      const scroll = list.scrollTop;
       const expanded = new Set(Array.from(list.querySelectorAll('.dbg-bit-toggle[aria-expanded="true"]'),
         button => button.dataset.key));
       list.replaceChildren();
@@ -356,19 +423,32 @@ window.PythonDebugger = (() => {
       const frame = current?.frames?.[selected];
       suggestWatches(frame);
       const last = frame?.id == null ? undefined : previous?.frames?.find(f => f.id === frame.id);
-      function group(label, rows, before, canRemove = false) {
+      const page = current?.collection;
+      if (!page) clearCollection();
+      function group(label, rows, before, scope) {
         if (!rows?.length) return;
         if (label) list.append(node("div", "dbg-label", label));
         for (const v of rows) {
           const row = node("div", "dbg-value");
-          const old = before?.find(item => item.name === v.name);
+          const old = before?.find(item => item.name === v.name && item.index === v.index);
           const changed = old && (v.value !== old.value || v.type !== old.type);
           const value = node("code", changed ? "changed" : "", v.value);
           if (changed) value.title = "Было " + old.value;
           row.append(node("b", "", v.name), node("span", "", "="), value, node("small", "", v.reason || v.type));
           list.append(row);
-          showBits(row, v, JSON.stringify([frame?.id, label, v.name]), expanded);
-          if (canRemove) {
+          showBits(row, v, JSON.stringify([frame?.id, label, page?.name, page?.path, v.name]), expanded);
+          if (session && scope && v.size > 0 && (!page || page.path.length < 6)) {
+            const open = node("button", "dbg-expand", "Элементы · " + v.size);
+            open.type = "button";
+            open.dataset.scope = scope;
+            open.dataset.name = v.name;
+            open.setAttribute("aria-label", `Элементы ${v.name}, всего ${v.size}`);
+            open.onclick = () => execute("inspect", page
+              ? collectionRequest(page, 0, [...page.path, v.index])
+              : { scope, name: v.name, frame: scope === "globals" ? 0 : frame.id, path: [], start: 0 });
+            row.append(open);
+          }
+          if (scope === "watches") {
             const remove = button("close", "Убрать выражение " + v.name);
             remove.disabled = busy;
             remove.onclick = () => {
@@ -379,18 +459,29 @@ window.PythonDebugger = (() => {
           }
         }
       }
+      if (page) {
+        pager.hidden = false;
+        find(".dbg-watch").hidden = true;
+        showCollection(page);
+        const old = previous?.collection;
+        const same = old && old.scope === page.scope && old.frame === page.frame && old.name === page.name
+          && JSON.stringify(old.trail) === JSON.stringify(page.trail);
+        group("", page.items, same ? old.items : null, "items");
+        list.scrollTop = keepPosition && same && old.start === page.start ? scroll : 0;
+        return;
+      }
       if (current?.returned && !selected) group("Возвращено", [current.returned]);
       group("Наблюдение", watches.map(name => frame?.watches?.find(w => w.name === name)
-        || { name, value: "при запуске", type: "" }), last?.watches, true);
-      group("Локальные", frame?.locals, last?.locals);
-      group(frame?.name && frame.name !== "<module>" ? "Глобальные" : "", current?.globals, previous?.globals);
+        || { name, value: "при запуске", type: "" }), last?.watches, "watches");
+      group("Локальные", frame?.locals, last?.locals, "locals");
+      group(frame?.name && frame.name !== "<module>" ? "Глобальные" : "", current?.globals, previous?.globals, "globals");
       if (!list.childElementCount) {
         list.append(node("div", "dbg-note", "Здесь появятся значения переменных после первого присваивания."));
       }
     }
 
     function refreshWatches() {
-      if (session && !busy && current?.status !== "ready") execute("inspect");
+      if (session && !busy && current?.status !== "ready") execute("inspect", null);
       else { renderValues(); syncControls(); }
     }
     function syncSelection() {
@@ -410,7 +501,13 @@ window.PythonDebugger = (() => {
       if (!session || busy || current?.status !== "paused") return;
       selectTab("vars");
       const text = syncSelection();
-      if (!text) return watch.focus();
+      if (!text) {
+        if (current.collection) {
+          delete current.collection;
+          renderValues();
+        }
+        return watch.focus();
+      }
       if (fromCode.disabled) return;
       // Keep any expression the pupil is still typing in the watch field.
       watches.unshift(text);
@@ -429,6 +526,7 @@ window.PythonDebugger = (() => {
     };
     prompt.onsubmit = event => { event.preventDefault(); execute("input"); };
     stack.onchange = () => {
+      delete current.collection;
       selected = stack.selectedIndex;
       highlight(current.frames[selected].line, current.status === "error" && !selected);
       renderValues();
@@ -441,6 +539,9 @@ window.PythonDebugger = (() => {
       }
       current = result;
       const { frames = [], line, detail, steps } = result;
+      if (!session || (result.collection?.frame && frames[selected]?.id !== result.collection.frame)) {
+        delete result.collection;
+      }
       const error = result.status === "error";
       const waiting = result.status === "input";
       const ended = result.status === "done";
@@ -458,9 +559,9 @@ window.PythonDebugger = (() => {
       stack.selectedIndex = selected;
       stack.disabled = frames.length < 2;
       highlight(ended ? null : frames[selected]?.line || line, error);
-      renderValues();
+      renderValues(action !== "inspect");
       prompt.hidden = !waiting;
-      if (waiting || error || ended) selectTab("terminal");
+      if ((waiting && action !== "inspect") || error || ended) selectTab("terminal");
       else if (action === "input" || activeTab === "data") selectTab("vars");
       else selectTab(activeTab);
       syncControls();
@@ -477,13 +578,13 @@ window.PythonDebugger = (() => {
       retry.querySelector("span").textContent = "";
     }
 
-    function offerRetry(action, message) {
+    function offerRetry(action, message, collection) {
       // Only a rejection before dispatch is safe to repeat. In particular,
       // input() must never receive the same line twice after a lost reply.
       const labels = { restart: "Повторить запуск", continue: "Продолжить", inspect: "Обновить", cursor: "До курсора" };
       retryButton.hidden = action === "input";
       retryButton.textContent = labels[action] || "Повторить шаг";
-      retryButton.onclick = () => execute(action);
+      retryButton.onclick = () => execute(action, collection);
       retry.hidden = false;
       retry.querySelector("span").textContent = message;
       status.textContent = !session ? "Запуск отложен" : action === "input" ? "Ввод не отправлен" :
@@ -509,6 +610,8 @@ window.PythonDebugger = (() => {
         shell.classList.remove("debugging");
         previous = current = null;
         suggestWatches(null);
+        clearCollection();
+        stack.replaceChildren();
         list.replaceChildren();
         calls.replaceChildren();
         output.textContent = "";
@@ -518,7 +621,7 @@ window.PythonDebugger = (() => {
       }
     }
 
-    async function execute(action) {
+    async function execute(action, collection = current?.collection && collectionRequest(current.collection)) {
       if (action === "close" || action === "stop") {
         cancel(action === "close");
         start.focus({ preventScroll: true });
@@ -534,6 +637,8 @@ window.PythonDebugger = (() => {
       if (!starting && !session) return;
       clearRetry();
       if (starting) {
+        collection = null;
+        clearCollection();
         CodeMirror.signal(cm, "debugStart");
         cm.clearRunResult?.();
         release(session);
@@ -574,7 +679,7 @@ window.PythonDebugger = (() => {
         if (action === "input") extras.value = input.value;
         const points = snapshotPoints();
         let result = await post({
-          action: starting ? "start" : action, session, ...extras, watches, points, prepare: !!points.length,
+          action: starting ? "start" : action, session, ...extras, watches, points, collection, prepare: !!points.length,
         });
         if (result.status === "ready") {
           if (ticket !== sequence) return release(result.session);
@@ -593,7 +698,7 @@ window.PythonDebugger = (() => {
         if (ticket !== sequence) return;
         busy = false;
         if (error.notStarted === true) {
-          offerRetry(action, error.message);
+          offerRetry(action, error.message, collection);
           return;
         }
         release(session);
@@ -605,8 +710,10 @@ window.PythonDebugger = (() => {
       } finally {
         // Disabling a clicked step button while waiting moves focus to the page.
         // Keep subsequent function keys in the debugger, without stealing focus from input().
-        if (ticket === sequence && document.activeElement === document.body && shell.contains(restoreFocus)) {
-          const focus = restoreFocus.disabled || !restoreFocus.getClientRects().length ? panel : restoreFocus;
+        if (ticket === sequence && document.activeElement === document.body &&
+            (shell.contains(restoreFocus) || restoreFocus?.matches(".dbg-expand, .dbg-back"))) {
+          const focus = restoreFocus.disabled || !restoreFocus.getClientRects().length
+            ? find(".dbg-back") || panel : restoreFocus;
           focus.focus({ preventScroll: true });
         }
       }
