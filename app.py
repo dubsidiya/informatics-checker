@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from checker.access import practice_open, set_practice_open
-from checker.drafts import DraftLimit, read_drafts, save_draft
+from checker.drafts import DraftLimit, read_drafts, recover_drafts, save_draft
 from checker.assets import accepts_gzip, catalog_bytes, static_bytes
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
 from checker.backup import JournalTooLarge, RestoreBusy, restore_journal, restore_sqlite, sqlite_backup
@@ -1017,7 +1017,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             exam = live_exam(session["student_id"])
             progress = student_progress(session["student"], student_id=session["student_id"])
-            self._send_json({"ok": True, "student": session["student"], "student_id": session["student_id"], "exam": exam, "progress": progress}, head=method == "HEAD")
+            self._send_json({"ok": True, "student": session["student"], "student_id": session["student_id"],
+                             "drafts_recovered": session["drafts_recovered"], "exam": exam, "progress": progress},
+                            head=method == "HEAD")
             return
         if path == "/api/student/account":
             # Do not reveal whether a name exists or already has a password.
@@ -1339,6 +1341,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/student/register": 8_192,
             "/api/student/claim": 8_192,
             "/api/student/drafts": 1_200_000,
+            "/api/student/drafts/recover": 12_000_000,
             "/api/teacher/accounts": 8_192,
             "/api/exam": 8_192,
             "/api/control/start": 8_192,
@@ -1452,8 +1455,8 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
 
-        if path == "/api/student/drafts":
-            self._student_drafts(raw=raw)
+        if path in {"/api/student/drafts", "/api/student/drafts/recover"}:
+            self._student_drafts(raw=raw, recover=path.endswith("/recover"))
             return
         if path == "/api/student/logout":
             token = self._cookies().get("student", "")
@@ -2136,7 +2139,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.close_connection = True
         self._send_json({"detail": "Некорректный запрос"}, 400, close=True)
 
-    def _student_drafts(self, *, key=None, head=False, raw=None) -> None:
+    def _student_drafts(self, *, key=None, head=False, raw=None, recover=False) -> None:
         session = self._student()
         if not session:
             self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=head)
@@ -2145,13 +2148,16 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"detail": "Синхронизация пока недоступна."}, 403, head=head)
             return
         owner = session["student_id"]
-        operation = "write" if raw is not None else "read"
-        if not _RATE.allow(f"draft-{operation}:{owner}", 240):
+        operation = "recover" if recover else "write" if raw is not None else "read"
+        if not _RATE.allow(f"draft-{operation}:{owner}", 10 if recover else 240):
             self._send_json({"detail": "Повтори чуть позже."}, 429, head=head)
             return
         try:
             if raw is None:
-                result, status = {"drafts": read_drafts(session, key)}, 200
+                result, status = {"drafts": read_drafts(session, key),
+                                  "drafts_recovered": session["drafts_recovered"]}, 200
+            elif recover:
+                result, status = recover_drafts(session, json.loads(raw.decode("utf-8"))), 200
             else:
                 result, status = save_draft(session, json.loads(raw.decode("utf-8")))
         except PermissionError:

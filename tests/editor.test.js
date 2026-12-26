@@ -1384,31 +1384,17 @@ test("legacy drafts accept only the current workspace and never import grades, t
   assert.equal(draftImport.parse({ ...file, drafts: { "a:topic": "text" } }, me, true), undefined);
 });
 
-test("a full store, empty editor, renamed task and retry never clobber prior work", () => {
-  const key = "student:one:practice:draft:new";
-  const values = new Map([[key, ""]]);
-  let full = true;
-  const disk = {
-    getItem: name => values.get(name) ?? null,
-    setItem(name, text) {
-      if (full && name.endsWith("playground")) throw Error("full");
-      assert(!values.has(name));
-      values.set(name, text);
-    },
-  };
+test("recovery protects an empty editor, a renamed task and previous exams before upload", () => {
+  const values = new Map([["student:one:practice:draft:new", ""]]);
   const rows = [
     { suffix: "practice:draft:old", code: "  print(1)" },
     { suffix: "playground", code: "print(2)" },
     { suffix: "exam:34:draft:question", code: "print(3)" },
   ];
-  const save = () => ({ ...draftImport.save(disk, "one", rows, new Map([["old", "new"]])) });
-  assert.deepEqual(save(), { added: 0, copies: 2, same: 0, failed: 1 });
-  assert.equal(values.get(key), "");
-  assert.equal(values.get("student:one:recovered:1:practice:draft:new"), "  print(1)");
-  assert(!values.has("student:one:exam:34:draft:question"));
-  full = false;
-  assert.deepEqual(save(), { added: 1, copies: 0, same: 2, failed: 0 });
-  assert.deepEqual(save(), { added: 0, copies: 0, same: 3, failed: 0 });
+  const batch = draftImport.prepare("one", rows, new Map([["old", "new"]]), key => values.get(key) ?? null);
+  assert.deepEqual(Array.from(batch, row => row.copy_only), [true, false, true]);
+  assert.deepEqual(Array.from(batch, row => row.code), rows.map(row => row.code));
+  assert.equal(values.get("student:one:practice:draft:new"), "");
 });
 
 function accountSync(storageFails = false) {

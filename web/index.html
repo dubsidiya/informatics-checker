@@ -9,7 +9,7 @@
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
   <script src="/static/storage.js?v=20261227sync"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261227sync">
+  <link rel="stylesheet" href="/static/style.css?v=20261227transfer">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -86,6 +86,17 @@
     </div>
 
     <main id="main">
+    <section id="draft-offer" class="draft-offer panel practice-assist hidden" aria-labelledby="offer-title" hidden>
+      <div>
+        <h2 id="offer-title">Остались черновики на старом сайте?</h2>
+        <p id="offer-message" role="status">Найдём их в этом браузере и сохраним в твоём аккаунте. Текущие решения останутся на месте.</p>
+        <a id="offer-help" href="/profile#recover" hidden>Перенести из файла прогресса</a>
+      </div>
+      <div class="offer-actions">
+        <button id="offer-transfer" class="primary" type="button">Перенести черновики</button>
+        <button id="offer-later" class="ghost-btn" type="button">Не сейчас</button>
+      </div>
+    </section>
     <details id="progress-card" class="progress-card panel hidden" aria-live="polite">
       <summary><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#target"/></svg> Мой прогресс <span id="progress-summary" class="muted"></span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#down"/></svg></summary>
       <div class="progress-title">
@@ -276,8 +287,9 @@
   <script src="/vendor/codemirror/addon/fold/foldgutter.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/indent-fold.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-  <script src="/static/student-auth.js?v=20261227sync"></script>
-  <script src="/static/account-drafts.js?v=20261227sync"></script>
+  <script src="/static/student-auth.js?v=20261227transfer"></script>
+  <script src="/static/account-drafts.js?v=20261227transfer"></script>
+  <script src="/static/drafts.js?v=20261227transfer"></script>
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/vendor/lezer-python/parser.min.js"></script>
@@ -287,6 +299,6 @@
   <script src="/static/statement.js?v=20261226trial"></script>
   <script src="/static/practice.js?v=20261226trial"></script>
   <script src="/static/catalog.js?v=20261226trial"></script>
-  <script src="/static/app.js?v=20261227sync"></script>
+  <script src="/static/app.js?v=20261227transfer"></script>
 </body>
 </html>

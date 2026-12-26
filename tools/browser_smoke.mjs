@@ -1575,6 +1575,91 @@ async function checkAccountDrafts(send) {
   console.log("ok  account drafts on desktop and phone, offline conflict, old drafts, sandbox, reset and both sign-outs");
 }
 
+async function checkQuickRecovery(send) {
+  const site = await startServer("drafts");
+  const legacy = site.replace("127.0.0.1", "localhost");
+  const desktop = await send("Target.createBrowserContext");
+  const mobile = await send("Target.createBrowserContext");
+  const page = await openTab(send, desktop.browserContextId);
+  const phone = await openTab(send, mobile.browserContextId);
+  await phone.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
+  const signIn = async (tab, create = false) => {
+    await tab.visit(site + "/#sum-two");
+    await tab.until("currentProblem && !studentId");
+    await tab.js(`
+      document.getElementById("account-open").click();
+      if (${create}) document.getElementById("account-switch").click();
+      document.getElementById("student").value = "Маша";
+      document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await tab.until('currentProblem?.id === "sum-two" && studentId && !els.run.disabled');
+  };
+  const offered = 'document.getElementById("offer-transfer").offsetWidth';
+  const completed = 'fetch("/api/student/me").then(r => r.json()).then(me => me.drafts_recovered)';
+  const click = () => phone.call("Runtime.evaluate", {
+    expression: 'document.getElementById("offer-transfer").click()', userGesture: true,
+  });
+  await signIn(page, true);
+  assert(!await page.js(offered));
+  const owner = await page.js("studentId");
+  await signIn(phone);
+  await phone.until(offered);
+  assert(await phone.js("document.documentElement.scrollWidth <= innerWidth"));
+  await phone.js('document.getElementById("offer-later").click()');
+  await phone.reload();
+  await phone.until("studentId && currentProblem");
+  assert(!await phone.js(offered));
+  await phone.js('document.getElementById("account-logout").click()');
+  await phone.until("currentProblem && !studentId");
+  await signIn(phone);
+  await phone.until(offered);
+  await phone.js('window.el = id => document.getElementById(id); window.openTab = window.open; window.open = () => null; true');
+  await click();
+  assert(await phone.js('!el("offer-help").hidden && !el("offer-transfer").disabled'));
+  await phone.js("window.open = window.openTab; true");
+  await click();
+  await phone.until('el("offer-message").textContent.includes("Здесь нет")');
+  assert.equal(await phone.js(completed), false);
+
+  const old = await openTab(send, mobile.browserContextId);
+  await old.visit(legacy + "/static/draft-transfer.html");
+  const sample = {
+    ["student:" + owner + ":practice:draft:sum-two"]: "print(717)",
+    ["student:" + owner + ":playground"]: "print(811)",
+    ["student:" + "a".repeat(32) + ":practice:draft:sum-two"]: "private",
+    ["student:" + owner + ":practice:result:sum-two"]: "ignore",
+  };
+  await old.js("Object.assign(localStorage, " + JSON.stringify(sample) + "); true");
+  await phone.call("Page.bringToFront");
+  await phone.js(`
+    window.network = fetch;
+    window.fetch = (url, opts) => url === "/api/student/drafts/recover" ? Promise.reject(Error("offline")) : network(url,opts);
+    true
+  `);
+  await click();
+  await phone.until('el("offer-message").textContent.includes("Не удалось подтвердить перенос")');
+  assert.equal(await phone.js(completed), false);
+  await phone.js("window.fetch = network; true");
+  await click();
+  await phone.until('el("offer-transfer").hidden && editor.getValue() === "print(717)"');
+  assert(await phone.js('el("offer-title").textContent.includes("сохранены в аккаунте")'));
+  assert(await phone.js("document.documentElement.scrollWidth <= innerWidth"));
+  assert.equal(await phone.js(completed), true);
+  assert.deepEqual(await old.js("({...localStorage})"), sample);
+  assert.deepEqual(await phone.js('fetch("/api/student/drafts").then(r => r.json()).then(d => d.drafts.map(i => i.code).sort())'),
+    ["print(717)", "print(811)"]);
+  await page.call("Page.bringToFront");
+  await page.js('document.getElementById("account-logout").click()');
+  await page.until("currentProblem && !studentId");
+  await signIn(page);
+  await page.until('editor.getValue() === "print(717)"');
+  assert(!await page.js(offered));
+  await send("Target.disposeBrowserContext", mobile);
+  await send("Target.disposeBrowserContext", desktop);
+  console.log("ok  one click after login, blocked popup, empty and offline retry, saved once across devices");
+}
+
 async function checkDraftTransfer(send) {
   const site = await startServer("drafts");
   const legacy = site.replace("127.0.0.1", "localhost");
@@ -1653,10 +1738,12 @@ async function checkDraftTransfer(send) {
   await page.until('!el("recover-save").hidden');
   await click(page, "recover-save");
   await page.until('el("recover-status").textContent.includes("Уже были — 1")');
-  assert.deepEqual(await page.js("({...localStorage})"), disk);
+  const onlyDrafts = data => Object.entries(data).filter(([key]) => key.startsWith(prefix)).sort();
+  assert.deepEqual(onlyDrafts(await page.js("({...localStorage})")), onlyDrafts(disk));
   assert(await page.js("document.documentElement.scrollWidth <= innerWidth"));
   await page.visit(site + "/#sum-1-n");
   await page.until('currentProblem && editor.getValue() === "print(582)"');
+  assert(await page.js('document.getElementById("draft-offer").hidden'));
   await send("Target.disposeBrowserContext", { browserContextId });
   console.log("ok  separate legacy origin and progress file recover only personal drafts, keeping newer edits");
 }
@@ -3362,6 +3449,7 @@ async function checkAssessments() {
   await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkStudentProfile(send);
+  await checkQuickRecovery(send);
   await checkDraftTransfer(send);
   await checkAccountDrafts(send);
   await checkTeacherStatements(send);

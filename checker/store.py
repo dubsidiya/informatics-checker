@@ -119,6 +119,12 @@ def init_store() -> None:
                     PRIMARY KEY (student_id, slot, copy)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS draft_recoveries (
+                    student_id TEXT PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE,
+                    completed_at REAL NOT NULL
+                )
+            """)
         _DISCUSSIONS = DiscussionIndex()
         _READY_FOR = marker
 
@@ -1606,7 +1612,8 @@ def get_student_session(token: str) -> dict[str, Any] | None:
         conn = _connect()
         row = conn.execute(
             """
-            SELECT s.id, s.student_id, s.csrf_hash, s.expires_at, s.revoked_at, st.display_name
+            SELECT s.id, s.student_id, s.csrf_hash, s.expires_at, s.revoked_at, st.display_name,
+                   EXISTS (SELECT 1 FROM draft_recoveries d WHERE d.student_id=s.student_id) AS recovered
             FROM student_sessions s
             JOIN students st ON st.id = s.student_id
             WHERE s.token_hash = ?
@@ -1620,6 +1627,7 @@ def get_student_session(token: str) -> dict[str, Any] | None:
         "student_id": row["student_id"],
         "student": row["display_name"],
         "csrf_hash": row["csrf_hash"],
+        "drafts_recovered": bool(row["recovered"]),
     }
 
 

@@ -1,13 +1,15 @@
 // The HTTP page has no opener and never receives credentials or a name.
-// A short-lived HTTPS relay connects it to the initiating profile tab.
+// The signed-in page initiates contact directly, or via the manual profile relay.
 // No drafts, account identifiers or session tokens go in URLs or requests.
 (() => {
   const secure = "https://77.90.25.82";
   const legacy = "http://77.90.25.82";
   const path = "/static/draft-transfer.html";
-  const match = /^#(receive-)?([a-f0-9]{32})$/.exec(location.hash);
+  const match = /^#(receive-|quick-)?([a-f0-9]{32})$/.exec(location.hash);
   if (!match || location.pathname !== path || window.top !== window) return;
-  const [, receive, id] = match;
+  const [, mode, id] = match;
+  const receive = mode === "receive-";
+  const quick = mode === "quick-";
   const message = document.getElementById("message");
   const button = document.getElementById("action");
   const completed = "Вернись в «Мой кабинет» и проверь результат поиска. Эту вкладку можно закрыть.";
@@ -19,22 +21,25 @@
     button.textContent = "Скопировать адрес";
     button.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(legacy + path + "#" + id);
+        await navigator.clipboard.writeText(legacy + path + location.hash);
         button.textContent = "Адрес скопирован";
       } catch {
         message.textContent = "Копирование недоступно. Вернись в кабинет и выбери файл прогресса.";
       }
     };
   } else if (location.origin === legacy && !receive && !window.opener) {
-    let relay;
-    message.textContent = "Найди черновики своего аккаунта в этом браузере. Старые записи останутся на месте.";
-    button.hidden = false;
+    let relay, sent = false;
+    message.textContent = quick ? "Ищу черновики в этом браузере. Вкладка закроется сама."
+      : "Найди черновики своего аккаунта в этом браузере. Старые записи останутся на месте.";
+    button.hidden = quick;
     button.onclick = () => {
       relay = window.open(secure + path + "#receive-" + id, "_blank");
       if (!relay) message.textContent = "Новая вкладка не открылась. Вернись в кабинет и выбери файл прогресса.";
     };
     window.addEventListener("message", event => {
-      if (!relay || event.source !== relay || event.origin !== secure || event.data?.id !== id) return;
+      if (event.origin !== secure || !event.source || event.data?.id !== id) return;
+      if (quick && !relay) relay = event.source;
+      if (event.source !== relay) return;
       if (event.data.done) {
         relay = null;
         message.textContent = completed;
@@ -43,7 +48,8 @@
         return;
       }
       const selector = event.data.selector;
-      if (typeof selector !== "string" || !/^[0-9a-f]{16}$/.test(selector)) return;
+      if ((quick && sent) || typeof selector !== "string" || !/^[0-9a-f]{16}$/.test(selector)) return;
+      sent = true;
       try {
         const drafts = [];
         let owner;

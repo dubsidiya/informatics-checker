@@ -209,6 +209,7 @@ window.accountDrafts = (() => {
       if (stopped || reads.get(key) !== request || (key && (jobs.has(key) || revision(key) !== before))) return;
       if (data.student_id !== owner || !Array.isArray(data.drafts) ||
           data.drafts.some(item => !isDraft(item) || (key && prefix + item.key !== key))) throw Error("read");
+      if (data.drafts_recovered) window.dispatchEvent(new Event("draftsrecovered"));
       for (const item of data.drafts) {
         const name = marker(prefix + item.key);
         if (key || (known.get(name) ?? null) === disk(name)) merge(item);

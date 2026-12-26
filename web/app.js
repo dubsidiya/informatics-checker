@@ -1035,6 +1035,7 @@ async function boot() {
     studentCsrf = (window.studentAccount && window.studentAccount.csrf()) || studentCsrf || readCookie("student_csrf");
     applyProgress(me.progress || {});
     applyExam(me.exam);
+    offerDraftRecovery(me, aliases);
   }
   markNameState();
   renderOnboard();

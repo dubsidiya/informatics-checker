@@ -755,6 +755,57 @@ class ApiTests(unittest.TestCase):
         for cookie in sessions[1:]:
             self.assertEqual(self._request("GET", path + "?key=" + key, cookie=cookie)[2]["drafts"], [reset])
 
+    def test_account_drafts_recovery_is_atomic_private_and_persistent(self):
+        path = "/api/student/drafts"
+        name = "Код до перехода"
+        cookie, csrf = self._student(name)
+        other, other_csrf = self._student("Другая ученица")
+
+        def me(device):
+            return self._request("GET", "/api/student/me", cookie=device)[2]
+
+        sid = me(cookie)["student_id"]
+        rows = [{"key": "playground", "code": "print(2)"},
+                {"key": "practice:draft:sum-two", "code": "отличается"},
+                {"key": "exam:315:draft:sum-two", "code": "print(3)"},
+                {"key": "practice:draft:sum-1-n", "code": "print(4)", "copy_only": True}]
+
+        def recover(drafts=rows, device=cookie, token=csrf):
+            return self._request("POST", path + "/recover", {"student_id": sid, "drafts": drafts},
+                                 cookie=device, csrf=token)
+
+        self.assertEqual(recover(device="", token="")[0], 401)
+        self.assertEqual(recover(token="")[0], 403)
+        self.assertEqual(recover(device=other, token=other_csrf)[0], 403)
+        for bad in ([], [rows[0], rows[0]], [{"key": "playground", "code": " "}],
+                    [{"key": "practice:result:sum-two", "code": "pass"}],
+                    [{"key": "recovered:2:playground", "code": "pass"}]):
+            self.assertEqual(recover(bad)[0], 400)
+        with patch("checker.drafts.MAX_TOTAL_BYTES", 10):
+            self.assertEqual(recover()[0], 413)
+        self.assertFalse(me(cookie)["drafts_recovered"])
+        self.assertEqual(self._request("GET", path, cookie=cookie)[2]["drafts"], [])
+
+        # A previous reset stays in force even if the submitting device has no local copy.
+        reset = {"student_id": sid, "key": rows[1]["key"], "code": None, "revision": ""}
+        self.assertEqual(self._request("POST", path, reset, cookie=cookie, csrf=csrf)[0], 200)
+        status, _, receipt = recover()
+        self.assertEqual(status, 200)
+        self.assertEqual(receipt, {"student_id": sid, "added": 1, "copies": 3, "same": 0, "drafts_recovered": True})
+        phone, phone_csrf = self._student(name)
+        self.assertTrue(me(phone)["drafts_recovered"])
+        self.assertFalse(me(other)["drafts_recovered"])
+        self.assertEqual(recover(device=phone, token=phone_csrf)[2]["same"], 4)
+        result = self._request("GET", path, cookie=phone)[2]
+        self.assertTrue(result["drafts_recovered"])
+        self.assertEqual({r["key"]: r["code"] for r in result["drafts"]}, {
+            "playground": "print(2)", "practice:draft:sum-two": None,
+            "recovered:1:practice:draft:sum-two": "отличается",
+            "recovered:1:exam:315:draft:sum-two": "print(3)",
+            "recovered:1:practice:draft:sum-1-n": "print(4)",
+        })
+        self.assertEqual(self._request("GET", path, cookie=other)[2]["drafts"], [])
+
     def test_account_drafts_privacy_size_and_assessment_boundary(self):
         from checker.store import start_exam, update_exam, save_control_sitting
         from checker.problems import get_problem
@@ -771,6 +822,10 @@ class ApiTests(unittest.TestCase):
         def write(**kwargs):
             return self._request("POST", path, {**data, **kwargs}, cookie=cookie, csrf=csrf)[0]
 
+        def recover():
+            return self._request("POST", path + "/recover", {"student_id": sid, "drafts": [data]},
+                                 cookie=cookie, csrf=csrf)[0]
+
         self.assertEqual(self._request("GET", path)[0], 401)
         self.assertEqual(self._request("POST", path, data, cookie=cookie)[0], 403)
         self.assertEqual(self._request("POST", path, data, cookie=other, csrf=other_csrf)[0], 403)
@@ -786,6 +841,7 @@ class ApiTests(unittest.TestCase):
         try:
             set_practice_open(False)
             self.assertEqual(write(), 403)
+            self.assertEqual(recover(), 403)
             self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
         finally:
             set_practice_open(True)
@@ -793,6 +849,7 @@ class ApiTests(unittest.TestCase):
         key = f"exam:{exam['id']}:draft:" + exam["problem_ids"][0]
         self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
         self.assertEqual(write(), 403)
+        self.assertEqual(recover(), 403)
         self.assertEqual(write(key=f"exam:{exam['id'] + 1}:draft:sum-two"), 403)
         self.assertEqual(write(key=key), 200)
         self.assertEqual(len(self._request("GET", path + "?key=" + key, cookie=cookie)[2]["drafts"]), 1)
@@ -803,6 +860,8 @@ class ApiTests(unittest.TestCase):
         save_control_sitting(sid, "my-paper", time.time(), time.time() + 600, bank={}, files={})
         self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
         self.assertEqual(write(), 403)
+        self.assertEqual(recover(), 403)
+        self.assertFalse(self._request("GET", "/api/student/me", cookie=cookie)[2]["drafts_recovered"])
 
     def test_personal_history_only_returns_own_programs(self):
         from checker.access import set_practice_open

@@ -248,6 +248,7 @@
         ok: true,
         student: data.student,
         student_id: data.student_id,
+        drafts_recovered: data.drafts_recovered === true,
         csrf: readCookie("student_csrf"),
         progress: data.progress || {},
         exam: data.exam || null,
@@ -315,6 +316,9 @@
         resetPage();
         return;
       }
+      const later = "draft-recovery-later:" + data.student_id;
+      if (path === "/api/student/register") sessionCache.setItem(later, "1");
+      else sessionCache.removeItem(later);
       if (channel) channel.postMessage("login");
       else localCache.setItem("checker-student-login", Date.now());
       if (name.replace(/\s+/g, " ").toLowerCase() === data.student.toLowerCase()) {

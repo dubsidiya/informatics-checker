@@ -1321,6 +1321,22 @@ summary { cursor: pointer; }
 .account-panel .name-field input, .login-form input { width: 100%; min-width: 0; min-height: 44px; padding: 9px 13px; }
 #account-switch { border: none; background: transparent; color: var(--info); padding: 4px; }
 #account-error, #login-error { margin: 16px 0 0; font-size: 14px; }
+.draft-offer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+  margin-bottom: var(--space); padding: 16px 20px;
+  background: var(--info-bg); border-left: 4px solid var(--info);
+}
+.draft-offer > div:first-child { flex: 1 1 420px; }
+.draft-offer h2 { font-size: 17px; }
+.draft-offer p { margin: 4px 0 0; font-size: 14px; }
+.draft-offer a { display: inline-block; margin-top: 6px; color: var(--info); }
+.offer-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.offer-actions button { min-height: 44px; }
+@media (max-width: 480px) {
+  .draft-offer { padding: 14px; }
+  .offer-actions { width: 100%; }
+  .offer-actions button { flex: auto; padding-inline: 8px; }
+}
 .progress-card { background: var(--card); margin-bottom: var(--space); padding: 12px 20px; }
 .progress-card summary, .progress-title, .progress-recommendations {
   display: flex; gap: 12px; align-items: center;

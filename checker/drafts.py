@@ -6,7 +6,7 @@ import re
 import secrets
 import time
 
-from checker.problems import get_problem
+from checker.problems import canonical_id, get_problem
 from checker.store import _LOCK, _connect, init_store
 
 MAX_CODE_BYTES = 192_000
@@ -69,6 +69,81 @@ def read_drafts(session: dict, key: str | None) -> list[dict]:
             # in the profile and cannot supply a draft to another sitting.
             rows = conn.execute("SELECT * FROM student_drafts WHERE student_id=? ORDER BY updated DESC", (owner,))
         return [_item(row) for row in rows]
+
+
+def recover_drafts(session: dict, payload: dict) -> dict:
+    """Insert a whole legacy batch and its receipt together. Never update an existing draft."""
+    owner = session["student_id"]
+    if not isinstance(payload, dict) or payload.get("student_id") != owner:
+        raise PermissionError
+    drafts = payload.get("drafts")
+    if not isinstance(drafts, list) or not drafts:
+        raise ValueError("drafts")
+    if len(drafts) > MAX_ROWS:
+        raise DraftLimit
+    batch = []
+    seen = set()
+    for item in drafts:
+        if not isinstance(item, dict):
+            raise ValueError("draft")
+        key, code = item.get("key"), item.get("code")
+        match = _KEY.fullmatch(key) if isinstance(key, str) else None
+        if not match or match[1] or key in seen:
+            raise ValueError("key")
+        seen.add(key)
+        copy_only = item.get("copy_only", False)
+        if not isinstance(copy_only, bool) or not isinstance(code, str) or not code.strip():
+            raise ValueError("code")
+        size = len(code.encode("utf-8"))
+        if size > MAX_CODE_BYTES:
+            raise DraftLimit
+        # Old exams and retired tasks are viewable in the profile only.
+        if match[3]:
+            copy_only = True
+        elif match[4]:
+            try:
+                get_problem(match[4])
+            except KeyError:
+                copy_only = True
+            else:
+                key = "practice:draft:" + canonical_id(match[4])
+        batch.append((key, code, size, copy_only))
+
+    init_store()
+    with _LOCK, _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _access(conn, session, None)
+        versions = {}
+        last_copy = {}
+        count = total = added = copies = same = 0
+        for row in conn.execute("SELECT slot, copy, code, size FROM student_drafts WHERE student_id=?", (owner,)):
+            slot = row["slot"]
+            versions.setdefault(slot, set()).add(row["code"])
+            last_copy[slot] = max(last_copy.get(slot, 0), row["copy"])
+            count += 1
+            total += row["size"]
+        now = time.time()
+        for slot, code, size, copy_only in batch:
+            existing = versions.setdefault(slot, set())
+            if code in existing:
+                same += 1
+                continue
+            # A cleared editor (NULL) is also an intentional current version.
+            copy = last_copy.get(slot, 0) + 1 if existing or copy_only else 0
+            if count >= MAX_ROWS or total + size > MAX_TOTAL_BYTES or copy > 999999:
+                raise DraftLimit
+            conn.execute("""INSERT INTO student_drafts(student_id, slot, copy, revision, code, size, updated)
+                         VALUES (?,?,?,?,?,?,?)""", (owner, slot, copy, secrets.token_hex(12), code, size, now))
+            existing.add(code)
+            last_copy[slot] = copy
+            count += 1
+            total += size
+            if copy:
+                copies += 1
+            else:
+                added += 1
+        conn.execute("INSERT OR IGNORE INTO draft_recoveries(student_id, completed_at) VALUES (?,?)", (owner, now))
+    return {"drafts_recovered": True, "added": added, "copies": copies, "same": same}
 
 
 def save_draft(session: dict, payload: dict) -> tuple[dict, int]:
