@@ -562,9 +562,6 @@ def analyze(source: str) -> Program:
     )
     program.prints_index = bool(re.search(r"enumerate\(|\.index\(|\.find\(", src))
     program.uses_count = bool(re.search(r"\.count\(|collections\.Counter|Counter\(", src))
-    for match in re.finditer(r"['\"]([А-ЯЁA-Z0-9])['\"]\s+not\s+in\s+([A-Za-z_]\w*)", src):
-        if match.group(1).isupper() or match.group(1).isdigit():
-            program.excluded.append(ord(match.group(1)))
     program.word_filters_text = " ".join(
         match.group(0) for match in re.finditer(r"\[[^\]\n]*\]", src) if "for" in match.group(0)
     )

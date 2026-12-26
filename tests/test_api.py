@@ -138,6 +138,28 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertIn("аккаунт", data["detail"].lower())
 
+    def test_ege8_single_character_filter_reaches_review(self):
+        cookie, csrf = self._student("Letter filter")
+        code = (
+            "from itertools import product\n"
+            "n = 0\n"
+            "for word in product('ABCD', repeat=3):\n"
+            "    s = ''.join(word)\n"
+            "    if 'BC' not in s and ('A' not in s or 'AD' in s or 'DA' in s):\n"
+            "        n += 1\n"
+            "print(n)"
+        )
+        with patch("app.ans_review.queue_attempt") as queue:
+            status, _, reply = self._request(
+                "POST", "/api/check", {"problem_id": "ege8-32", "code": code},
+                cookie=cookie, csrf=csrf,
+            )
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["status"], "fail")
+        queue.assert_called_once()
+        attempt_id, _, problem, queued_code, _, _ = queue.call_args.args
+        self.assertEqual((attempt_id, problem.id, queued_code), (reply["attempt_id"], "ege8-32", code))
+
     def test_check_retry_reuses_one_attempt_and_one_review_even_after_reopening_db(self):
         cookie, csrf = self._student("Check retry")
         body = {"problem_id": "sum-two", "code": "print(99)", "submission_id": "ab" * 16}
