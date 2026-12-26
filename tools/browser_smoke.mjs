@@ -1866,6 +1866,34 @@ async function checkMentorOutput(send) {
   assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review .muted")'));
   assert(!(await pupil.js(review)).includes("Ответ должен быть"));
   console.log("ok  specific IP tip appears before the filtered review and is replaced on delivery");
+
+  await pupil.js('openProblem("ege8-32", true)');
+  await pupil.until('currentProblem?.id === "ege8-32" && !els.run.disabled');
+  const holdReview = `
+    window.baseFetch = window.fetch;
+    window.fetch = async (url, opts) => {
+      if (String(url).startsWith("/api/ans/review?")) await new Promise(resolve => window.resumeReview = resolve);
+      return baseFetch(url, opts);
+    };`;
+  await pupil.js(holdReview);
+  await pupil.js('editor.setValue("print(0)"); els.run.click()');
+  await pupil.until('typeof resumeReview === "function"');
+  const quick = await pupil.js(review);
+  assert(quick.includes("ADA и AAD") && quick.includes("BCD и CBD"));
+  const attempt = await pupil.js("lastCheck.attempt_id");
+  await pupil.call("Page.enable");
+  const hook = await pupil.call("Page.addScriptToEvaluateOnNewDocument", { source: holdReview });
+  await pupil.reload();
+  await pupil.until('typeof resumeReview === "function" && !tutorReviewReady');
+  assert.equal(await pupil.js(review), quick);
+  assert.equal(await pupil.js("lastCheck.attempt_id"), attempt);
+  await pupil.call("Page.removeScriptToEvaluateOnNewDocument", hook);
+  await pupil.js("window.fetch = baseFetch; resumeReview()");
+  await pupil.until("tutorReviewReady");
+  assert.notEqual(await pupil.js(review), quick);
+  await pupil.js('editor.setValue("print(1)")');
+  await pupil.until('!document.querySelector(".ans-review") && !tutorReviewReady');
+  console.log("ok  EGE hint survives refresh, gives way to the review and clears on editing");
 }
 
 async function checkCompactResults(send) {

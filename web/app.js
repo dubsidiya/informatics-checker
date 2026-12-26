@@ -1253,7 +1253,7 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     loadIdeaSteps(id);
     refreshTutorChrome();
     if (assistAllowed() && lastCheck?.attempt_id && lastCheck.status !== "ok") {
-      watchAnsReview(lastCheck.attempt_id, id);
+      watchAnsReview(lastCheck.attempt_id, id, lastCheck.check_tip);
     }
   } catch {
     if (gen !== openGen) return;
