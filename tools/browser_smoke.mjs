@@ -220,8 +220,8 @@ async function checkFullscreenTask(page, control = false) {
     if (fold) fold.open = false;
     document.querySelector("[data-action=expand]").click();
   `);
-  for (const width of [1280, 360]) {
-    await page.call("Emulation.setDeviceMetricsOverride", { width, height: 740, deviceScaleFactor: 1, mobile: width === 360 });
+  for (const [width, height] of [[1280, 740], [568, 320], [360, 740]]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
     assert(await page.js(`(() => {
       const rect = node => node.getBoundingClientRect();
       const task = rect(taskPanel);
@@ -232,7 +232,7 @@ async function checkFullscreenTask(page, control = false) {
         text.height > 0 && text.top < task.bottom && code.height >= 130 && run.bottom <= innerHeight &&
         (innerWidth === 360 ? task.bottom <= code.top && task.width === innerWidth
                             : task.right <= code.left && task.height === innerHeight);
-    })()`), `Task and editor must be visible together at ${width}px`);
+    })()`), `Task and editor must be visible together at ${width}×${height}`);
   }
   if (control) {
     assert(await page.js('!!document.querySelector(".ide-console #clock") && !!taskPanel.querySelector("input[name]")'));
