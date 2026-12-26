@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 
 
 def russian_traceback(stderr: str) -> str:
@@ -43,7 +45,8 @@ from checker.models import SyntaxIssue
 RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"expected ':'"), "После if, for, while, def или else нужно поставить двоеточие."),
     (re.compile(r"expected 'except'"), "После try должен быть блок except или finally."),
-    (re.compile(r"unmatched|never closed|was never closed", re.I), "Скобка не закрыта. Посчитай открывающие и закрывающие скобки."),
+    (re.compile(r"unmatched", re.I), "Для закрывающей скобки нет пары. Проверь, где должна стоять открывающая скобка."),
+    (re.compile(r"never closed", re.I), "Скобка не закрыта. Посчитай открывающие и закрывающие скобки."),
     (re.compile(r"unindent|expected an indented block", re.I), "После двоеточия нужна новая строка с отступом (обычно 4 пробела)."),
     (re.compile(r"unexpected indent", re.I), "Лишний отступ. Выровняй строку как соседние команды этого блока."),
     (re.compile(r"unexpected EOF|unexpected end of file", re.I), "Программа оборвалась: не закрыта скобка, кавычка или блок."),
@@ -57,6 +60,22 @@ RULES: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+def _missing_method_dot(line: str, offset: int) -> str:
+    # Python can highlight either the name or the entire expression in print().
+    previous = None
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(line).readline)
+        for token in tokens:
+            if (previous and previous.type == tokenize.STRING and token.type == tokenize.NAME
+                    and token.string in {"join", "split"} and offset - 1 in (previous.start[1], token.start[1])
+                    and line[token.end[1]:].lstrip().startswith("(")):
+                return token.string
+            previous = token
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return ""
+
+
 def explain_syntax(source: str) -> SyntaxIssue | None:
     try:
         ast.parse(source)
@@ -64,14 +83,18 @@ def explain_syntax(source: str) -> SyntaxIssue | None:
         raw = exc.msg or "Неверный синтаксис"
         explanation = _translate(raw)
         snippet = _snippet(source, exc.lineno, exc.offset)
-        if exc.text:
-            code = re.sub(r"\s*#.*$", "", exc.text).rstrip()
-            if re.search(r"\.\s*(?:join|split)\s*\(", code):
-                pass  # the call already has its dot
-            elif re.search(r"['\"]\s*(?:join|split)\s*\(", code):
-                explanation = "Пропущена точка перед join: нужно ''.join(x), а не ''join(x)."
-        if exc.text and "=" in exc.text and re.search(r"\bif\b.*=[^=]", exc.text):
-            explanation = "В условии if нужно сравнение ==, а не присваивание =."
+        if exc.text and exc.offset and exc.offset > 0 and raw.startswith("invalid syntax"):
+            # Only refine the token Python flagged. A comparison, keyword
+            # argument or '=' inside a string must not mask a missing colon.
+            left, right = exc.text[:exc.offset - 1], exc.text[exc.offset - 1:]
+            method = _missing_method_dot(exc.text, exc.offset)
+            if method:
+                explanation = f"Перед {method} пропущена точка. Она связывает метод со строкой."
+            elif re.match(r"\s*(?:if|elif)\b", exc.text) and (
+                "instead of '='" in raw or (right.startswith("=") and not right.startswith("==")
+                                             and not left.endswith(("=", "!", "<", ">", ":")))
+            ):
+                explanation = "В условии для проверки равенства используй двойной знак ==."
         return SyntaxIssue(
             line=exc.lineno,
             column=exc.offset,

@@ -1011,6 +1011,26 @@ class TutorLiveAnsTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(result, {"state": "done", "review": problem.guide.start})
 
+    def test_quick_tip_and_ans_get_the_same_specific_syntax_diagnosis(self):
+        cookie, csrf = self._student("Quick diagnosis")
+        cases = [
+            ("if x == 3", "двоеточие"),
+            ("if x != 3", "двоеточие"),
+            ("if f(key='x=y')", "двоеточие"),
+            ("if x = 3: pass", "=="),
+            ("print('a b'split())", "перед split"),
+            ("print(''join(words))", "перед join"),
+            ("print(3))", "закрывающей"),
+        ]
+        for i, (code, expected) in enumerate(cases, 1):
+            with self.subTest(code=code):
+                status, _, result = self._request("POST", "/api/check", {"problem_id": "sum-two", "code": code},
+                                                   cookie=cookie, csrf=csrf)
+                self.assertEqual(status, 200)
+                self._wait_hooks(i)
+                self.assertIn(expected, result["check_tip"].lower())
+                self.assertEqual(result["check_tip"], self.hooks[-1]["body"]["checker_explanation"]["why"])
+
     def test_waiting_question_rechecks_session_and_exam_before_delivery(self):
         for action in ("allow", "logout", "exam"):
             with self.subTest(action=action):
