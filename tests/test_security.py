@@ -452,6 +452,45 @@ class RunnerContractTests(unittest.TestCase):
         os.environ.pop("JUDGE0_URL", None)
         os.environ.pop("JUDGE0_AUTH_TOKEN", None)
 
+    def test_judge0_file_submission_runs_with_the_same_inputs_as_local_python(self):
+        import base64
+        import subprocess
+        import sys
+        import zipfile
+
+        from checker.problems import get_problem
+        from checker.sandbox import run_student
+
+        # Execute the actual payload locally. Checking the HTTP envelope alone
+        # misses failures while rendering the launcher or resolving file names.
+        runner = Judge0Runner(opener=MagicMock())
+        files = get_problem("ege3-160").data_files
+        source = (
+            "for path in ['Товар.csv', r'C:\\ЕГЭ\\Магазин.csv', '/tmp/ЕГЭ/Движение_товаров.csv']:\n"
+            "    print(open(path).readline().split(';')[0])\n"
+        )
+        expected = ["Артикул", "ID магазина", "ID операции"]
+        request = ExecutionRequest(source, "", 3.0, tuple(files))
+        payload = runner._submission(request)
+        self.assertNotIn("expected_output", payload)
+        self.assertFalse(payload["enable_network"])
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(payload["additional_files"]))) as archive:
+                self.assertCountEqual(archive.namelist(), ["student.py", *(Path(f).name for f in files)])
+                self.assertTrue(all(f.compress_type == zipfile.ZIP_DEFLATED for f in archive.infolist()))
+                for name in archive.namelist():
+                    (folder / name).write_bytes(archive.read(name))
+            (folder / "main.py").write_bytes(base64.b64decode(payload["source_code"]))
+            result = subprocess.run(
+                [sys.executable, "-IB", "main.py"], cwd=folder, capture_output=True, timeout=5
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.decode("utf-8").splitlines(), expected)
+        local = run_student(source, "", timeout=3.0, files=files)
+        self.assertEqual(local.returncode, 0, local.stderr)
+        self.assertEqual(local.stdout.splitlines(), expected)
+
     def test_private_judge0_language_ready(self):
         url = os.environ.get("JUDGE0_INTEGRATION_URL")
         token = os.environ.get("JUDGE0_INTEGRATION_TOKEN")

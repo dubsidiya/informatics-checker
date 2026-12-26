@@ -14,8 +14,8 @@ from pathlib import Path
 
 from checker.runner import normalize_stdin
 from checker.safety import find_forbidden
-from checker.sandbox import (LAUNCHER_PRELUDE, LIMITED_ENV, LIMIT_WRAPPER,
-                             _kill_group, _prepare_files, _safe_upload_name)
+from checker.sandbox import (LIMITED_ENV, LIMIT_WRAPPER, _kill_group,
+                             _prepare_files, _safe_upload_name, launcher_source)
 from checker.syntax import explain_syntax
 
 _CHILD = Path(__file__).with_name("debug_child.py").read_text(encoding="utf-8")
@@ -77,7 +77,7 @@ class _Session:
             allowed.append(filename)
         (root / "student.py").write_text(source + "\n", encoding="utf-8")
         (root / "_limits.py").write_text(LIMIT_WRAPPER, encoding="utf-8")
-        launcher = LAUNCHER_PRELUDE.replace("__ALLOWED__", repr(allowed or ["student.py"]))
+        launcher = launcher_source(allowed, debug=True)
         (root / "_launcher.py").write_text(_CHILD + "\n" + launcher + "\nDebugger().run()\n", encoding="utf-8")
         self.proc = subprocess.Popen(
             [sys.executable, "-I", "_limits.py", "20", "128", "_launcher.py"],

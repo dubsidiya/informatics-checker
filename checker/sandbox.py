@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,7 +96,14 @@ def _resolve(file):
     name = file if isinstance(file, (str, bytes)) else getattr(file, "name", None)
     if isinstance(name, bytes):
         name = name.decode("utf-8", "replace")
-    return name if isinstance(name, str) and name in ALLOWED else ALLOWED[0]
+    if isinstance(name, str):
+        # A pasted Windows or POSIX path can refer to any of several tables.
+        # Only pass a prepared attachment name to open(), never the given path.
+        leaf = name.replace("\\\\", "/").rsplit("/", 1)[-1]
+        for allowed in ALLOWED:
+            if leaf == allowed:
+                return allowed
+    return ALLOWED[0]
 
 
 def _real(file, *args, **kwargs):
@@ -165,6 +172,14 @@ import importlib
 LAUNCHER = LAUNCHER_PRELUDE + """
 runpy.run_path("student.py", run_name="__main__")
 """
+
+
+def launcher_source(names: Iterable[str], *, debug: bool = False) -> str:
+    """Bind the same file list locally, in the debugger and in Judge0 submissions."""
+    template = LAUNCHER_PRELUDE if debug else LAUNCHER
+    # The launcher is Python source with literal braces, not a format string.
+    return template.replace("__ALLOWED__", repr(list(names) or ["student.py"]))
+
 
 LIMIT_WRAPPER = """\
 import os
@@ -418,7 +433,7 @@ def run_playground(
             (work / name).write_text(upload_text, encoding="utf-8", errors="replace")
             allowed.append(name)
         (work / "_launcher.py").write_text(
-            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            launcher_source(allowed),
             encoding="utf-8",
         )
         command = [sys.executable, str(wrapper), str(cpu_limit(timeout)), "128", str(work / "_launcher.py")]
@@ -458,7 +473,7 @@ def run_student(
         wrapper.write_text(LIMIT_WRAPPER, encoding="utf-8")
         allowed = _prepare_files(work, files or [])
         (work / "_launcher.py").write_text(
-            LAUNCHER.replace("__ALLOWED__", repr(allowed or ["student.py"])),
+            launcher_source(allowed),
             encoding="utf-8",
         )
         command = [sys.executable, "-I", "-B", str(wrapper), str(cpu_limit(timeout)), "256", str(work / "_launcher.py")]

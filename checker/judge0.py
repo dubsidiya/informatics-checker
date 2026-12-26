@@ -24,7 +24,7 @@ from checker.runner import (
     normalize_stdin,
     parse_traceback,
 )
-from checker.sandbox import DATA_ROOT, LAUNCHER, TRACER
+from checker.sandbox import DATA_ROOT, TRACER, launcher_source
 
 STATUS_IN_QUEUE = 1
 STATUS_PROCESSING = 2
@@ -105,7 +105,7 @@ class Judge0Runner:
             names = _fixture_names(item.files)
             extra["student.py"] = source.encode("utf-8")
             extra.update(names)
-            code = LAUNCHER.format(allowed=list(names))
+            code = launcher_source(names)
         archive = _zip_bytes(extra) if extra else None
         return self._base_submission(code, item.stdin, item.timeout_seconds, additional_files=archive)
 
@@ -268,11 +268,12 @@ def _decode_field(value: object) -> str:
 
 def _zip_bytes(files: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(buf, "w") as zf:
         for name, data in files.items():
             info = zipfile.ZipInfo(name)
             info.external_attr = 0o644 << 16
-            zf.writestr(info, data)
+            # Explicit ZipInfo entries default to stored, even in a deflated archive.
+            zf.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
     return buf.getvalue()
 
 

@@ -1799,6 +1799,15 @@ async function checkCompactResults(send) {
   console.log("ok  compact verdicts, syntax location, tests and unlocked solution only by request at phone width");
   await pupil.js('openProblem("ege3-160", true)');
   await pupil.until('currentProblem?.id === "ege3-160" && assistAllowed() && !els.run.disabled');
+  const tablePaths = "for path in ['Товар.csv', r'C:\\ЕГЭ\\Магазин.csv', '/tmp/ЕГЭ/Движение_товаров.csv']:\n    print(open(path).readline().split(';')[0])";
+  await pupil.js(`editor.setValue(${JSON.stringify(tablePaths)}); document.querySelector(".dbg-start").click()`);
+  await pupil.until('!document.querySelector(".dbg-continue").disabled');
+  await pupil.js('document.querySelector(".dbg-continue").click()');
+  await pupil.until('document.querySelector(".dbg-status").textContent.includes("Завершено")');
+  assert.equal(await pupil.js('document.querySelector(".dbg-terminal pre").textContent.trim()'),
+    "Артикул\nID магазина\nID операции");
+  await pupil.js('document.querySelector(".dbg-close").click()');
+  console.log("ok  debugger reads the right table for simple names and pasted Windows and POSIX paths");
   await pupil.js(`
     editor.setValue("my_draft = 47");
     els.readHelp.querySelector("summary").click();

@@ -400,6 +400,17 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(values(waiting["globals"])["last"], "'73'")
         self.assertEqual(self.command("input", value="да")["stdout"], "Ещё? да\nёж  73 да\n")
 
+    def test_table_paths_in_debugger_open_the_named_attachment(self):
+        from checker.problems import get_problem
+
+        code = "print(open(r'C:\\ЕГЭ\\Магазин.csv').readline().split(';')[0])"
+        result = self.pool.handle(
+            {"action": "start", "code": code}, "alice", files=get_problem("ege3-160").data_files
+        )
+        self.assertTrue(result["ok"], result.get("detail"))
+        self.token = result["session"]
+        self.assertEqual(self.command("continue")["stdout"], "ID магазина\n")
+
     def test_upload_and_no_host_paths(self):
         self.start("print(open('x.txt').read())", filename="../../_launcher.py", file="ok")
         self.assertEqual(self.command("continue")["stdout"], "ok\n")
