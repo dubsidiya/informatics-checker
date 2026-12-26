@@ -20,6 +20,11 @@ def main() -> None:
     icons = {node.get("id") for node in ElementTree.parse(WEB / "icons.svg").iter()}
     for path in WEB.glob("*.html"):
         html = path.read_text(encoding="utf-8")
+        for asset in re.findall(r'(?:src|href)="/(static|vendor)/([^"?#]+)', html):
+            folder, relative = asset
+            directory = WEB if folder == "static" else WEB / "vendor"
+            if not (directory / relative).is_file():
+                errors.append(f"{path.name}: missing {relative}")
         ids = Counter(re.findall(r'\sid="([^"]+)"', html))
         for name, count in ids.items():
             if count > 1:
@@ -33,6 +38,10 @@ def main() -> None:
                 errors.append(f"{path.name}: missing icon {icon}")
     if "cdnjs.cloudflare.com" in index or "cdnjs.cloudflare.com" in teacher:
         errors.append("CDN leftover in HTML")
+    scripts = re.findall(r'<script src="/static/([^"?]+)', index)
+    for dependency in ("storage.js", "student-auth.js", "editor.js", "statement.js", "practice.js", "catalog.js"):
+        if "app.js" not in scripts or dependency not in scripts[:scripts.index("app.js")]:
+            errors.append(f"index.html: {dependency} must load before app.js")
     vendor = WEB / "vendor" / "codemirror" / "lib" / "codemirror.min.js"
     license_file = WEB / "vendor" / "codemirror" / "LICENSE"
     if not vendor.is_file():

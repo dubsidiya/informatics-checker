@@ -343,8 +343,11 @@ async function checkTrial(page, site) {
   await page.js('choose(1); editor.setValue("print(60)"); part("run").click()');
   await page.until('part("comparison").dataset.match === "false"');
   assert(await page.js('part("comparison").textContent.includes("столбец 2") && part("input").value === "-4 10"'));
+  await page.js('choose(-1)');
+  assert(await page.js('!part("input").readOnly && part("input").value === "-4 10"'));
+  await page.js('part("input").value = ""; part("input").dispatchEvent(new Event("input")); choose(0); choose(-1)');
+  assert.equal(await page.js('part("input").value'), "");
   await page.js(`
-    choose(-1);
     part("input").value = "21 18";
     part("input").dispatchEvent(new Event("input"));
     choose(0); choose(-1);
@@ -366,6 +369,7 @@ async function checkTrial(page, site) {
   await page.js('document.querySelector(".dbg-continue").click()');
   await page.until('document.querySelector(".dbg-terminal pre").textContent.trim() === "44"');
   await page.js('choose(-1); part("run").click()');
+  assert.equal(await page.js('part("input").value'), "");
   await page.until('!part("run").hidden && !part("comparison").textContent && !isNaN(parseInt(part("output").textContent))');
   assert.notEqual(await page.js('part("output").textContent.trim()'), "44");
   await page.js(`

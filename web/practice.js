@@ -9,7 +9,7 @@ function practiceConsole(cm, { allowed, denied }) {
   const shortcut = /Mac/.test(navigator.platform) ? "⌘ + Shift + Enter" : "Ctrl + Shift + Enter";
   let problem = null;
   let index = -1;
-  let custom = "";
+  let custom = null;
   const sample = () => problem?.examples[index];
   const canRun = () => !!problem && allowed();
 
@@ -57,7 +57,11 @@ function practiceConsole(cm, { allowed, denied }) {
     },
   });
   function select(next) {
-    if (index === -1) custom = stdin.value;
+    // Seed from the selected sample only once. Even an intentionally empty
+    // edit must survive a round trip through another example.
+    if (next === -1 && custom === null) {
+      custom = sample()?.file_input ? "" : sample()?.stdin ?? "";
+    }
     index = next;
     const example = sample();
     const label = cases.querySelector('[data-case="' + index + '"]');
@@ -76,7 +80,8 @@ function practiceConsole(cm, { allowed, denied }) {
     show(false);
     problem = task;
     index = -1;
-    custom = stdin.value = "";
+    custom = null;
+    stdin.value = "";
     expected.querySelector("pre").textContent = "";
     buttons.hidden = !problem;
     cases.replaceChildren();
@@ -112,6 +117,7 @@ function practiceConsole(cm, { allowed, denied }) {
   toggle.onclick = () => show(panel.hidden);
   cm.on("debugStart", () => show(false));
   cm.addKeyMap({ "Shift-Ctrl-Enter": () => run.click(), "Shift-Cmd-Enter": () => run.click() });
+  stdin.addEventListener("input", () => { if (!sample()) custom = stdin.value; });
   stdin.addEventListener("keydown", event => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
