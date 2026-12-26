@@ -115,6 +115,10 @@ def _guided_hints(
     # Hidden output is masked twice. The first mask keeps the field count,
     # while outcome.got intentionally reduces every nonempty answer to "x".
     fields = len((outcome.first.got or "").split())
+    if "ege1" in tags and problem.output_format.startswith("Два номера") and fields > 1:
+        findings.append(hint("Проверь разделитель между номерами",
+                             "В выводе несколько отдельных значений. Проверь, не добавляет ли print пробел между номерами. "
+                             "Запиши их подряд по возрастанию.", kind="format", weight=99))
     if "two_int_out" in tags and fields == 1:
         findings.append(hint("В условии два числа", problem.output_format, kind="format", weight=99))
     if "ege25" in tags and fields % 2:
