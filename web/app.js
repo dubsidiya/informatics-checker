@@ -450,6 +450,7 @@ function exportMyProgress() {
     format: "informatics-checker-progress",
     exported_at: new Date().toISOString(),
     student: name,
+    student_id: studentId,
     solved: [...solvedIds].sort(),
     attempts: Object.values(problemStats).reduce((sum, item) => sum + item.attempts, 0),
     problems: problemStats,

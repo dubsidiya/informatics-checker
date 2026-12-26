@@ -11,6 +11,13 @@
 #totals dd { grid-row: 1; margin: 0; font-size: 24px; line-height: 1.15; font-weight: 650; }
 #solved { color: var(--ok); }
 #totals dt { font-size: 13px; margin-top: 4px; color: var(--muted); }
+#recover { margin-bottom: var(--space); padding: 14px 18px; }
+#recover summary { color: var(--info); font-weight: 600; cursor: pointer; }
+#recover p { max-width: 76ch; line-height: 1.55; margin: 12px 0; }
+#recover p:last-of-type:empty { display: none; }
+#recover .muted { font-size: 14px; }
+.recover-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#recover button { min-height: 44px; white-space: normal; }
 #notice { text-align: center; padding: 48px 20px; }
 #notice p { margin: 0 auto; max-width: 44ch; line-height: 1.6; }
 #notice :is(button, a) { margin-top: 16px; text-decoration: none; }

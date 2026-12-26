@@ -29,6 +29,20 @@ def main():
         conn.close()
     print("ok  HTTP redirect")
 
+    transfer = {}
+    for extension in ("html", "css", "js"):
+        route = "/static/draft-transfer." + extension
+        conn = HTTPConnection(HOST, timeout=12)
+        try:
+            conn.request("GET", route)
+            reply = conn.getresponse()
+            require(reply.status == 200 and not reply.getheader("Set-Cookie"), f"Invalid recovery asset {route}")
+            require("connect-src 'none'" in reply.getheader("Content-Security-Policy", "")
+                    and reply.getheader("Cache-Control") == "no-store", "Missing recovery restrictions")
+            transfer[route] = reply.read()
+        finally:
+            conn.close()
+
     context = ssl.create_default_context()
     # A standalone python.org build on macOS may ship an empty OpenSSL
     # trust store. Respect custom trust settings and always verify the IP.
@@ -51,6 +65,9 @@ def main():
             require(reply.status == 200, f"{route} returned {reply.status}")
             return body
 
+        for route, content in transfer.items():
+            require(content and fetch(route) == content, f"Unexpected recovery asset {route}")
+        print("ok  isolated draft recovery files match trusted HTTPS")
         ready = json.loads(fetch("/readyz"))
         require(ready["ok"] is True, "Application not ready")
         print("ok  ready", ready["version"])

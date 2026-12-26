@@ -98,6 +98,17 @@ if ${JSON.stringify(name)} == "large":
         code = f"# пример {i} " + "x" * 29000 + chr(10) + "print(12)"
         record_attempt("Перенос", "sum-two", "ok", 5, 5, "ok", code, student_id=sid)
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+if ${JSON.stringify(name)} == "drafts":
+    # Distinct origins in a disposable browser. Keep the production scripts
+    # and account checks, substituting only the two public origins.
+    send_file = Handler._send_file
+    def local_transfer(self, path, content_type, method):
+        if path.name in ("draft-transfer.js", "drafts.js"):
+            script = path.read_bytes().replace(b"https://77.90.25.82", f"http://127.0.0.1:{server.server_port}".encode())
+            script = script.replace(b"http://77.90.25.82", f"http://localhost:{server.server_port}".encode())
+            return self._send_asset(script, content_type, method)
+        return send_file(self, path, content_type, method)
+    Handler._send_file = local_transfer
 print(server.server_port, flush=True)
 server.serve_forever()
 `;
@@ -159,8 +170,8 @@ function launchChrome() {
   });
 }
 
-async function openTab(send, browserContextId) {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+async function openTab(send, browserContextId, existing) {
+  const { targetId } = existing || await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const call = (method, params) => send(method, params, sessionId);
   async function js(expression) {
@@ -1480,6 +1491,92 @@ async function checkTeacherStatements(send) {
   console.log("ok  teacher reads the full task alongside code, including examples, tables, diagrams and data files");
 }
 
+async function checkDraftTransfer(send) {
+  const site = await startServer("drafts");
+  const legacy = site.replace("127.0.0.1", "localhost");
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const page = await openTab(send, browserContextId);
+  await page.call("Emulation.setDeviceMetricsOverride", { width: 320, height: 740, deviceScaleFactor: 1, mobile: true });
+  await page.visit(site + "/#sum-two");
+  await page.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Кира";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await page.until('currentProblem?.id === "sum-two" && studentId && !els.run.disabled');
+  const owner = await page.js("studentId");
+  const prefix = "student:" + owner + ":";
+  const old = await openTab(send, browserContextId);
+  await old.visit(legacy + "/static/draft-transfer.html");
+  const sample = {
+    [prefix + "practice:draft:sum-two"]: "print('до перехода')",
+    [prefix + "practice:draft:sum-1-n"]: "print(582)",
+    [prefix + "exam:315:draft:sum-two"]: "print(315)",
+    [prefix + "playground"]: "print(42)",
+    [prefix + "practice:result:sum-two"]: "ignore",
+    ["student:" + "a".repeat(32) + ":practice:draft:sum-two"]: "private",
+    "control-progress:test": "private",
+  };
+  await old.js("Object.assign(localStorage, " + JSON.stringify(sample) + "); true");
+  await page.call("Page.bringToFront");
+  await page.visit(site + "/profile#recover");
+  await page.until('document.querySelector("#recover[open]")?.offsetWidth && !document.querySelector("#recover-browser").hidden');
+  await page.js('window.el = id => document.getElementById(id); true');
+  assert(await page.js('!el("history").offsetWidth && document.documentElement.scrollWidth <= innerWidth'));
+  const click = (tab, id) => tab.call("Runtime.evaluate", {
+    expression: 'document.getElementById("' + id + '").click()', userGesture: true,
+  });
+  await click(page, "recover-browser");
+  let popup;
+  for (let i = 0; i < 80 && !popup; i++) {
+    await pause(80);
+    popup = (await send("Target.getTargets")).targetInfos.find(t =>
+      t.browserContextId === browserContextId && t.url.startsWith(legacy + "/static/draft-transfer.html#"));
+  }
+  assert(popup && !popup.url.includes(owner));
+  const bridge = await openTab(send, browserContextId, popup);
+  await bridge.until('!window.opener && document.querySelector("#action")?.offsetWidth');
+  await click(bridge, "action");
+  await page.until('!el("recover-save").hidden');
+  await page.call("Page.bringToFront");
+  assert.match(await page.js('el("recover-status").textContent'), /— 4/);
+  assert.equal(await page.js('localStorage.getItem("' + prefix + 'playground")'), null);
+  // A new HTTPS edit between discovery and confirmation wins.
+  await page.js('localStorage.setItem("' + prefix + 'practice:draft:sum-two", "print(993)")');
+  await click(page, "recover-save");
+  await page.until('el("recover-save").hidden && el("filter").value === "draft"');
+  const disk = await page.js("({...localStorage})");
+  assert.equal(disk[prefix + "practice:draft:sum-two"], "print(993)");
+  assert.equal(disk[prefix + "practice:draft:sum-1-n"], "print(582)");
+  assert.equal(disk[prefix + "playground"], "print(42)");
+  assert.equal(disk[prefix + "recovered:1:practice:draft:sum-two"], "print('до перехода')");
+  assert.equal(disk[prefix + "recovered:1:exam:315:draft:sum-two"], "print(315)");
+  assert(!JSON.stringify(disk).match(/private|ignore/));
+  assert.deepEqual(await old.js("({...localStorage})"), sample);
+  const upload = async data => {
+    await page.js(`{
+      const files = new DataTransfer();
+      files.items.add(new File([${JSON.stringify(JSON.stringify(data))}], "progress.json"));
+      el("recover-file").files = files.files;
+      el("recover-file").dispatchEvent(new Event("change"));
+    }`);
+  };
+  const backup = { format: "informatics-checker-progress", student: "Кира", drafts: { "sum-two": "print('до перехода')" } };
+  await upload({ ...backup, student: "Даша" });
+  await page.until('el("recover-status").textContent.includes("не подходит") && el("recover-save").hidden');
+  await upload(backup);
+  await page.until('!el("recover-save").hidden');
+  await click(page, "recover-save");
+  await page.until('el("recover-status").textContent.includes("Уже были — 1")');
+  assert.deepEqual(await page.js("({...localStorage})"), disk);
+  assert(await page.js("document.documentElement.scrollWidth <= innerWidth"));
+  await page.visit(site + "/#sum-1-n");
+  await page.until('currentProblem && editor.getValue() === "print(582)"');
+  await send("Target.disposeBrowserContext", { browserContextId });
+  console.log("ok  separate legacy origin and progress file recover only personal drafts, keeping newer edits");
+}
+
 async function checkStudentProfile(send) {
   const site = await startServer("profile");
   const { browserContextId } = await send("Target.createBrowserContext");
@@ -1543,7 +1640,7 @@ async function checkStudentProfile(send) {
   await exam.until('currentProblem && studentId && !els.startExam.disabled');
   await exam.js("els.startExam.click()");
   await exam.until("examMode && currentProblem");
-  await page.until(`document.getElementById("history").hidden && !${viewer}.getValue()`);
+  await page.until(`document.getElementById("history").hidden && document.getElementById("recover").hidden && !${viewer}.getValue()`);
   await exam.js("els.examExit.click()");
   await exam.until("!examMode && currentProblem");
   await page.call("Page.bringToFront");
@@ -3181,6 +3278,7 @@ async function checkAssessments() {
   await checkGradingQueue(send);
   await checkExamTabs(send);
   await checkStudentProfile(send);
+  await checkDraftTransfer(send);
   await checkTeacherStatements(send);
   await checkTeacherOutput(send);
   await checkNetworkCompletion(send);

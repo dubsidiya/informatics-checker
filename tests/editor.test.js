@@ -1364,3 +1364,49 @@ test("editor state belongs to a single document, including large and empty draft
   assert.equal(analyze("").names.size, 0);
   assert.equal(analyze("x=1\n".repeat(22000)).names.size, 0);
 });
+
+const draftImport = require("node:vm").runInNewContext(
+  require("node:fs").readFileSync(require.resolve("../web/drafts.js"), "utf8") + "\nDraftImport"
+);
+test("legacy drafts accept only the current workspace and never import grades, tokens or assessment state", () => {
+  const me = { student: "Оля", student_id: "one" };
+  const draft = { owner: "one", drafts: [["practice:draft:a", "  print(1)\n"]] };
+  assert.equal(draftImport.parse(draft, me, false)[0].code, "  print(1)\n");
+  assert.equal(draftImport.parse({ ...draft, owner: "two" }, me, false), undefined);
+  for (const suffix of ["student:two:playground", "practice:result:a", "control-progress:test",
+    "practice:draft:a:b", "practice:draft:../x", "recovered:1:playground", "exam:1:pending-check:x"]) {
+    assert.equal(draftImport.parse({ owner: "one", drafts: [[suffix, "print(2)"]] }, me, false), undefined);
+  }
+  const file = { format: "informatics-checker-progress", student: "Оля", drafts: { a: "print(2)" }, solved: ["a"] };
+  assert.equal(draftImport.parse(file, me, true).length, 1);
+  assert.equal(draftImport.parse({ ...file, student_id: "two" }, me, true), undefined);
+  assert.equal(draftImport.parse({ ...file, drafts: { a: 12 } }, me, true), undefined);
+  assert.equal(draftImport.parse({ ...file, drafts: { "a:topic": "text" } }, me, true), undefined);
+});
+
+test("a full store, empty editor, renamed task and retry never clobber prior work", () => {
+  const key = "student:one:practice:draft:new";
+  const values = new Map([[key, ""]]);
+  let full = true;
+  const disk = {
+    getItem: name => values.get(name) ?? null,
+    setItem(name, text) {
+      if (full && name.endsWith("playground")) throw Error("full");
+      assert(!values.has(name));
+      values.set(name, text);
+    },
+  };
+  const rows = [
+    { suffix: "practice:draft:old", code: "  print(1)" },
+    { suffix: "playground", code: "print(2)" },
+    { suffix: "exam:34:draft:question", code: "print(3)" },
+  ];
+  const save = () => ({ ...draftImport.save(disk, "one", rows, new Map([["old", "new"]])) });
+  assert.deepEqual(save(), { added: 0, copies: 2, same: 0, failed: 1 });
+  assert.equal(values.get(key), "");
+  assert.equal(values.get("student:one:recovered:1:practice:draft:new"), "  print(1)");
+  assert(!values.has("student:one:exam:34:draft:question"));
+  full = false;
+  assert.deepEqual(save(), { added: 1, copies: 0, same: 2, failed: 0 });
+  assert.deepEqual(save(), { added: 0, copies: 0, same: 3, failed: 0 });
+});

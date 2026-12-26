@@ -23,6 +23,23 @@
   let generation = 0;
   let request = 0;
   let locked = false;
+  let latest;
+  const recovery = draftRecovery(session, async () => {
+    const current = generation;
+    const data = await fetchData("/api/student/attempts");
+    if (!data || locked || current !== generation) return;
+    latest.data = data;
+    const aliases = new Map();
+    for (const task of [...latest.catalog, ...data.archived]) {
+      for (const alias of task.aliases || []) aliases.set(alias, task.id);
+    }
+    return aliases;
+  }, () => {
+    filter.value = "draft";
+    search.value = "";
+    history.classList.remove("reading");
+    renderHistory();
+  });
 
   function clearSource() {
     ++request;
@@ -40,6 +57,8 @@
 
   function clearHistory() {
     ++generation;
+    recovery.hide();
+    latest = null;
     clearSource();
     entries = [];
     selected = null;
@@ -111,15 +130,44 @@
         if (row.status === "ok") entry.solved = true;
       }
     }
-    // Local practice drafts belong only to the signed-in account on this device.
-    const prefix = "student:" + session.student_id + ":practice:draft:";
+    // Keep imported versions separate from the active editor and from grades.
+    const prefix = "student:" + session.student_id + ":";
     try {
       for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith(prefix) || !localCache.getItem(key)?.trim()) continue;
-        group(key.slice(prefix.length)).drafts.push(key);
+        if (!key.startsWith(prefix)) continue;
+        const draft = DraftImport.describe(key.slice(prefix.length));
+        if (!draft || (draft.exam && !draft.copy) || !localCache.getItem(key)?.trim()) continue;
+        const entry = group(draft.id);
+        if (draft.id === null) {
+          entry.title = "Песочница";
+          entry.topic = "Свободный код";
+          entry.available = entry.playground = true;
+        }
+        const label = draft.exam ? "Зачёт №" + draft.exam + " · копия " + draft.copy
+          : draft.copy ? "Старый черновик · копия " + draft.copy
+          : "Черновик в этом браузере" + (draft.id !== entry.id ? " · " + draft.id : "");
+        entry.drafts.push({ key, label, copy: draft.copy });
       }
     } catch { /* Submitted versions still work when browser storage is disabled. */ }
+    for (const entry of groups.values()) entry.drafts.sort((a, b) => a.copy - b.copy);
     return Array.from(groups.values());
+  }
+
+  function renderHistory() {
+    const { data, catalog } = latest;
+    entries = groupAttempts(data, catalog);
+    const tasks = entries.filter(entry => !entry.control && !entry.playground);
+    const solved = tasks.filter(entry => entry.solved).length;
+    const papers = entries.filter(entry => entry.control).length;
+    byId("solved").textContent = solved;
+    byId("started").textContent = tasks.length - solved;
+    byId("checks").textContent = data.attempts.length - papers;
+    byId("papers").textContent = papers;
+    byId("totals").hidden = false;
+    if (!entries.length) return notice("Здесь появятся твои черновики и проверенные решения. Открой задачу и напиши первую программу.", false, true);
+    byId("notice").hidden = true;
+    history.hidden = false;
+    renderList();
   }
 
   async function load() {
@@ -129,19 +177,9 @@
     try {
       const [data, catalog] = await Promise.all([fetchData("/api/student/attempts"), fetchData("/api/problems")]);
       if (current !== generation) return;
-      entries = groupAttempts(data, catalog);
-      const tasks = entries.filter(entry => !entry.control);
-      const solved = tasks.filter(entry => entry.solved).length;
-      const papers = entries.length - tasks.length;
-      byId("solved").textContent = solved;
-      byId("started").textContent = tasks.length - solved;
-      byId("checks").textContent = data.attempts.length - papers;
-      byId("papers").textContent = papers;
-      byId("totals").hidden = false;
-      if (!entries.length) return notice("Здесь появятся твои черновики и проверенные решения. Открой задачу и напиши первую программу.", false, true);
-      byId("notice").hidden = true;
-      history.hidden = false;
-      renderList();
+      latest = { data, catalog };
+      renderHistory();
+      recovery.show();
     } catch {
       if (current === generation) notice("Не удалось загрузить решения. Проверь подключение.", true);
     }
@@ -152,7 +190,7 @@
     if (term && ![entry.title, entry.topic, entry.id].some(value => value?.toLowerCase().includes(term))) return false;
     switch (filter.value) {
       case "solved": return !entry.control && entry.solved;
-      case "unfinished": return !entry.control && !entry.solved;
+      case "unfinished": return !entry.control && !entry.playground && !entry.solved;
       case "draft": return entry.drafts.length > 0;
       case "control": return entry.control;
       default: return true;
@@ -202,7 +240,10 @@
     byId("task-name").textContent = entry.title;
     byId("topic").textContent = entry.topic;
     byId("open-task").hidden = !entry.available;
-    if (entry.available) byId("open-task").href = "/#" + encodeURIComponent(entry.id);
+    if (entry.available) {
+      byId("open-task").href = entry.playground ? "/playground" : "/#" + encodeURIComponent(entry.id);
+      byId("open-task").firstChild.textContent = entry.playground ? "В песочницу " : "К задаче ";
+    }
     byId("version-label").textContent = entry.control ? "Задание" : "Версия";
     version.replaceChildren();
     if (!entry.control) {
@@ -213,9 +254,8 @@
         option.title = stamp(row);
         version.add(option);
       });
-      for (const key of entry.drafts) {
-        const suffix = entry.drafts.length > 1 ? " · " + key.split(":").pop() : "";
-        version.add(new Option("Черновик в этом браузере" + suffix, key));
+      for (const draft of entry.drafts) {
+        version.add(new Option(draft.label, draft.key));
       }
       if (filter.value === "draft") version.selectedIndex = entry.attempts.length;
     }
