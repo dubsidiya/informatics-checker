@@ -217,10 +217,6 @@ function tableReader(name, letters) {
   return `for line in open('${name}'):\n    a = ${row}`;
 }
 
-function dataFilesFor(problem) {
-  return (problem?.files || []).filter(file => !/\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
-}
-
 function showReadingGuide(problem) {
   if (examMode || problem.practice_assist === false) return false;
   return !/ввода нет/i.test(problem.input_format || "") || problem.tags?.includes("ip_restore") === true
@@ -1012,38 +1008,6 @@ function canOpenLink(id) {
   return problems.some(item => item.id === id) || /^(?:author-|archive-|ege\d+-)[a-z0-9-]+$/.test(id);
 }
 
-function showStatement(problem) {
-  const box = els.statement;
-  const text = problem.statement;
-  const table = text.match(/^\|[^\n]+\|\n\|(?:---\|)+\n(?:\|[^\n]+\|(?:\n|$))+/m);
-  box.replaceChildren();
-  if (!table) {
-    box.textContent = text;
-    return;
-  }
-  box.append(document.createTextNode(text.slice(0, table.index).trimEnd()));
-  const wrap = document.createElement("div");
-  wrap.className = "statement-table";
-  const grid = document.createElement("table");
-  const machine = problem.tags.includes("turing");
-  grid.setAttribute("aria-label", machine ? "Переходы машины Тьюринга" : "Фрагмент таблицы истинности");
-  const head = grid.createTHead(), body = grid.createTBody();
-  table[0].trim().split("\n").forEach((line, i) => {
-    if (i === 1) return;
-    const row = (i === 0 ? head : body).insertRow();
-    line.slice(1, -1).split("|").forEach((value, j) => {
-      const header = i === 0 || (machine && j === 0);
-      const cell = document.createElement(header ? "th" : "td");
-      if (header) cell.scope = i === 0 ? "col" : "row";
-      cell.textContent = value.trim();
-      if (!cell.textContent) cell.setAttribute("aria-label", "Неизвестно");
-      row.append(cell);
-    });
-  });
-  wrap.append(grid);
-  box.append(wrap, document.createTextNode(text.slice(table.index + table[0].length).trimStart()));
-}
-
 async function fetchProblem(id, signal) {
   const response = await fetch(`/api/problems/${encodeURIComponent(id)}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error("missing");
@@ -1153,33 +1117,13 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     }
     els.title.textContent = problem.title;
     revealStatement();
-    showStatement(problem);
+    renderProblemStatement(els.statement, problem);
     const oldProvenance = document.querySelector(".problem-provenance");
     if (oldProvenance) oldProvenance.remove();
     renderReadingGuide(problem);
     if (problem.files && problem.files.length) {
       els.fileBox.classList.remove("hidden");
-      const images = problem.files.filter((file) => /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name));
-      const dataFiles = dataFilesFor(problem);
-      const parts = [];
-      if (images.length) {
-        parts.push(`<div class="file-images">${images.map((file) => {
-          const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
-          return `<a href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="Рисунок к задаче"></a>`;
-        }).join("")}</div>`);
-      }
-      if (dataFiles.length) {
-        const links = dataFiles.map((file) => {
-          const href = `/api/problems/${encodeURIComponent(problem.id)}/file/${encodeURIComponent(file.name)}`;
-          return `<a href="${href}">${escapeHtml(file.name)}</a>`;
-        }).join(", ");
-        parts.push(dataFiles.length > 1
-          ? `Файлы уже доступны программе. Скачать ${links}.`
-          : `Приложен файл ${links}. Открой <code>open('${escapeHtml(dataFiles[0].name)}')</code>.`);
-      } else if (images.length) {
-        parts.push("Рисунок к задаче открывается по клику.");
-      }
-      els.fileBox.innerHTML = parts.join("");
+      els.fileBox.innerHTML = problemFilesHtml(problem);
     }
     const examTask = problem.topic.startsWith("ЕГЭ ") && !problem.archived;
     const hasExamples = !!problem.examples?.length;
@@ -1191,18 +1135,7 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     els.input.closest(".meta").classList.toggle("single", examTask);
     els.input.textContent = problem.input_format;
     els.output.textContent = problem.output_format;
-    els.examples.innerHTML = (problem.examples || []).map((example, index) => `
-      <div class="example">
-        <div>
-          <div class="example-tools"><strong>Вход</strong><button type="button" class="icon-btn" aria-label="Скопировать вход" title="Скопировать вход" data-copy-sample="${index}" data-part="stdin"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button></div>
-          <code>${escapeHtml(example.stdin)}</code>
-        </div>
-        <div>
-          <div class="example-tools"><strong>Выход</strong><button type="button" class="icon-btn" aria-label="Скопировать выход" title="Скопировать выход" data-copy-sample="${index}" data-part="stdout"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button></div>
-          <code>${escapeHtml(example.stdout)}</code>
-        </div>
-      </div>
-    `).join("");
+    els.examples.innerHTML = problemExamplesHtml(problem.examples, { copy: true });
     if (assistAllowed() && !problem.method && problem.fast_path && els.coach) {
       const fast = document.createElement("p");
       fast.className = "coach-fast-path";

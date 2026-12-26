@@ -71,6 +71,11 @@ if ${JSON.stringify(name)} == "target":
     # The receiving classroom no longer has the original files in its bank.
     import app
     app.task_file = lambda name: None
+if ${JSON.stringify(name)} == "statements":
+    from checker.store import record_attempt
+    for pid in ("sum-two", "ege2-283", "ege12-395", "ege1-181", "ege3-153"):
+        record_attempt("Ученик", pid, "fail", 0, 1, "Неверный ответ", "print(0)")
+    record_attempt("Ученик", "sum-two", "ok", 5, 5, "Все тесты пройдены", "a, b = map(int, input().split())\\nprint(a + b)")
 if ${JSON.stringify(name)} == "accounts":
     from checker.store import create_student_session, record_attempt, record_solution_view
     for i, count in enumerate([3, 4]):
@@ -1192,8 +1197,8 @@ async function transferJournal(page, source, target) {
     return response.ok && (await response.text()).trim().split("\\n").length > 4000;
   }))`), [true, true]);
   assert.deepEqual(await page.js(`[...attemptBox.querySelectorAll(".control-question")].map(node => {
-    node.querySelector("summary").click();
-    return node.open && node.innerText.includes("Задание 21") ? "game" : node.querySelector("a") ? "file" : "plain";
+    if (!node.open) return "closed";
+    return node.innerText.includes("Задание 21") ? "game" : node.querySelector("a") ? "file" : "plain";
   }).sort()`), ["file", "file", "game", "game", ...Array(6).fill("plain")]);
   // A wide table behind a fixed drawer can zoom out the entire phone page.
   for (const width of [320, 390, 768]) {
@@ -1210,6 +1215,46 @@ async function transferJournal(page, source, target) {
   await page.js('attemptBox.querySelector(".control-question a").closest("li").querySelector("[data-check-output]").click()');
   await page.until('!reviewRun && [...attemptBox.querySelectorAll(".control-check")].some(el => el.querySelector("span").textContent.includes("заполнение"))');
   console.log("ok  backup upload twice, two attempts, all ten programs identical");
+}
+
+async function checkTeacherStatements(send) {
+  const site = await startServer("statements");
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const page = await openTab(send, browserContextId);
+  await page.visit(site + "/teacher");
+  await login(page);
+  await page.js('document.getElementById("tab-journal").click()');
+  async function review(id) {
+    await page.js(`closeDrawer(); grid.querySelector('td.cell[data-problem="${id}"]').click()`);
+    await page.until('attemptBox.querySelector(".practice-question[open] .review-statement")?.innerText');
+  }
+  await review("sum-two");
+  assert.deepEqual(await page.js('[...attemptBox.querySelectorAll(".example code")].map(el => el.innerText)'), ["2 3", "5", "-4 10", "6"]);
+  await page.js('attemptBox.querySelector(".history-item:not(.active)").click()');
+  await page.until('document.getElementById("attempt-code")?.innerText === "print(0)"');
+  assert(await page.js('attemptBox.querySelector(".review-statement").innerText.includes("два целых числа")'));
+  await review("ege2-283");
+  assert.equal(await page.js('attemptBox.querySelector(".statement-table table").rows.length'), 4);
+  await review("ege1-181");
+  await page.until('attemptBox.querySelector(".file-images img")?.naturalWidth > 0');
+  await review("ege3-153");
+  assert.deepEqual(await page.js(`Promise.all([...attemptBox.querySelectorAll(".file-box a")].map(async link =>
+    (await fetch(link.href)).ok))`), [true, true, true]);
+  await review("ege12-395");
+  assert(await page.js('attemptBox.querySelector(".statement-table th[scope=row]").textContent === "q0"'));
+  for (const width of [1280, 768, 390, 320]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width < 600 });
+    assert(await page.js(`(() => {
+      const question = attemptBox.querySelector(".practice-question").getBoundingClientRect();
+      const code = document.getElementById("attempt-code").getBoundingClientRect();
+      return attemptBox.scrollWidth <= attemptBox.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth
+        && (innerWidth >= 900 ? question.right <= code.left : question.bottom <= code.top);
+    })()`));
+  }
+  await page.js('attemptBox.querySelector(".practice-question summary").click()');
+  assert(await page.js('!attemptBox.querySelector(".practice-question").open && document.getElementById("attempt-code").innerText === "print(0)"'));
+  await send("Target.disposeBrowserContext", { browserContextId });
+  console.log("ok  teacher reads the full task alongside code, including examples, tables, diagrams and data files");
 }
 
 async function checkTeacherOutput(send) {
@@ -2758,6 +2803,7 @@ async function checkAssessments() {
   await checkPaperTabs(send);
   await checkGradingQueue(send);
   await checkExamTabs(send);
+  await checkTeacherStatements(send);
   await checkTeacherOutput(send);
   await checkNetworkCompletion(send);
   await checkCompactResults(send);

@@ -515,6 +515,27 @@ class ApiTests(unittest.TestCase):
         status, _, data = self._request("GET", "/api/teacher/summary")
         self.assertEqual(status, 401)
 
+    def test_teacher_attempt_includes_the_public_task_only_on_detail(self):
+        from checker.problems import all_problems, get_problem
+
+        _, headers, _ = self._request("POST", "/api/teacher/login", {"pin": self.pin})
+        teacher = self._cookie(headers, "teacher")
+        archived = next(p.id for p in all_problems() if p.archived)
+        for pid in ("sum-two", "ege17-410", archived, "missing-from-bank"):
+            attempt_id = record_attempt("Review", pid, "fail", 0, 1, "Ошибка", "print(2)")
+            query = f"student=Review&problem_id={pid}"
+            for url in (f"/api/teacher/attempts/{attempt_id}", f"/api/teacher/latest?{query}"):
+                self.assertEqual(self._request("GET", url)[0], 401)
+                status, _, item = self._request("GET", url, cookie=teacher)
+                self.assertEqual((status, item["code"]), (200, "print(2)"))
+                if pid == "missing-from-bank":
+                    self.assertIsNone(item["problem"])
+                else:
+                    self.assertEqual(item["problem"], get_problem(pid).public_dict(practice_assist=False))
+                    self.assertNotIn("tests", item["problem"])
+            _, _, history = self._request("GET", f"/api/teacher/attempts?{query}&brief=1", cookie=teacher)
+            self.assertNotIn("problem", history[0])
+
     def test_practice_help_is_suspended_for_both_assessments(self):
         from checker.problems import get_problem
 

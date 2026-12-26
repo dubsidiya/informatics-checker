@@ -2065,9 +2065,19 @@ class Handler(SimpleHTTPRequestHandler):
         if not attempt:
             self._send_json({"detail": missing}, 404, head=method == "HEAD")
             return
-        if attempt.get("problem_id") == "control" and method != "HEAD":
+        if method != "HEAD":
             attempt = dict(attempt)
-            attempt["code"] = annotate_review(str(attempt.get("code") or ""))
+            if attempt["problem_id"] == "control":
+                attempt["code"] = annotate_review(str(attempt.get("code") or ""))
+            else:
+                # Resolve the original ID, including archived tasks and aliases.
+                # An imported journal can refer to a task missing from this bank.
+                try:
+                    problem = get_problem(attempt["problem_id"])
+                except KeyError:
+                    attempt["problem"] = None
+                else:
+                    attempt["problem"] = problem.public_dict(practice_assist=False)
         self._send_json(attempt, head=method == "HEAD")
 
     def _send_json(

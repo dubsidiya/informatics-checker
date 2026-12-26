@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { analyze, complete, callAt, definitionAt } = require("../web/python-tools.js");
 const storage = require("node:fs").readFileSync(require.resolve("../web/storage.js"), "utf8");
+const statement = require("node:fs").readFileSync(require.resolve("../web/statement.js"), "utf8");
 
 test("temporary storage keeps edits and deletions ahead of an older disk copy, then recovers", () => {
   const window = {
@@ -588,7 +589,7 @@ function teacherPage() {
   const teacher = require("node:fs").readFileSync(require.resolve("../web/teacher.js"), "utf8");
   const nodes = {};
   const dom = {
-    cookie: "", body: { classList: { remove() {} } },
+    cookie: "", body: { classList: { add() {}, remove() {} } },
     addEventListener() {}, querySelector() { return this; }, querySelectorAll: () => [],
     getElementById(id) {
       return nodes[id] ??= {
@@ -599,9 +600,43 @@ function teacherPage() {
     },
   };
   const ctx = { document: dom, window: dom, clearInterval };
-  require("node:vm").runInNewContext(storage + teacher + "\nfunction boot() {}", ctx);
+  require("node:vm").runInNewContext(storage + statement + teacher + "\nfunction boot() {}", ctx);
   return { ctx, nodes };
 }
+
+test("the teacher sees the saved attempt's task with examples, files and code even if the task was archived", async () => {
+  const { ctx, nodes } = teacherPage();
+  const problem = {
+    id: "original", title: "Задача <1>", statement: "Если a < b,\nвыведи a.",
+    input_format: "a & b", output_format: "<число>", archived: true,
+    examples: [{ stdin: "<пример>", stdout: "2" }],
+    files: [{ name: "схема.png" }, { name: "1 2.csv" }],
+  };
+  const item = { id: 1, problem_id: problem.id, problem, code: 'print("<b>")' };
+  ctx.api = async url => url.includes("brief=1") ? [item] : item;
+  await ctx.openAttempt("Имя", "alias", 1);
+  const html = nodes.attempt.innerHTML;
+  assert.match(html, /<details class="practice-question" open>/);
+  assert.equal(nodes["attempt .review-statement"].textContent, problem.statement);
+  assert.ok(html.includes("Задача &lt;1&gt;") && html.includes("a &amp; b") && html.includes("&lt;число&gt;"));
+  assert.ok(html.includes("&lt;пример&gt;") && html.includes("<code>2</code>"));
+  assert.ok(html.includes('/api/problems/original/file/1%202.csv'));
+  assert.ok(html.includes('<img src="/api/problems/original/file/' + encodeURIComponent("схема.png") + '"'));
+  assert.ok(html.includes('id="attempt-code">print(&quot;&lt;b&gt;&quot;)</pre>'));
+  assert.doesNotMatch(html, /data-copy-sample/);
+  item.problem = null;
+  await ctx.openAttempt("Имя", "original", "");
+  assert.match(nodes.attempt.innerHTML, /Условие этой задачи не найдено/);
+  assert.match(nodes.attempt.innerHTML, /id="attempt-code">print/);
+  assert.doesNotMatch(nodes.attempt.innerHTML, /1%202.csv/);
+});
+
+test("the teacher's statement reflows prose while keeping paragraphs, lists and Python indentation", () => {
+  const { ctx } = teacherPage();
+  const blocks = "\n\n1. Сложи числа\n2. Напечатай сумму\n\ndef f(x):\n    return x";
+  const line = "Напишите программу, которая считывает два числа и выводит сумму";
+  assert.equal(ctx.reviewText(line + "\nдвух чисел." + blocks), line + " двух чисел." + blocks);
+});
 
 test("teacher countdown uses server time, rounds like the pupil clock and stops at zero", () => {
   const { ctx } = teacherPage();
@@ -760,6 +795,8 @@ test("the teacher can read one complete statement per game and download the pupi
   })));
   const html = ctx.controlReviewHtml(game);
   assert.equal(html.split("<details").length, 2);
+  assert.match(ctx.controlReviewHtml({ ...game, code: "print(2)" }), /class="control-question" open/);
+  assert.doesNotMatch(html, /class="control-question" open/);
   assert.match(html, /Игра &lt;пример&gt;/);
   for (const key of [19, 20, 21]) assert.ok(html.includes("S &lt; " + key));
   assert.equal(ctx.controlQuestionHtml(undefined), "");
@@ -777,7 +814,7 @@ function practicePage() {
   const ctx = { document: dom, window: dom, studentDrafts: () => ({}), watchPracticePage() {},
     crypto: require("node:crypto").webcrypto };
   // Load page functions without starting the network client or mounting the tutor.
-  require("node:vm").runInNewContext(app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
+  require("node:vm").runInNewContext(statement + app + "\nfunction boot() {} function bindTutorUi() {}", ctx);
   return ctx;
 }
 

@@ -250,7 +250,10 @@ function openDrawer() {
   drawer.classList.remove("hidden");
   drawer.hidden = false;
   document.body.classList.add("teacher-drawer-open");
-  if (attemptBox) attemptBox.focus({ preventScroll: true });
+  if (attemptBox) {
+    attemptBox.scrollTop = 0;
+    attemptBox.focus({ preventScroll: true });
+  }
 }
 
 function clearTeacherState() {
@@ -541,9 +544,9 @@ function problemById(id) {
   return problems.find((item) => item.id === id);
 }
 
-function problemTitle(id) {
+function problemTitle(id, fallback = id) {
   if (id === "control") return "Контрольная";
-  return problemById(id)?.title || id;
+  return problemById(id)?.title || fallback;
 }
 
 function topicProblems() {
@@ -1161,7 +1164,29 @@ function controlReviewGroups(review) {
   return groups;
 }
 
-function controlQuestionHtml(question, archived) {
+// The imported sheets wrap prose at 60+ characters. Keep shorter lines,
+// paragraphs, indentation and list markers as they appear in the task.
+function reviewText(text) {
+  return String(text).replace(/^(\S.{58,}[а-яё,]) *\n(?=[а-яё][а-яё ])/gm, "$1 ");
+}
+
+function practiceQuestionHtml(problem) {
+  if (!problem?.statement) return '<p class="muted">Условие этой задачи не найдено в банке.</p>';
+  const files = problem.files?.length ? `<div class="file-box">${problemFilesHtml(problem, { review: true })}</div>` : "";
+  const input = problem.input_format && !/^Ввода нет[.:]/i.test(problem.input_format)
+    ? `<p><strong>Ввод</strong> ${escapeHtml(problem.input_format)}</p>` : "";
+  const output = problem.output_format
+    ? `<p><strong>Вывод</strong> ${escapeHtml(problem.output_format)}</p>` : "";
+  const examples = problem.examples?.length
+    ? `<h3>Примеры</h3><div class="examples">${problemExamplesHtml(problem.examples)}</div>` : "";
+  return `<details class="practice-question" open>
+    <summary>Условие задачи</summary>
+    <div class="review-statement"></div>${files}
+    ${input}${output}${examples}
+  </details>`;
+}
+
+function controlQuestionHtml(question, archived, open) {
   if (!question?.statement) return "";
   const prompts = (question.parts || []).map(part =>
     `<div><strong>${escapeHtml(part.label)}</strong>\n${escapeHtml(part.prompt)}</div>`
@@ -1170,9 +1195,9 @@ function controlQuestionHtml(question, archived) {
   const file = question.file
     ? `<a href="/api/control/file/${encodeURIComponent(question.file)}${version}" download="${escapeHtml(question.file)}">Скачать ${escapeHtml(question.file)}</a>`
     : "";
-  return `<details class="control-question">
+  return `<details class="control-question"${open ? " open" : ""}>
     <summary>${archived ? "Условие при сдаче" : "Условие из текущего банка"}</summary>
-    <div>${escapeHtml(question.statement)}</div>${prompts}${file}
+    <div>${escapeHtml(reviewText(question.statement))}</div>${prompts}${file}
   </details>`;
 }
 
@@ -1204,7 +1229,11 @@ function controlReviewHtml(group, attemptId) {
     return `<p class="control-answer ${entry.ok ? "ok" : "bad"}">${part}<span>Ответ ученика — ${escapeHtml(answer)} · ${mark}</span>${right}</p>`;
   }).join("");
   return `<li class="${group.ok ? "ok" : "bad"}">
-    <b>${escapeHtml(group.topic)} · ${title}</b>${controlQuestionHtml(question, archived)}${lines}${input}${code}${check}
+    <b>${escapeHtml(group.topic)} · ${title}</b>
+    <div class="review-pair">
+      ${controlQuestionHtml(question, archived, group.code?.trim())}
+      <div>${lines}${input}${code}${check}</div>
+    </div>
   </li>`;
 }
 
@@ -1299,7 +1328,6 @@ async function openAttempt(student, problemId, attemptId, studentId) {
     ]);
     if (openCell !== requested) return;
     const displayName = summary.students.find((s) => item.student_id && s.id === item.student_id)?.name || item.student;
-    const problem = problems.find((entry) => entry.id === item.problem_id);
     const isControl = item.problem_id === "control";
     let review = [];
     if (isControl) {
@@ -1324,6 +1352,9 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       const active = String(entry.id) === currentId ? " active" : "";
       return `<button type="button" class="history-item ${klass}${active}" data-id="${entry.id}" data-student="${escapeHtml(entry.student)}" data-student-id="${escapeHtml(entry.student_id || studentId || "")}" data-problem="${escapeHtml(entry.problem_id)}">${when(entry.ts)} · ${entry.status === "ok" ? "сдано" : `${entry.passed}/${entry.total}`}</button>`;
     }).join("");
+    const historyPanel = isControl && history?.length <= 1 ? "" : `<h3>История попыток</h3>
+      <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>`;
+    const copyButton = '<button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>';
     const exp = item.explanation;
     const explanationHtml = exp && (exp.headline || exp.what || exp.how)
       ? `<article class="teacher-explanation">
@@ -1337,7 +1368,7 @@ async function openAttempt(student, problemId, attemptId, studentId) {
       <div class="teacher-drawer-head">
         <div>
           <p class="eyebrow">${escapeHtml(displayName)}</p>
-          <h2>${escapeHtml(isControl ? "Контрольная" : (problem ? problem.title : item.problem_id))}</h2>
+          <h2>${escapeHtml(problemTitle(item.problem_id, item.problem?.title))}</h2>
         </div>
         <div class="teacher-drawer-actions">
           <button type="button" class="ghost-link" data-student-card="${escapeHtml(displayName)}" data-student-id="${escapeHtml(item.student_id || studentId || "")}">К ученику</button>
@@ -1348,15 +1379,25 @@ async function openAttempt(student, problemId, attemptId, studentId) {
         ${escapeHtml(item.message)}
       </div>
       <p class="muted">${when(item.ts)} · ${ago(item.ts)}${isControl ? "" : ` · тесты ${item.passed} / ${item.total}`}</p>
-      ${isControl ? "" : explanationHtml}
-      ${isControl && history?.length <= 1 ? "" : `<h3>История попыток</h3>
-      <div class="history-list">${historyHtml || "<p class='muted'>Других попыток нет.</p>"}</div>`}
-      <div class="editor-actions spacing">
-        <button type="button" class="ghost-btn" data-copy-code="1">Копировать код</button>
-      </div>
-      ${isControl ? `<div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${checkNote}${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `<h3>Код</h3>
-      <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>`}
+      ${isControl ? `
+        ${historyPanel}
+        <div class="editor-actions spacing">${copyButton}</div>
+        <div class="control-tools"><h3>Ответы</h3>${onlyWrong}</div>${checkNote}
+        ${answersHtml ? `<ul class="control-review">${answersHtml}</ul>` : `<p class="muted">Ответы не сохранились.</p>`}` : `
+        <div class="review-pair practice-review">
+          ${practiceQuestionHtml(item.problem)}
+          <div>
+            <div class="review-code-head"><h3>Код ученика</h3>${copyButton}</div>
+            <pre class="snippet" id="attempt-code">${escapeHtml(item.code || "")}</pre>
+            ${historyPanel}${explanationHtml}
+          </div>
+        </div>`}
     `;
+    if (item.problem?.statement) {
+      renderProblemStatement(attemptBox.querySelector(".review-statement"), {
+        ...item.problem, statement: reviewText(item.problem.statement),
+      });
+    }
   } catch (error) {
     if (openCell !== requested) return;
     attemptBox.innerHTML = `<div class="banner bad">${escapeHtml(error.message)}</div><button type="button" class="ghost-link" data-close-drawer="1">Закрыть</button>`;

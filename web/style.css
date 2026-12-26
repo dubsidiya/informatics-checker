@@ -997,6 +997,7 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
   inset: 0;
   z-index: 24;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   justify-items: end;
 }
 .teacher-drawer.hidden { display: none; }
@@ -1029,6 +1030,27 @@ body.exam-on .coach, body.exam-on .mistake-guide { display: none; }
 }
 .teacher-drawer-head h2 { margin: 0; }
 .teacher-drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-pair { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.practice-review { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; row-gap: 12px; }
+.practice-question > summary { color: var(--info); font-size: 16px; font-weight: 650; padding: 8px 0; }
+.practice-question > summary:hover { text-decoration: underline; }
+.review-statement { white-space: pre-wrap; line-height: 1.6; }
+.practice-question p { margin: 10px 0; }
+.practice-question p strong { margin-right: 5px; }
+.practice-question h3 { margin-top: 16px; }
+.review-code-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.review-code-head h3 { font-size: 16px; margin: 0; }
+.practice-review #attempt-code { margin-bottom: 16px; max-height: 60vh; font-size: 14px; line-height: 1.6; }
+@media (max-width: 480px) {
+  .practice-question .statement-table :is(td, th) { padding: 5px 6px; font-size: 13px; }
+}
+@media (min-width: 900px) {
+  .teacher-drawer-panel:has(.review-pair) { width: min(1120px, 100%); }
+  .review-pair:has(> details[open]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+  }
+}
 body.teacher-drawer-open { overflow: hidden; }
 @media (max-width: 900px) {
   .teacher-status { align-items: stretch; }
