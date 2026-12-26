@@ -1797,6 +1797,25 @@ async function checkCompactResults(send) {
   await pupil.until('currentProblem && currentProblem.id !== "sum-two" && !els.run.disabled');
   assert(await pupil.js('!els.result.textContent && !document.querySelector(".ans-review")'));
   console.log("ok  compact verdicts, syntax location, tests and unlocked solution only by request at phone width");
+  await pupil.js('openProblem("ege17-410", true)');
+  await pupil.until('currentProblem?.id === "ege17-410" && assistAllowed() && !els.run.disabled');
+  await submit("a, b = 22, 44\nprint([a,b])", "fail");
+  const marker = 'document.querySelector(".ide-message")';
+  await pupil.until(`${marker}.textContent.includes("скобки") && !!document.querySelector(".ide-error-pin")`);
+  assert(await pupil.js(`${marker}.textContent.includes("Строка 2") && editor.getCursor().line === 1 &&
+    lastCheck.tests.every(t => t.hidden && !t.expected && !t.stdin && !t.got)`));
+  await pupil.js('editor.setValue("print(22, 44)")');
+  assert(await pupil.js(`!${marker}.textContent && !${marker}.title && !document.querySelector(".ide-error-pin")`));
+  await submit("print(22, 44)", "fail");
+  assert(await pupil.js('JSON.stringify(lastCheck.hints).includes("17-410.txt") && !JSON.stringify(lastCheck.hints).includes("скрытый ответ")'));
+  await submit("print(22)\nprint(44)", "fail");
+  await pupil.until(`${marker}.textContent.includes("в одной строке")`);
+  await pupil.js('window.testPaper = pingExam("start", {topic:"ввод-вывод"})');
+  assert(await pupil.js("testPaper.then(exam => !!exam?.id)"));
+  await pupil.js('window.dispatchEvent(new Event("focus"))');
+  await pupil.until(`!assistAllowed() && !${marker}.textContent && !${marker}.title && !document.querySelector(".ide-error-pin")`);
+  assert(await pupil.js('testPaper.then(exam => pingExam("leave", {exam_id: exam.id})).then(Boolean)'));
+  console.log("ok  practice highlights the faulty print, keeps public filenames and clears help on assessment");
 }
 
 async function checkNetworkCompletion(send) {

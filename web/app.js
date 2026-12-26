@@ -1342,7 +1342,7 @@ function checkStatus(data) {
 
 function renderResult(data, savedPosition = capturePagePosition()) {
   setResultOpen(true);
-  if (editor) editor.showRunResult(data);
+  if (editor) editor.showRunResult(data, assistAllowed());
   else els.code.classList.toggle("syntax-mark", data.status === "syntax");
 
   const passed = data.status === "ok";
@@ -1974,6 +1974,7 @@ function assistAllowed() {
 }
 
 function clearAssistance() {
+  editor?.clearRunResult?.();
   cancelTutorRequest();
   stopReview();
   closeDetails();

@@ -567,6 +567,7 @@ function bindAnalysis(cm, shell, files, settings) {
     marks.forEach(mark => mark.clear());
     errors = [];
     marks = [];
+    message.textContent = message.title = "";
     panel.hidden = true;
   }
   function lint() {
@@ -597,8 +598,9 @@ function bindAnalysis(cm, shell, files, settings) {
     clearTimeout(lintTimer);
     lint();
   };
-  cm.showRunResult = data => {
-    const line = data.syntax?.line || data.line || (data.explanation?.kind === "runtime" && data.explanation.line);
+  cm.showRunResult = (data, practice = false) => {
+    const format = practice && data.practice_assist === true && data.explanation?.kind === "format";
+    const line = data.syntax?.line || data.line || ((format || data.explanation?.kind === "runtime") && data.explanation.line);
     const reason = data.syntax?.explanation || data.translation || data.detail || data.explanation?.headline || data.message;
     serverResult = [];
     if (data.status !== "ok" && line > 0 && line <= cm.lineCount() && reason) {

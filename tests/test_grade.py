@@ -692,6 +692,74 @@ class StoreTests(unittest.TestCase):
 
 
 class HiddenPayloadTests(unittest.TestCase):
+    def test_public_file_names_survive_without_exposing_private_cases(self):
+        from checker.runner import ExecutionResult
+
+        class WrongAnswer:
+            def run_many(self, requests):
+                return [ExecutionResult("123456789 987654321", "", 0, False) for _ in requests]
+
+        for problem_id in ("ege3-153", "ege17-410", "ege26-83", "ege27-66"):
+            with self.subTest(problem=problem_id):
+                problem = get_problem(problem_id)
+                result = grade_solution(problem, "print(a, b)", runner=WrongAnswer())
+                filename = problem.public_dict()["files"][0]["name"]
+                private = [t.file.rsplit("/", 1)[-1] for t in problem.tests if t.file and t.file not in problem.files]
+                result.hints.append(Hint("logic", "Файлы", " ".join(private)))
+                data = result.to_dict()
+                self.assertNotIn("public_file_labels", data)
+                guidance = json.dumps(data["hints"][:-1], ensure_ascii=False)
+                self.assertIn(filename, guidance)
+                self.assertNotIn("скрытый ответ", guidance)
+                self.assertTrue(all(not t["stdin"] and not t["got"] and not t["expected"]
+                                    for t in data["tests"] if t["hidden"]))
+                for name in private:
+                    self.assertNotIn(name, json.dumps(data, ensure_ascii=False))
+                    self.assertIn(name, result.to_dict(reveal_hidden=True)["hints"][-1]["detail"])
+                self.assertNotIn("123456789", json.dumps(data, ensure_ascii=False))
+
+    def test_output_format_points_to_print_and_never_confirms_hidden_numbers(self):
+        for task, source, line, word in [
+            ("ege17-410", "a, b = 22, 44\nprint([a,b])", 2, "скоб"),
+            ("ege17-410", "print((22,44))", 1, "скоб"),
+            ("ege17-271", "print((22,44))", 1, "скоб"),
+            ("ege17-410", "print(22)\nprint(44)", 1, "строк"),
+            ("ege17-410", "print(22,44,sep=', ')", 1, "пробел"),
+            ("ege17-410", "print(22,44,88)", 1, "два"),
+            ("ege25-338", "for i in range(2):\n    print(i,i,i,i)", 2, "два"),
+            ("ege13-241", "print('192.0.2.1')", 1, "октет"),
+            ("ege13-241", "print(192, 0, 2, 1, sep='.')", 1, "октет"),
+        ]:
+            with self.subTest(task=task, source=source):
+                result = grade_solution(get_problem(task), source)
+                self.assertEqual(result.status, "fail")
+                exp = result.to_dict()["explanation"]
+                self.assertEqual((exp["kind"], exp["line"]), ("format", line))
+                self.assertIn(word, exp["headline"].lower())
+                self.assertNotEqual(exp["why"], exp["how"])
+                self.assertEqual(exp["self_check"], get_problem(task).output_format)
+                self.assertNotIn("ответ верный", exp["headline"].lower())
+                self.assertNotIn("скрытый ответ", exp["how"])
+
+    def test_valid_print_layouts_are_not_marked_as_output_errors(self):
+        for task, source in [
+            ("ege17-410", "print(22, 44)"),
+            ("ege17-410", "print(*[22,44])"),
+            ("ege17-410", "print(22, end=' ')\nprint(44)"),
+            ("ege17-410", "print(22, 44, sep=None)"),
+            ("ege17-410", "print('22 ', 44, sep='')"),
+            ("ege17-410", "print(f'{22} ', 44, sep='')"),
+            ("ege17-410", "def print(a, b, c): pass\nprint(22, 44, 88)"),
+            ("ege25-338", "print(22,44)\nprint(88,77)"),
+            ("ege25-338", "print('22 44')\nprint('88 77')"),
+            ("ege13-241", "print(192, 0, 2, 1, sep='')"),
+        ]:
+            with self.subTest(source=source):
+                result = grade_solution(get_problem(task), source)
+                self.assertFalse(any(h.kind == "format" and h.line for h in result.hints))
+                if task == "ege13-241":
+                    self.assertFalse(any(h.kind == "format" for h in result.hints))
+
     def test_hidden_values_are_scrubbed_from_advice_and_message_without_mutation(self):
         secret = "97352189"
         result = GradeResult(

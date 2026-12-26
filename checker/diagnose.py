@@ -108,6 +108,10 @@ def _guided_hints(
     guide = problem.guide
     assert guide is not None
     tags = set(problem.tags)
+    if not outcome.empty:
+        layout = _print_layout(facts, problem)
+        if layout:
+            return [layout]
     # Hidden output is masked twice. The first mask keeps the field count,
     # while outcome.got intentionally reduces every nonempty answer to "x".
     fields = len((outcome.first.got or "").split())
@@ -404,7 +408,8 @@ def _common(facts: CodeFacts, problem: Problem, outcome: Outcome) -> list[tuple[
             detail = "В ответе должно быть два числа через пробел, как в условии."
         found.append(hint("В ответе должно быть два числа", detail, kind="format", weight=88))
 
-    if "single_int_out" in tags and any(count > 1 for count in facts.print_value_counts):
+    if ("single_int_out" in tags and any(count > 1 for count in facts.print_value_counts)
+            and not _joined_octets(problem)):
         found.append(hint("print печатает несколько значений", "В ответе нужно одно число. print(a, b) система не примет.", kind="format", weight=84))
 
     if "print_once" in tags and facts.print_inside_loop:
@@ -421,6 +426,75 @@ def _print_nodes(facts: CodeFacts) -> list[ast.Call]:
         for node in ast.walk(facts.tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
     ]
+
+
+def _joined_octets(problem: Problem) -> bool:
+    return "ege13" in problem.tags and problem.output_format.startswith(("Четыре октета IP", "IP-адрес без"))
+
+
+def _print_layout(facts: CodeFacts, problem: Problem) -> Hint | None:
+    """Diagnose the print statement using only source and the public output rule."""
+    pairs = "two_int_out" in problem.tags or "multi_line_out" in problem.tags
+    address = _joined_octets(problem)
+    if not (pairs or address) or not facts.has_print or not isinstance(facts.tree, ast.Module):
+        return None
+    calls = _print_nodes(facts)
+    if not 1 <= len(calls) <= 2:
+        return None
+    for node in ast.walk(facts.tree):
+        if ((isinstance(node, ast.Name) and node.id == "print" and isinstance(node.ctx, ast.Store))
+                or (isinstance(node, ast.arg) and node.arg == "print")
+                or (isinstance(node, ast.alias) and (node.asname or node.name) == "print")
+                or (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == "print")):
+            return None
+    if len(calls) == 2:
+        # Two unconditional prints at the end. Separate branches and explicit
+        # end= arguments can be perfectly valid ways to print a pair.
+        tail = facts.tree.body[-2:]
+        if ("two_int_out" in problem.tags and len(tail) == 2 and all(
+                isinstance(stmt, ast.Expr) and stmt.value is call and len(call.args) == 1
+                and not call.keywords and not isinstance(call.args[0], ast.Starred)
+                for stmt, call in zip(tail, calls))):
+            return Hint("format", "Выведи пару в одной строке",
+                        "Каждый из двух вызовов print заканчивает строку.",
+                        line=calls[0].lineno, advice="Передай оба значения в один print в порядке из условия.")
+        return None
+    call = calls[0]
+    if not call.args or any(kw.arg not in {"sep", "end", "flush"} for kw in call.keywords):
+        return None
+    sep = next((kw.value for kw in call.keywords if kw.arg == "sep"), None)
+    if sep is not None and not isinstance(sep, ast.Constant):
+        return None
+    separator = " " if sep is None or sep.value is None else sep.value
+    first = call.args[0]
+    if address:
+        dotted = (len(call.args) == 1 and isinstance(first, ast.Constant) and isinstance(first.value, str)
+                  and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}", first.value))
+        if dotted or (len(call.args) == 4 and separator):
+            return Hint("format", "Выведи октеты подряд без точек и пробелов",
+                        problem.output_format, line=call.lineno,
+                        advice="Соедини четыре части адреса в исходном порядке без разделителя.")
+        return None
+    if any(isinstance(arg, ast.Starred) for arg in call.args):
+        return None
+    if len(call.args) == 1 and isinstance(first, (ast.List, ast.Tuple, ast.ListComp)):
+        return Hint("format", "Убери скобки и запятые из вывода",
+                    "В print передана целая коллекция. Python печатает вместе с ней скобки и запятые.",
+                    line=call.lineno, advice="Выведи два значения одной пары через пробел.")
+    if len(call.args) == 2 and separator != " ":
+        # A string argument can already supply the space between the numbers.
+        if separator == "" and any(isinstance(arg, ast.JoinedStr) or
+                                   (isinstance(arg, ast.Constant) and isinstance(arg.value, str))
+                                   for arg in call.args):
+            return None
+        return Hint("format", "Раздели числа одним пробелом",
+                    "Параметр sep меняет разделитель между значениями.",
+                    line=call.lineno, advice="Убери параметр sep, чтобы print поставил один пробел.")
+    if len(call.args) > 2 and separator == " ":
+        return Hint("format", "Оставь в строке два числа",
+                    "В print передано больше двух значений. Каждое попадёт в вывод.",
+                    line=call.lineno, advice="Проверь порядок столбцов в условии и убери промежуточный вывод.")
+    return None
 
 
 def _print_edits(facts: CodeFacts) -> list[tuple[int, Hint]]:

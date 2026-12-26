@@ -17,6 +17,12 @@ def add_coach_turn(problem: Problem, result: GradeResult, source: str) -> GradeR
     if not exp:
         return result
 
+    if problem.guide and exp.kind == "format" and exp.line:
+        exp.thought = "Посмотри, какие символы между числами добавляет print."
+        exp.question = "Как должна выглядеть одна строка ответа по условию?"
+        exp.self_check = problem.output_format
+        return result
+
     if problem.guide and exp.kind in {"logic", "format", "ok"}:
         exp.thought = problem.pitfall
         exp.question = problem.self_check

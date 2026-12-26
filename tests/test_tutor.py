@@ -530,12 +530,12 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261225compact"', index)
+        self.assertIn('/static/app.js?v=20261226format"', index)
         self.assertIn('/static/style.css?v=20261225compact"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):
-                self.assertIn('/static/editor.js?v=20261225scope"', html)
+                self.assertIn('/static/editor.js?v=20261226format"', html)
                 self.assertIn('/static/python-tools.js?v=20261225scope"', html)
                 self.assertIn('/static/debugger.js?v=20261225bits"', html)
                 self.assertIn('/static/debugger.css?v=20261225bits"', html)

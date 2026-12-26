@@ -247,6 +247,11 @@ def build_hints(
         # A fact-based topic title may still go first: otherwise the student
         # is told to fix range when the graph edge was stored one way.
         topic_hints = diagnose(source, problem, tests)
+        if (first.verdict == "WA" and problem.guide and topic_hints
+                and topic_hints[0].kind == "format" and topic_hints[0].line):
+            # A printed tuple or a custom separator can make both numerical
+            # columns look wrong even if the arithmetic is correct.
+            return topic_hints
         wa_hints = []
         named = [
             item for item in topic_hints

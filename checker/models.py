@@ -164,6 +164,7 @@ class GradeResult:
     first_fail_index: int | None = None
     explanation: Explanation | None = None
     tries: int = 1
+    public_file_labels: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     def to_dict(self, *, reveal_hidden: bool = False) -> dict[str, Any]:
         tests = []
@@ -239,7 +240,8 @@ class GradeResult:
                 continue
             found.extend(self._secret_pieces(item.expected))
             found.extend(self._secret_pieces(item.got))
-            found.extend(self._secret_pieces(item.stdin))
+            if item.stdin not in self.public_file_labels:
+                found.extend(self._secret_pieces(item.stdin))
             # Tracebacks are English boilerplate. Taking "with"/"base"/"range"
             # from them used to punch holes in Russian advice. Keep only the
             # quoted payload, which can echo the hidden input.

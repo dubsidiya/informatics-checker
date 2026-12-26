@@ -82,6 +82,9 @@ def grade_solution(
     if len(runs) != len(problem.tests):
         raise RunnerError("Проверяющая система вернула неполный набор тестов.")
 
+    # File labels are displays for the test table. Only files actually listed
+    # on the public problem card may also appear in the student's guidance.
+    public_file_labels = frozenset(f"[файл {path.rsplit('/', 1)[-1]}]" for path in problem.files)
     tests = []
     for index, (case, run) in enumerate(zip(problem.tests, runs)):
         files = problem.files_for(case)
@@ -140,6 +143,7 @@ def grade_solution(
                 passed=passed,
                 total=len(tests),
                 tests=tests,
+                public_file_labels=public_file_labels,
             ),
             source,
         )
@@ -184,6 +188,7 @@ def grade_solution(
             passed=passed,
             total=len(tests),
             tests=tests,
+            public_file_labels=public_file_labels,
             hints=hints,
             trace=trace,
             first_fail_index=first_fail.index,
