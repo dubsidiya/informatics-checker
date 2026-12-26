@@ -561,7 +561,8 @@ class TutorApiTests(unittest.TestCase):
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):
-                self.assertIn('/static/editor.js?v=20261226address"', html)
+                self.assertIn('/static/editor.js?v=20261226statement"', html)
+                self.assertIn('/static/editor.css?v=20261226statement"', html)
                 self.assertIn('/static/python-tools.js?v=20261226address"', html)
                 self.assertIn('/static/debugger.js?v=20261226items"', html)
                 self.assertIn('/static/debugger.css?v=20261226items"', html)
