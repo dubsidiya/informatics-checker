@@ -1122,8 +1122,10 @@ async function checkDraftOwnership(send, site) {
   assert(await pupil.js('!els.draftWarning.hidden && localStorage.getItem(codeKey(currentId))==="print(31791)"'));
   await pupil.reload();
   await pupil.until(account("Первый редактор"));
-  assert(await pupil.js('getCode()==="print(31792)" && !els.draftWarning.hidden'));
-  await pupil.js('document.querySelector("[data-retry-draft]").click()');
+  // Pagehide may already have saved the pending text to the account, even
+  // while local writes failed. A reload can then repair the local copy.
+  assert(await pupil.js('getCode()==="print(31792)" && (!els.draftWarning.hidden || (accountDrafts.confirmed(codeKey(currentId)) && loadSavedCode(currentId)==="print(31792)"))'));
+  await pupil.js('if (!els.draftWarning.hidden) document.querySelector("[data-retry-draft]").click()');
   assert(await pupil.js('els.draftWarning.hidden && localStorage.getItem(codeKey(currentId))==="print(31792)"'));
   await send("Target.disposeBrowserContext", { browserContextId: profile });
   console.log("ok  pending draft separated across account changes and resolved after returning to the owner");
@@ -1489,6 +1491,88 @@ async function checkTeacherStatements(send) {
   assert(await page.js('!attemptBox.querySelector(".practice-question").open && document.getElementById("attempt-code").innerText === "print(0)"'));
   await send("Target.disposeBrowserContext", { browserContextId });
   console.log("ok  teacher reads the full task alongside code, including examples, tables, diagrams and data files");
+}
+
+async function checkAccountDrafts(send) {
+  const site = await startServer("sync");
+  const contexts = await Promise.all([0, 1, 2].map(() => send("Target.createBrowserContext")));
+  const [desktop, phone, fresh] = await Promise.all(contexts.map(ctx => openTab(send, ctx.browserContextId)));
+  await phone.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 800, deviceScaleFactor: 1, mobile: true });
+  const signIn = async (tab, create = false) => {
+    await tab.visit(site + "/#sum-two");
+    await tab.until("currentProblem && !studentId");
+    await tab.js(`
+      document.getElementById("account-open").click();
+      if (${create}) document.getElementById("account-switch").click();
+      document.getElementById("student").value = "Синхронизация";
+      document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+      document.getElementById("account-form").requestSubmit();
+    `);
+    await tab.until('currentProblem?.id === "sum-two" && studentId && !els.run.disabled');
+  };
+  const saved = 'document.getElementById("draft-sync")?.textContent === "Сохранено в аккаунте"';
+  await signIn(desktop, true);
+  await desktop.js(`
+    localStorage.setItem(codeKey("sum-1-n"), "print(88)");
+    localStorage.setItem("student:someone:practice:draft:sum-two","other pupil");
+    editor.setValue("print(111)");
+  `);
+  await desktop.until(saved + ' && accountDrafts.confirmed(codeKey("sum-1-n"))');
+  await signIn(phone);
+  await phone.until('getCode() === "print(111)"');
+  await phone.js('editor.setValue("print(222)")');
+  await phone.until(saved);
+  await desktop.call("Page.bringToFront");
+  await desktop.js('window.dispatchEvent(new Event("focus"))');
+  await desktop.until('getCode() === "print(222)"');
+  assert(await desktop.js("studentAccount.loggedIn()"));
+  await phone.js(`
+    window.savedFetch = window.fetch;
+    window.fetch = (url, opts) => String(url).startsWith("/api/student/drafts") ?
+      Promise.reject(Error("offline")) : savedFetch(url, opts);
+    editor.setValue("print(333)");
+  `);
+  await phone.until('document.getElementById("draft-sync").textContent.includes("Нет связи")');
+  await desktop.js('editor.setValue("print(444)")');
+  await desktop.until(saved);
+  await phone.js('window.fetch = savedFetch; window.dispatchEvent(new Event("online"))');
+  await phone.until('!document.querySelector(".draft-choice").hidden && getCode() === "print(333)"');
+  await phone.js('document.querySelector(".draft-choice summary").click()');
+  await phone.until('document.querySelector(".draft-choice pre").textContent === "print(444)"');
+  assert(await phone.js("document.documentElement.scrollWidth <= innerWidth"));
+  await phone.js('document.querySelector("[data-use-draft]").click()');
+  assert.equal(await phone.js("getCode()"), "print(444)");
+  await desktop.visit(site + "/playground");
+  await desktop.until('window.studentAccount?.loggedIn() && document.querySelector(".draft-choice")');
+  await desktop.js('code.setValue("print(555)")');
+  await desktop.until(saved);
+  await signIn(fresh);
+  await fresh.until('getCode() === "print(444)"');
+  await fresh.visit(site + "/profile");
+  await fresh.until('document.querySelectorAll(".work").length === 3');
+  const account = await fresh.js("studentAccount.session().student_id");
+  const values = await fresh.js('Object.values(localStorage)');
+  assert(values.includes("print(333)") && values.includes("print(88)") && !values.includes("other pupil"));
+  assert.equal(await fresh.js('localStorage.getItem("student:' + account + ':playground")'), "print(555)");
+  await fresh.visit(site + "/playground");
+  await fresh.until('code.getValue() === "print(555)"');
+  await phone.js('window.confirm = () => true; resetCode()');
+  await phone.until(saved);
+  await fresh.visit(site + "/#sum-two");
+  await fresh.until('currentProblem && studentId && getCode() === starterFor(currentProblem)');
+  await phone.js('editor.setValue("print(666)"); document.getElementById("account-logout").click()');
+  await phone.until('window.studentAccount && !studentAccount.loggedIn() && currentProblem');
+  await fresh.reload();
+  await fresh.until('currentProblem && getCode() === "print(666)"');
+  await fresh.visit(site + "/profile");
+  await fresh.until('window.studentAccount?.loggedIn() && document.querySelector(".work")');
+  await fresh.js('window.confirm = () => true; document.getElementById("logout-everywhere").click()');
+  await fresh.until('location.pathname === "/" && window.studentAccount && !studentAccount.loggedIn() && currentProblem');
+  await desktop.reload();
+  assert.equal(await desktop.js("studentAccount.ready.then(session => session.ok)"), false);
+  assert(!await desktop.js('code.getValue().includes("555")'));
+  for (const context of contexts) await send("Target.disposeBrowserContext", context);
+  console.log("ok  account drafts on desktop and phone, offline conflict, old drafts, sandbox, reset and both sign-outs");
 }
 
 async function checkDraftTransfer(send) {
@@ -3279,6 +3363,7 @@ async function checkAssessments() {
   await checkExamTabs(send);
   await checkStudentProfile(send);
   await checkDraftTransfer(send);
+  await checkAccountDrafts(send);
   await checkTeacherStatements(send);
   await checkTeacherOutput(send);
   await checkNetworkCompletion(send);

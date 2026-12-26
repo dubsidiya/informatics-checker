@@ -109,6 +109,16 @@ def init_store() -> None:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mentor_due ON mentor_retries(due)")
+            # Private workspace, independent of submitted attempts and their grades.
+            # A null code is a reset with a revision, so stale devices cannot revive it.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS student_drafts (
+                    student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+                    slot TEXT NOT NULL, copy INTEGER NOT NULL DEFAULT 0,
+                    revision TEXT NOT NULL, code TEXT, size INTEGER NOT NULL, updated REAL NOT NULL,
+                    PRIMARY KEY (student_id, slot, copy)
+                )
+            """)
         _DISCUSSIONS = DiscussionIndex()
         _READY_FOR = marker
 
@@ -1355,10 +1365,15 @@ def _issue_student_session(conn: sqlite3.Connection, sid: str, display: str, hou
     csrf = new_token()
     session_id = new_token()
     now = time.time()
-    conn.execute(
-        "UPDATE student_sessions SET revoked_at = ? WHERE student_id = ? AND revoked_at IS NULL",
-        (now, sid),
-    )
+    # Allow a phone, home and classroom browsers to stay signed in. Password
+    # changes and an explicit sign-out everywhere still revoke every session.
+    conn.execute("""
+        UPDATE student_sessions SET revoked_at = ? WHERE id IN (
+            SELECT id FROM student_sessions WHERE student_id = ?
+            AND revoked_at IS NULL AND expires_at > ?
+            ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET 3
+        )
+    """, (now, sid, now))
     conn.execute(
         """
         INSERT INTO student_sessions (id, student_id, token_hash, csrf_hash, created_at, expires_at, revoked_at)
@@ -1608,14 +1623,21 @@ def get_student_session(token: str) -> dict[str, Any] | None:
     }
 
 
-def revoke_student_session(token: str) -> None:
+def revoke_student_session(token: str, *, everywhere: bool = False) -> None:
     init_store()
     with _LOCK:
         conn = _connect()
-        conn.execute(
-            "UPDATE student_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
-            (time.time(), hash_token(token)),
-        )
+        if everywhere:
+            conn.execute("""
+                UPDATE student_sessions SET revoked_at = ? WHERE revoked_at IS NULL AND student_id IN (
+                    SELECT student_id FROM student_sessions
+                    WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+                )""", (time.time(), hash_token(token), time.time()))
+        else:
+            conn.execute(
+                "UPDATE student_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+                (time.time(), hash_token(token)),
+            )
         conn.commit()
 
 

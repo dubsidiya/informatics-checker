@@ -7,9 +7,9 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261226trial"></script>
+  <script src="/static/storage.js?v=20261227sync"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
+  <link rel="stylesheet" href="/static/style.css?v=20261227sync">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -199,6 +199,7 @@
             <button type="button" id="code-copy" class="icon-btn" title="Скопировать код" aria-label="Скопировать код"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg></button>
           </div>
           <textarea id="code" aria-label="Редактор Python" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          <p id="draft-sync" class="muted" role="status" hidden></p>
           <div class="banner warn" role="status" id="draft-warning" hidden>Черновик доступен только в этой вкладке. Скопируй код перед выходом или обновлением страницы.</div>
           <div class="run-bar">
             <button id="tutor-open" type="button" class="ghost-btn practice-assist" title="Помощник"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#spark"/></svg>Помощник</button>
@@ -275,7 +276,8 @@
   <script src="/vendor/codemirror/addon/fold/foldgutter.min.js"></script>
   <script src="/vendor/codemirror/addon/fold/indent-fold.min.js"></script>
   <script src="/vendor/codemirror/addon/search/searchcursor.min.js"></script>
-  <script src="/static/student-auth.js?v=20261225session"></script>
+  <script src="/static/student-auth.js?v=20261227sync"></script>
+  <script src="/static/account-drafts.js?v=20261227sync"></script>
   <script src="/vendor/codemirror/addon/search/match-highlighter.min.js"></script>
   <script src="/vendor/codemirror/addon/scroll/scrollpastend.min.js"></script>
   <script src="/vendor/lezer-python/parser.min.js"></script>
@@ -285,6 +287,6 @@
   <script src="/static/statement.js?v=20261226trial"></script>
   <script src="/static/practice.js?v=20261226trial"></script>
   <script src="/static/catalog.js?v=20261226trial"></script>
-  <script src="/static/app.js?v=20261226drafts"></script>
+  <script src="/static/app.js?v=20261227sync"></script>
 </body>
 </html>

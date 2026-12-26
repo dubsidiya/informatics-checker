@@ -11,6 +11,7 @@ const run = document.getElementById("run");
 const initialCode = code.getValue();
 window.studentAccount.ready.then((me) => {
   if (!me.ok || !me.student_id || window.studentAccount.closing()) return;
+  window.accountDrafts?.start(me);
   const key = `student:${me.student_id}:playground`;
   const drafts = studentDrafts(document.getElementById("draft-warning"), value => code.setValue(value ?? initialCode));
   const saved = drafts.open(key, code.getValue() === initialCode ? undefined : code.getValue());

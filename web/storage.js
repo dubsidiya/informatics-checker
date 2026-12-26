@@ -184,13 +184,14 @@ function downloadPythonDraft(code, filename = "draft.py") {
 // A draft can be open in two editors. Compare with the last version this
 // editor actually saw, including on browsers that delay storage events.
 function studentDrafts(warning, replaceCode) {
+  const account = window.accountDrafts;
   const pending = new Map();
   const notice = document.createElement("div");
   notice.className = "banner warn draft-choice";
   notice.hidden = true;
   const download = '<button type="button" class="ghost-link" data-download-draft>Скачать мой код</button>';
   notice.innerHTML = `<p role="status"></p>
-    <details><summary>Код из другой вкладки</summary><pre tabindex="0" aria-label="Код из другой вкладки"></pre></details>
+    <details><summary>Сохранённый код</summary><pre tabindex="0" aria-label="Сохранённый код"></pre></details>
     <button type="button" class="ghost-link" data-use-draft>Открыть сохранённое</button>
     <button type="button" class="ghost-link" data-keep-draft>Сохранить мою версию</button>
     ${download}`;
@@ -231,6 +232,7 @@ function studentDrafts(warning, replaceCode) {
   }
 
   function stored(key) {
+    if (account) return account.saved(key);
     try { return window.localStorage.getItem(key); } catch { return undefined; }
   }
   function showMessage(box, message) {
@@ -240,7 +242,7 @@ function studentDrafts(warning, replaceCode) {
   }
   function renderPreview() {
     const text = !preview.open || shown === undefined ? "" : shown === null
-      ? "В другой вкладке вернули заготовку." : shown || "Редактор пуст.";
+      ? "Вернули заготовку." : shown || "Редактор пуст.";
     if (savedCode.textContent !== text) savedCode.textContent = text;
   }
   preview.ontoggle = renderPreview;
@@ -256,7 +258,7 @@ function studentDrafts(warning, replaceCode) {
     if (notice.hidden) preview.open = false;
     else {
       showMessage(notice, pending.has(active.key) && !active.backedUp
-        ? "Код в другой вкладке отличается. Выбери версию до обновления страницы."
+        ? "Сохранённый код отличается. Выбери версию до обновления страницы."
         : "Код различается. Выбери версию до закрытия вкладки.");
     }
     renderPreview();
@@ -274,11 +276,14 @@ function studentDrafts(warning, replaceCode) {
       try {
         if (active.value === null) window.localStorage.removeItem(active.key);
         else window.localStorage.setItem(active.key, active.value);
+        account?.change(active.key, active.value);
         active.base = active.value;
         resolved();
         refresh();
         return;
-      } catch { /* Quota or restricted storage. Keep the edit in this tab. */ }
+      } catch {
+        account?.change(active.key, active.value, false);
+      }
     }
     remember();
     refresh();
@@ -311,7 +316,7 @@ function studentDrafts(warning, replaceCode) {
   };
   notice.querySelector("[data-keep-draft]").onclick = () => {
     const confirmed = shown;
-    if (!active || confirmed === undefined || !confirm("Заменить код из другой вкладки текстом из этого редактора?")) return;
+    if (!active || confirmed === undefined || !confirm("Заменить сохранённый код текстом из этого редактора?")) return;
     write(confirmed);
   };
   window.addEventListener("storage", event => {
@@ -326,10 +331,21 @@ function studentDrafts(warning, replaceCode) {
         active.value = editedWhileLoading;
         write();
       }
+      account?.open(key, (previous, next, conflict) => {
+        if (active?.key !== key) return;
+        if (!conflict && previous !== next && active.value === previous && active.base === previous && !pending.has(key)) {
+          active.value = active.base = next;
+          replaceCode(next);
+        } else if (conflict && active.value !== next) {
+          remember();
+        }
+        refresh();
+      });
       refresh();
       return active.value;
     },
     close() {
+      account?.close();
       active = null;
       refresh();
     },

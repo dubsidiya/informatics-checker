@@ -3,6 +3,8 @@
   const session = await window.studentAccount.ready;
   if (window.studentAccount.closing()) return;
   if (!session.ok) return location.replace("/");
+  const sync = window.accountDrafts;
+  sync.start(session);
 
   const works = byId("works");
   const history = byId("history");
@@ -35,6 +37,7 @@
     }
     return aliases;
   }, () => {
+    sync.scan();
     filter.value = "draft";
     search.value = "";
     history.classList.remove("reading");
@@ -58,6 +61,7 @@
   function clearHistory() {
     ++generation;
     recovery.hide();
+    byId("draft-sync").hidden = true;
     latest = null;
     clearSource();
     entries = [];
@@ -132,28 +136,28 @@
     }
     // Keep imported versions separate from the active editor and from grades.
     const prefix = "student:" + session.student_id + ":";
-    try {
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith(prefix)) continue;
-        const draft = DraftImport.describe(key.slice(prefix.length));
-        if (!draft || (draft.exam && !draft.copy) || !localCache.getItem(key)?.trim()) continue;
-        const entry = group(draft.id);
-        if (draft.id === null) {
-          entry.title = "Песочница";
-          entry.topic = "Свободный код";
-          entry.available = entry.playground = true;
-        }
-        const label = draft.exam ? "Зачёт №" + draft.exam + " · копия " + draft.copy
-          : draft.copy ? "Старый черновик · копия " + draft.copy
-          : "Черновик в этом браузере" + (draft.id !== entry.id ? " · " + draft.id : "");
-        entry.drafts.push({ key, label, copy: draft.copy });
+    let keys = [];
+    try { keys = Object.keys(localStorage); } catch { /* Still show remote drafts. */ }
+    for (const key of new Set([...keys, ...sync.keys()])) {
+      if (!key.startsWith(prefix)) continue;
+      const draft = DraftImport.describe(key.slice(prefix.length));
+      if (!draft || (draft.exam && !draft.copy && !sync.confirmed(key)) || !sync.saved(key)?.trim()) continue;
+      const entry = group(draft.id);
+      if (draft.id === null) {
+        entry.title = "Песочница";
+        entry.topic = "Свободный код";
+        entry.available = entry.playground = true;
       }
-    } catch { /* Submitted versions still work when browser storage is disabled. */ }
-    for (const entry of groups.values()) entry.drafts.sort((a, b) => a.copy - b.copy);
+      const label = draft.exam ? "Зачёт №" + draft.exam + (draft.copy ? " · копия " + draft.copy : " · черновик")
+        : draft.copy ? "Копия черновика №" + draft.copy
+        : "Черновик" + (draft.id !== entry.id ? " · " + draft.id : "");
+      entry.drafts.push({ key, label, copy: draft.copy, exam: !!draft.exam });
+    }
+    for (const entry of groups.values()) entry.drafts.sort((a, b) => Number(a.exam) - Number(b.exam) || a.copy - b.copy);
     return Array.from(groups.values());
   }
 
-  function renderHistory() {
+  function renderHistory(keepSelection = false) {
     const { data, catalog } = latest;
     entries = groupAttempts(data, catalog);
     const tasks = entries.filter(entry => !entry.control && !entry.playground);
@@ -164,10 +168,17 @@
     byId("checks").textContent = data.attempts.length - papers;
     byId("papers").textContent = papers;
     byId("totals").hidden = false;
-    if (!entries.length) return notice("Здесь появятся твои черновики и проверенные решения. Открой задачу и напиши первую программу.", false, true);
+    if (!entries.length) {
+      clearSource();
+      history.hidden = review.hidden = true;
+      selected = null;
+      works.replaceChildren();
+      history.classList.remove("reading");
+      return notice("Здесь появятся твои черновики и проверенные решения. Открой задачу и напиши первую программу.", false, true);
+    }
     byId("notice").hidden = true;
     history.hidden = false;
-    renderList();
+    renderList(keepSelection);
   }
 
   async function load() {
@@ -175,7 +186,7 @@
     const current = generation;
     notice("Загружаю решения…");
     try {
-      const [data, catalog] = await Promise.all([fetchData("/api/student/attempts"), fetchData("/api/problems")]);
+      const [data, catalog] = await Promise.all([fetchData("/api/student/attempts"), fetchData("/api/problems"), sync.pull()]);
       if (current !== generation) return;
       latest = { data, catalog };
       renderHistory();
@@ -197,10 +208,12 @@
     }
   }
 
-  function renderList() {
+  function renderList(keepSelection = false) {
     const items = entries.filter(matches);
+    const keep = keepSelection === true && selected && (!narrow.matches || history.classList.contains("reading"));
+    const index = keep ? items.findIndex(entry => entry.id === selected.id) : -1;
+    const top = works.scrollTop;
     works.replaceChildren();
-    works.scrollTop = 0;
     byId("no-matches").hidden = !!items.length;
     for (const entry of items) {
       const row = document.createElement("button");
@@ -223,15 +236,18 @@
       row.onclick = () => select(entry, row, true);
       works.append(row);
     }
-    if (items.length && !narrow.matches) select(items[0], works.firstChild);
+    works.scrollTop = keep ? top : 0;
+    if (index >= 0) select(items[index], works.children[index], false, version.value);
+    else if (items.length && !narrow.matches) select(items[0], works.firstChild);
     else {
       clearSource();
       selected = null;
+      history.classList.remove("reading");
       review.hidden = true;
     }
   }
 
-  function select(entry, button, clicked) {
+  function select(entry, button, clicked, previous) {
     selected = entry;
     works.querySelector("[aria-current]")?.removeAttribute("aria-current");
     button.setAttribute("aria-current", "true");
@@ -258,6 +274,7 @@
         version.add(new Option(draft.label, draft.key));
       }
       if (filter.value === "draft") version.selectedIndex = entry.attempts.length;
+      if (previous && Array.from(version.options).some(option => option.value === previous)) version.value = previous;
     }
     if (clicked && narrow.matches) byId("task-name").focus();
     showVersion();
@@ -274,7 +291,7 @@
     const result = row && (row.passed + " из " + row.total);
     version.disabled = entry.control && !entry.programs;
     verdict.dataset.state = row?.status || "draft";
-    verdict.textContent = !row ? "На устройстве" : entry.control ? "Балл · " + result :
+    verdict.textContent = !row ? (sync.confirmed(version.value) ? "В аккаунте" : "На устройстве") : entry.control ? "Балл · " + result :
       row.status === "syntax" ? "Ошибка синтаксиса" : "Тесты · " + result;
     message.textContent = "Загружаю код…";
     try {
@@ -294,7 +311,7 @@
         if (token !== request) return;
         source = data.code;
       } else {
-        source = localCache.getItem(version.value) || "";
+        source = sync.saved(version.value) || "";
       }
       if (!source) {
         message.textContent = row ? "В этой работе код не сохранился." : "Черновик удалён в другой вкладке.";
@@ -335,6 +352,9 @@
     reader?.refresh();
   });
   window.addEventListener("accountreset", clearHistory);
+  window.addEventListener("draftsynced", () => {
+    if (latest && !locked && !selected?.control && !window.studentAccount.closing()) renderHistory(true);
+  });
   window.addEventListener("pagehide", clearHistory);
 
   const checkAccess = watchPractice(data => {

@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from checker.access import practice_open, set_practice_open
+from checker.drafts import DraftLimit, read_drafts, save_draft
 from checker.assets import accepts_gzip, catalog_bytes, static_bytes
 from checker.auth import cookie_flags, hash_token, pin_fingerprint, verify_pin
 from checker.backup import JournalTooLarge, RestoreBusy, restore_journal, restore_sqlite, sqlite_backup
@@ -1000,6 +1001,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self._send_json(student_progress(session["student"], student_id=session["student_id"]), head=method == "HEAD")
             return
+        if path == "/api/student/drafts":
+            self._student_drafts(key=query.get("key", [None])[0], head=method == "HEAD")
+            return
         if path == "/api/student/attempts" or path.startswith("/api/student/attempts/"):
             self._student_history(path, method)
             return
@@ -1334,6 +1338,7 @@ class Handler(SimpleHTTPRequestHandler):
             "/api/student/login": 8_192,
             "/api/student/register": 8_192,
             "/api/student/claim": 8_192,
+            "/api/student/drafts": 1_200_000,
             "/api/teacher/accounts": 8_192,
             "/api/exam": 8_192,
             "/api/control/start": 8_192,
@@ -1447,10 +1452,19 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
 
+        if path == "/api/student/drafts":
+            self._student_drafts(raw=raw)
+            return
         if path == "/api/student/logout":
             token = self._cookies().get("student", "")
+            everywhere = parse_qs(parsed.query).get("all") == ["1"]
+            if everywhere:
+                session = self._student()
+                if not session or not self._csrf_ok(session["csrf_hash"]):
+                    self._send_json({"detail": "Обнови страницу и повтори выход."}, 403)
+                    return
             if token:
-                revoke_student_session(token)
+                revoke_student_session(token, everywhere=everywhere)
             self._send_json(
                 {"ok": True},
                 cookies=[("student", "", True), ("student_csrf", "", False)],
@@ -2121,6 +2135,35 @@ class Handler(SimpleHTTPRequestHandler):
         # read them as the next request line. Tell the client to reconnect.
         self.close_connection = True
         self._send_json({"detail": "Некорректный запрос"}, 400, close=True)
+
+    def _student_drafts(self, *, key=None, head=False, raw=None) -> None:
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=head)
+            return
+        if not practice_open() or (raw is not None and not self._csrf_ok(session["csrf_hash"])):
+            self._send_json({"detail": "Синхронизация пока недоступна."}, 403, head=head)
+            return
+        owner = session["student_id"]
+        operation = "write" if raw is not None else "read"
+        if not _RATE.allow(f"draft-{operation}:{owner}", 240):
+            self._send_json({"detail": "Повтори чуть позже."}, 429, head=head)
+            return
+        try:
+            if raw is None:
+                result, status = {"drafts": read_drafts(session, key)}, 200
+            else:
+                result, status = save_draft(session, json.loads(raw.decode("utf-8")))
+        except PermissionError:
+            self._send_json({"detail": "Нет доступа к этим черновикам."}, 403, head=head)
+            return
+        except DraftLimit:
+            self._send_json({"detail": "Не хватает места для черновика в аккаунте."}, 413, head=head)
+            return
+        except (ValueError, KeyError, TypeError, RecursionError):
+            self._send_json({"detail": "Некорректный черновик."}, 400, head=head)
+            return
+        self._send_json({"student_id": owner, **result}, status, head=head)
 
     def _student_history(self, path: str, method: str) -> None:
         head = method == "HEAD"

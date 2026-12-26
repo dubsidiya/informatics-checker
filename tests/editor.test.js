@@ -1410,3 +1410,86 @@ test("a full store, empty editor, renamed task and retry never clobber prior wor
   assert.deepEqual(save(), { added: 1, copies: 0, same: 2, failed: 0 });
   assert.deepEqual(save(), { added: 0, copies: 0, same: 3, failed: 0 });
 });
+
+function accountSync(storageFails = false) {
+  const values = new Map(), pending = [], timers = new Map(), listeners = {};
+  const status = { classList: { toggle() {} } };
+  const dom = {
+    localStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem(key, value) {
+        if (storageFails) throw Error("blocked");
+        values.set(key, value);
+      },
+      removeItem: key => values.delete(key),
+    },
+    getElementById: name => name === "draft-sync" ? status : null,
+    addEventListener(name, fn) { listeners[name] = fn; },
+    dispatchEvent() {}, setInterval() {},
+  };
+  let timer = 0;
+  const ctx = {
+    window: dom, document: dom, Blob, Event,
+    setTimeout(fn) { timers.set(++timer, fn); return timer; },
+    clearTimeout(id) { timers.delete(id); },
+    fetch(url, opts) {
+      return new Promise(resolve => pending.push({
+        url, sent: opts.body ? JSON.parse(opts.body) : null,
+        reply(data) { resolve({ ok: true, status: 200, json: async () => ({ student_id: "one", ...data }) }); },
+      }));
+    },
+  };
+  require("node:vm").runInNewContext(require("node:fs").readFileSync(require.resolve("../web/account-drafts.js"), "utf8"), ctx);
+  const api = dom.accountDrafts;
+  api.start({ ok: true, student_id: "one", csrf: "token" });
+  const key = "student:one:playground";
+  return { api, values, pending, listeners, status, key };
+}
+
+test("a delayed account acknowledgement cannot mark subsequent keystrokes as saved", async () => {
+  const { api, key, values, pending } = accountSync();
+  const write = code => {
+    values.set(key, code);
+    api.change(key, code);
+  };
+  write("first");
+  const one = api.flush();
+  write("newer");
+  assert.equal(pending.length, 1);
+  pending.shift().reply({ draft: { key: "playground", revision: "a".repeat(24), code: "first" } });
+  await one;
+  assert.equal(api.confirmed(key), false);
+  assert.equal(values.get(key), "newer");
+  const two = api.flush();
+  assert.equal(pending[0].sent.revision, "a".repeat(24));
+  pending.shift().reply({ draft: { key: "playground", revision: "b".repeat(24), code: "newer" } });
+  await two;
+  assert(api.confirmed(key));
+  const read = api.pull(key);
+  write("offline");
+  pending.shift().reply({ drafts: [{ key: "playground", revision: "c".repeat(24), code: "stale" }] });
+  await read;
+  assert.equal(values.get(key), "offline");
+  assert(!api.confirmed(key));
+});
+
+test("blocked browser storage still supports consecutive cloud edits and ignores post-logout reads", async () => {
+  const { api, key, pending, listeners } = accountSync(true);
+  for (const [prev, token] of [["", "d"], ["d", "e"]]) {
+    api.change(key, token, false);
+    const sent = api.flush();
+    assert.equal(pending[0].sent.revision, prev.repeat(24));
+    pending.shift().reply({ draft: { key: "playground", revision: token.repeat(24), code: token } });
+    await sent;
+    assert.equal(api.saved(key), token);
+    assert(api.confirmed(key));
+  }
+  const read = api.pull(key);
+  listeners.accountreset();
+  pending.shift().reply({ drafts: [{ key: "playground", revision: "f".repeat(24), code: "someone" }] });
+  await read;
+  assert.equal(api.saved(key), null);
+  api.change(key, "after logout");
+  await api.flush();
+  assert.equal(pending.length, 0);
+});

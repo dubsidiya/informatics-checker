@@ -479,6 +479,10 @@ textarea:focus-visible,
   word-break: break-word;
 }
 .editor-wrap { display: flex; flex-direction: column; min-height: 0; }
+#draft-sync { font-size: 13px; line-height: 1.4; margin: 8px 16px 0; }
+#draft-sync.warn { color: var(--warn); }
+.profile-page #draft-sync { margin: 0 0 14px; }
+#logout-everywhere { margin-top: 16px; }
 .editor-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 #code {
   flex: 1;

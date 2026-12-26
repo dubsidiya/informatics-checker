@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Песочница Python</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261226trial"></script>
+  <script src="/static/storage.js?v=20261227sync"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
+  <link rel="stylesheet" href="/static/style.css?v=20261227sync">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -51,6 +51,7 @@
         <div class="editor-wrap">
           <textarea id="code" aria-label="Редактор Python" spellcheck="false">print("Привет")
 </textarea>
+          <p id="draft-sync" class="muted" role="status" hidden></p>
           <div class="banner warn" role="status" id="draft-warning" hidden>Код доступен только в этой вкладке. Скопируй его перед выходом или обновлением страницы.</div>
         </div>
         <p class="muted">Файл для open() — до 1,5 млн символов. Весь запрос — до 2 МБ. На запуск даётся 8 секунд, на шаг отладчика — 5 секунд.</p>
@@ -84,7 +85,8 @@
   <script src="/static/python-tools.js?v=20261226address"></script>
   <script src="/static/debugger.js?v=20261226items"></script>
   <script src="/static/editor.js?v=20261226trial"></script>
-  <script src="/static/student-auth.js?v=20261225session"></script>
-  <script src="/static/playground.js?v=20261225access"></script>
+  <script src="/static/student-auth.js?v=20261227sync"></script>
+  <script src="/static/account-drafts.js?v=20261227sync"></script>
+  <script src="/static/playground.js?v=20261227sync"></script>
 </body>
 </html>

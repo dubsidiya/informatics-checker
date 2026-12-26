@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Мой кабинет · Проверяльщик</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261226trial"></script>
+  <script src="/static/storage.js?v=20261227sync"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
+  <link rel="stylesheet" href="/static/style.css?v=20261227sync">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/static/editor.css?v=20261226statement">
   <link rel="stylesheet" href="/static/profile.css?v=20261226drafts">
@@ -46,7 +46,7 @@
     </div>
     <details class="panel" id="recover" hidden>
       <summary>Вернуть старые черновики</summary>
-      <p>Открой кабинет на том же устройстве и в том же браузере, где писал код до перехода на HTTPS. Не очищай данные сайта. Перенос проходит в браузере, старые записи остаются на месте.</p>
+      <p>Открой кабинет на том же устройстве и в том же браузере, где писал код до перехода на HTTPS. После подтверждения черновики сохранятся в аккаунте. Старые записи останутся на месте.</p>
       <div class="recover-actions">
         <button id="recover-browser" type="button" class="primary" hidden>Найти в этом браузере</button>
         <button id="recover-select" type="button" class="ghost-link">Выбрать файл прогресса</button>
@@ -54,8 +54,9 @@
       </div>
       <p class="muted">Если старая вкладка открыта, сохрани код до её обновления. В разделе «Мой прогресс» нажми «Скачать мой прогресс» и выбери здесь свой файл JSON. Из файла переносятся только черновики задач.</p>
       <p id="recover-status" role="status"></p>
-      <button id="recover-save" type="button" class="primary" hidden>Сохранить в этом браузере</button>
+      <button id="recover-save" type="button" class="primary" hidden>Сохранить черновики</button>
     </details>
+    <p id="draft-sync" class="muted" role="status" hidden></p>
     <section class="panel" id="notice">
       <p role="status">Загружаю решения…</p>
       <button id="reload" type="button" class="ghost-link" hidden>Повторить</button>
@@ -109,12 +110,14 @@
         </div>
       </section>
     </div>
+    <button id="logout-everywhere" type="button" class="ghost-link">Выйти на всех устройствах</button>
     <p class="app-version"><!--APP_VERSION--></p>
   </main>
   <script src="/vendor/codemirror/lib/codemirror.min.js"></script>
   <script src="/vendor/codemirror/mode/python/python.min.js"></script>
-  <script src="/static/student-auth.js?v=20261225session"></script>
-  <script src="/static/drafts.js?v=20261226drafts"></script>
-  <script src="/static/profile.js?v=20261226drafts"></script>
+  <script src="/static/student-auth.js?v=20261227sync"></script>
+  <script src="/static/account-drafts.js?v=20261227sync"></script>
+  <script src="/static/drafts.js?v=20261227sync"></script>
+  <script src="/static/profile.js?v=20261227sync"></script>
 </body>
 </html>

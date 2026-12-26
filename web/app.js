@@ -205,6 +205,7 @@ window.addEventListener("studentlogin", ({ detail: owner }) => {
     const old = localCache.getItem(key);
     if (!old || old === code || confirm(`Заменить сохранённое решение задачи «${id}» новым черновиком?`)) {
       if (!localCache.setItem(key, code)) unsaved[id] = code;
+      else window.accountDrafts?.imported(key);
     }
   }
   if (Object.keys(unsaved).length && confirm("Браузер не смог сохранить черновики. Скачать их файлом перед входом?")) {
@@ -684,6 +685,8 @@ async function startExam() {
   }
   persistCode();
   els.startExam.disabled = true;
+  await window.accountDrafts?.flush();
+  if (window.studentAccount.closing()) return;
   const exam = await pingExam("start", { topic });
   els.startExam.disabled = false;
   if (!exam || !applyExam(exam)) {
@@ -708,6 +711,8 @@ async function stopExam() {
   if (!examMode) return;
   const leaving = examId;
   if (!examClosed) {
+    await window.accountDrafts?.flush();
+    if (leaving !== examId || window.studentAccount.closing()) return;
     const reply = await pingExam("leave");
     if (leaving !== examId) return;
     if (!validExamProgress(reply) || reply.status !== "left") {
@@ -733,6 +738,7 @@ async function stopExam() {
   examSolved.clear();
   examSkip.clear();
   examCache = null;
+  window.accountDrafts?.scan();
   renderChips();
   renderExamBar();
   renderLearningProgress();
@@ -1022,6 +1028,7 @@ async function boot() {
     me = null;
   }
   if (me && me.ok) {
+    window.accountDrafts?.start(me);
     sessionName = me.student || "";
     els.student.value = sessionName;
     studentId = me.student_id || "";

@@ -42,7 +42,7 @@ const DraftImport = (() => {
     return rows;
   }
 
-  function save(disk, owner, rows, aliases) {
+  function save(disk, owner, rows, aliases, onSaved) {
     const prefix = "student:" + owner + ":";
     const result = { added: 0, copies: 0, same: 0, failed: 0 };
     for (const { suffix, code } of rows) {
@@ -63,8 +63,11 @@ const DraftImport = (() => {
         }
         disk.setItem(key, code);
         if (disk.getItem(key) !== code) result.failed++;
-        else if (copy) result.copies++;
-        else result.added++;
+        else {
+          onSaved?.(key);
+          if (copy) result.copies++;
+          else result.added++;
+        }
       } catch {
         result.failed++;
       }
@@ -151,7 +154,9 @@ function draftRecovery(session, revalidate, refresh) {
     try {
       const aliases = await revalidate();
       if (current !== generation || panel.hidden || !aliases || window.studentAccount.closing()) return;
-      const { added, copies, same, failed } = DraftImport.save(window.localStorage, session.student_id, rows, aliases);
+      const { added, copies, same, failed } = DraftImport.save(
+        window.localStorage, session.student_id, rows, aliases, window.accountDrafts?.imported,
+      );
       if (!failed) reset();
       status.textContent = "В редакторе — " + added + ". Отдельных версий — " + copies + ". Уже были — " + same + "." +
         (copies ? " Для сравнения открой задачу ниже и выбери «Версия»." : "") +

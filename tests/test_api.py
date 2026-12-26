@@ -710,6 +710,100 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("ChatGPT", json.dumps(board["discussions"]))
         self.assertNotIn("discussion", json.dumps(self._request("GET", "/api/progress", cookie=student)[2]))
 
+    def test_account_drafts_two_devices_conflict_reset_and_session_limits(self):
+        path = "/api/student/drafts"
+        name = "Черновики с телефона"
+        first, csrf = self._student(name)
+        phone, csrf2 = self._student(name)
+        sid = self._request("GET", "/api/student/me", cookie=first)[2]["student_id"]
+        key = "practice:draft:sum-two"
+
+        def save(code, rev="", device=first, token=csrf):
+            return self._request("POST", path, {"student_id": sid, "key": key, "revision": rev, "code": code},
+                                 cookie=device, csrf=token)
+
+        text = "  print('привет')\n"
+        status, _, first_result = save(text)
+        self.assertEqual(status, 200)
+        draft = first_result["draft"]
+        self.assertTrue(draft["revision"])
+        self.assertEqual(save(text)[2], first_result)
+        status, headers, body = self._request("GET", path, cookie=phone)
+        self.assertEqual(status, 200)
+        self.assertIn(("Cache-Control", "no-store"), headers)
+        self.assertEqual(body["drafts"], [draft])
+        newer = save("print(9)", draft["revision"], phone, csrf2)[2]["draft"]
+        conflict = save("print(4)", draft["revision"])
+        self.assertEqual(conflict[0], 409)
+        self.assertEqual(conflict[2]["draft"], newer)
+        self.assertEqual(conflict[2]["copy"]["code"], "print(4)")
+        self.assertEqual(save("print(4)", draft["revision"])[2], conflict[2])
+        self.assertEqual(len(self._request("GET", path, cookie=first)[2]["drafts"]), 2)
+        cleared = save("", newer["revision"])[2]["draft"]
+        self.assertEqual(cleared["code"], "")
+        reset = save(None, cleared["revision"])[2]["draft"]
+        self.assertIsNone(reset["code"])
+        self.assertEqual(save("print(5)", "", phone, csrf2)[0], 409)
+        self.assertEqual(self._request("GET", path + "?key=" + key, cookie=phone)[2]["drafts"], [reset])
+        self.assertEqual(self._request("GET", "/api/student/attempts", cookie=first)[2]["attempts"], [])
+        self.assertEqual(self._request("POST", "/api/student/logout?all=1", cookie=phone)[0], 403)
+        self.assertEqual(self._request("POST", "/api/student/logout?all=1", cookie=phone, csrf=csrf2)[0], 200)
+        for cookie in (first, phone):
+            self.assertEqual(self._request("GET", path, cookie=cookie)[0], 401)
+        sessions = [self._student(name)[0] for _ in range(5)]
+        self.assertEqual(self._request("GET", path, cookie=sessions[0])[0], 401)
+        for cookie in sessions[1:]:
+            self.assertEqual(self._request("GET", path + "?key=" + key, cookie=cookie)[2]["drafts"], [reset])
+
+    def test_account_drafts_privacy_size_and_assessment_boundary(self):
+        from checker.store import start_exam, update_exam, save_control_sitting
+        from checker.problems import get_problem
+        from checker.access import set_practice_open
+        import time
+
+        path = "/api/student/drafts"
+        name = "Владелец черновика"
+        cookie, csrf = self._student(name)
+        other, other_csrf = self._student("Сосед по парте")
+        sid = self._request("GET", "/api/student/me", cookie=cookie)[2]["student_id"]
+        data = {"student_id": sid, "key": "playground", "revision": "", "code": "print(771)"}
+
+        def write(**kwargs):
+            return self._request("POST", path, {**data, **kwargs}, cookie=cookie, csrf=csrf)[0]
+
+        self.assertEqual(self._request("GET", path)[0], 401)
+        self.assertEqual(self._request("POST", path, data, cookie=cookie)[0], 403)
+        self.assertEqual(self._request("POST", path, data, cookie=other, csrf=other_csrf)[0], 403)
+        self.assertEqual(write(), 200)
+        self.assertEqual(self._request("GET", path + "?student_id=" + sid, cookie=other)[2]["drafts"], [])
+        for bad in ("student:abc:playground", "practice:draft:unknown-task", "control-token", "practice:result:sum-two"):
+            self.assertEqual(write(key=bad), 400)
+        self.assertEqual(write(code=42), 400)
+        self.assertEqual(write(code="x" * 192001), 413)
+        self.assertEqual(write(revision=3), 400)
+        with patch("checker.drafts.MAX_TOTAL_BYTES", 8):
+            self.assertEqual(write(key="practice:draft:sum-two"), 413)
+        try:
+            set_practice_open(False)
+            self.assertEqual(write(), 403)
+            self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
+        finally:
+            set_practice_open(True)
+        exam = start_exam(name, get_problem("sum-two").topic, student_id=sid)
+        key = f"exam:{exam['id']}:draft:" + exam["problem_ids"][0]
+        self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
+        self.assertEqual(write(), 403)
+        self.assertEqual(write(key=f"exam:{exam['id'] + 1}:draft:sum-two"), 403)
+        self.assertEqual(write(key=key), 200)
+        self.assertEqual(len(self._request("GET", path + "?key=" + key, cookie=cookie)[2]["drafts"]), 1)
+        update_exam(name, status="left", student_id=sid, exam_id=exam["id"])
+        self.assertEqual(write(key=key), 403)
+        self.assertEqual({row["key"] for row in self._request("GET", path, cookie=cookie)[2]["drafts"]},
+                         {"playground", key})
+        save_control_sitting(sid, "my-paper", time.time(), time.time() + 600, bank={}, files={})
+        self.assertEqual(self._request("GET", path, cookie=cookie)[0], 403)
+        self.assertEqual(write(), 403)
+
     def test_personal_history_only_returns_own_programs(self):
         from checker.access import set_practice_open
 

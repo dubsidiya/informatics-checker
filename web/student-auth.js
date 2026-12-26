@@ -44,6 +44,7 @@
   let signingIn = false;
   let checking;
   let sending = false;
+  let everywhere = false;
   let reloading = false;
   let message, retry;
   const activeSaves = new Set();
@@ -374,7 +375,8 @@
     channel?.postMessage("pending");
     try {
       await waitForDrafts();
-      const response = await fetch("/api/student/logout", {
+      const response = await fetch("/api/student/logout" + (everywhere ? "?all=1" : ""), {
+        headers: everywhere ? { "X-CSRF-Token": originalCsrf } : {},
         method: "POST", signal: window.AbortSignal?.timeout?.(10000),
       });
       if (!response.ok || (await response.json()).ok !== true) throw new Error("Unconfirmed logout");
@@ -400,6 +402,11 @@
     });
   }
   if (logoutBtn) logoutBtn.addEventListener("click", logout);
+  document.getElementById("logout-everywhere")?.addEventListener("click", () => {
+    if (!session.ok || !confirm("Выйти из аккаунта на всех устройствах? Несохранённые правки на других устройствах могут остаться только в их браузерах.")) return;
+    everywhere = true;
+    logout();
+  });
 
   if (form) setMode("login");
   if (sharedLogoutPending(pendingKey)) lockPage();
