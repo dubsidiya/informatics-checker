@@ -39,6 +39,8 @@ if ${JSON.stringify(name)} == "mentor":
         text = "В ответе запиши " + " и ".join(outputs(payload)) + "."
         if payload["action"] == "next_step":
             text = "Проверь отдельно первую и последнюю пару в файле."
+        if payload["action"] == "ask_review" and payload["code"] == "print(-1)" and payload["latest_review"]:
+            text = "В проверенной программе выводится постоянное число."
         tutor_live.save_tutor_reply({"request_id": request_id, "reply": text})
     ans_review.enabled = tutor_live.webhook_configured = lambda: True
     ans_review._deliver, tutor_live._deliver = review, tutor
@@ -212,9 +214,55 @@ async function checkBreakpointInput(page, editor, expected) {
   assert(!await page.js('debugEl(".dbg-dot")'));
 }
 
+async function checkFullscreenTask(page, control = false) {
+  const draft = await page.js('editor.getValue()');
+  await page.js(`
+    window.taskPanel = document.querySelector("[data-editor-task]");
+    window.fold = document.getElementById("statement-fold");
+    if (fold) fold.open = false;
+    document.querySelector("[data-action=expand]").click();
+  `);
+  for (const [width, height] of [[1280, 740], [568, 320], [360, 740]]) {
+    await page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    assert(await page.js(`(() => {
+      const rect = node => node.getBoundingClientRect();
+      const task = rect(taskPanel);
+      const text = rect(taskPanel.querySelector("#statement, .control-statement"));
+      const code = rect(document.querySelector(".CodeMirror"));
+      const run = rect(els.run);
+      return taskPanel.contains(document.elementFromPoint(text.left + 5, text.top + 5)) &&
+        text.height > 0 && text.top < task.bottom && code.height >= 130 && run.bottom <= innerHeight &&
+        (innerWidth === 360 ? task.bottom <= code.top && task.width === innerWidth
+                            : task.right <= code.left && task.height === innerHeight);
+    })()`), `Task and editor must be visible together at ${width}×${height}`);
+  }
+  if (control) {
+    assert(await page.js('!!document.querySelector(".ide-console #clock") && !!taskPanel.querySelector("input[name]")'));
+  } else {
+    assert(await page.js(`fold.open && taskPanel.contains(els.examples) &&
+      els.statement.textContent === currentProblem.statement`));
+    await page.js('taskPanel.scrollTop = taskPanel.scrollHeight');
+    assert(await page.js('taskPanel.scrollTop > 0 && els.examples.getBoundingClientRect().top < taskPanel.getBoundingClientRect().bottom && editor.hasFocus()'));
+  }
+  await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  assert(await page.js('!document.body.classList.contains("editor-full") && !fold?.open && !document.querySelector(".ide-console")'));
+  if (!control) {
+    const scrollY = await page.js('fold.open = true; editor.focus(); document.querySelector(".editor-wrap").scrollIntoView(); scrollY');
+    assert(scrollY > 0);
+    await page.call("Input.dispatchKeyEvent", { type: "keyDown", key: "F11", code: "F11", windowsVirtualKeyCode: 122 });
+    assert(await page.js('document.body.classList.contains("editor-full") && taskPanel.scrollTop === 0 && els.statement.getBoundingClientRect().top > 0'));
+    await page.js('document.querySelector("[data-action=expand]").click()');
+    assert(await page.js(`fold.open && Math.abs(scrollY - ${scrollY}) < 2`));
+  }
+  assert.equal(await page.js('editor.getValue()'), draft);
+  await page.call("Emulation.clearDeviceMetricsOverride");
+  console.log("ok  fullscreen statement on desktop and phone, scroll and exit", control ? "control" : "practice");
+}
+
 async function checkConsole(page, site) {
   await page.visit(site + "/#sum-two");
   await page.until('currentProblem?.id === "sum-two" && editor');
+  await checkFullscreenTask(page);
   await checkBreakpointInput(page, "editor", 5);
   await page.visit(site + "/playground");
   await page.js('stdin.value = "11 37"; stdin.dispatchEvent(new Event("input"))');
@@ -244,6 +292,7 @@ async function checkConsole(page, site) {
   assert.equal(await page.js('output.textContent.trim()'), "two");
   await page.js('code.setValue("while True:\\n    pass"); findEl("[data-action=expand]").click(); run.click()');
   await page.until('!findEl(".ide-console #stop-run").hidden && timer.textContent.includes("0.")');
+  assert.equal(await page.js('findEl(".editor-wrap").getBoundingClientRect().width'), await page.js('innerWidth'));
   await pause(280);
   await page.js('findEl("#stop-run").click()');
   assert(await page.js('output.textContent.includes("остановлен") && !run.disabled'));
@@ -474,6 +523,7 @@ async function handIn(page, site) {
   await page.until("tokenKey && !els.start.disabled");
   await page.js("els.start.click()");
   await page.until("examLive() && tasks.length === 10");
+  await checkFullscreenTask(page, true);
   await page.js('editor.setValue("print(74)"); els.run.click()');
   await page.until('els.output.textContent.trim() === "74"');
   await page.js('els.stdin.value = "42"; els.stdin.dispatchEvent(new Event("input"));');
@@ -653,9 +703,11 @@ async function checkMentor(page) {
   await page.until("replies.length === 1");
   assert(await page.js('replies[0].draft.attempt_id === lastCheck.attempt_id && replies[0].data.reply.length > 0'));
   await page.js('editor.setValue("print(2)"); resumeReview()');
-  assert(await page.js("reviewSignal.aborted"));
+  await page.until('document.querySelector(".ans-review [data-tutor-ask]")');
+  assert(await page.js('!reviewSignal.aborted && document.querySelector(".ans-review p").textContent === "ПРОШЛЫЙ РАЗБОР"'));
+  assert(await page.js('document.querySelector(".ans-review [data-draft-stamp]").getClientRects().length > 0'));
   await page.until('!els.tutorLoading.getClientRects().length && !els.tutorChips.querySelector("button:disabled")');
-  assert(await page.js('!tutorReviewReady && !els.tutorSees.textContent.includes("проверка")'));
+  assert(await page.js('!lastCheck && !els.result.textContent && !els.tutorSees.textContent.includes("проверка")'));
   assert(await page.js('!els.tutorHistory.querySelector("[data-draft-stamp]").hidden && loadTutorHistory(currentId).length === 2'));
   await page.js('els.tutorChips.querySelector("[data-tutor-chip=start]").click()');
   await page.until("replies.length === 2");
@@ -664,7 +716,7 @@ async function checkMentor(page) {
   assert(await page.js('!!els.tutorChips.querySelector("button:disabled") && replies[1].draft.attempt_id === 0'));
   await page.js("replies[1].resolve()");
   await page.until('els.tutorHistory.querySelectorAll("article").length === 4 && !els.tutorHistory.querySelector(".pending")');
-  assert(await page.js('loadTutorHistory(currentId)[3].text === replies[1].data.reply && !tutorReviewReady'));
+  assert(await page.js('loadTutorHistory(currentId)[3].text === replies[1].data.reply && !!document.querySelector(".ans-review")'));
   console.log("ok  edited draft, late review and two out-of-order mentor responses");
 
   await page.js(`
@@ -682,7 +734,7 @@ async function checkMentor(page) {
   await page.until('typeof resumePoll === "function"');
   await page.js('openProblem("ege7-177", true)');
   await page.js('resumePoll(); window.fetch = realFetch');
-  assert(await page.js('pollSignal.aborted && !els.tutorHistory.textContent && loadTutorHistory("sum-two").length === 4'));
+  assert(await page.js('pollSignal.aborted && reviewSignal.aborted && !document.querySelector(".ans-review") && !els.tutorHistory.textContent && loadTutorHistory("sum-two").length === 4'));
   await page.js('openProblem("sum-two", true)');
   console.log("ok  changing tasks cancels mentor polling and preserves only complete messages");
 
@@ -1847,23 +1899,54 @@ async function checkMentorOutput(send) {
   assert(!(await pupil.js('els.tutorHistory.textContent')).includes("В ответе запиши"));
   console.log("ok  private result pairs withheld from both mentor replies, useful feedback survives a reload");
 
+  const firstAttempt = await pupil.js("lastCheck.attempt_id");
+  const label = 'document.querySelector(".ans-review [data-draft-stamp]")';
+  await pupil.js('editor.replaceRange("# ", { line: 0, ch: 0 })');
+  assert.equal(await pupil.js(review), feedback);
+  assert(await pupil.js(`!lastCheck && !els.result.textContent && !${label}.hidden && ${label}.textContent === "К предыдущей версии кода"`));
+  await pupil.js("editor.undo()");
+  assert(await pupil.js(`${label}.hidden`));
+  await pupil.js('editor.setValue("print(-2)")');
+  await pupil.reload();
+  await pupil.until('document.querySelector(".ans-review [data-tutor-ask]")');
+  assert.equal(await pupil.js(review), feedback);
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && !els.result.textContent && getCode() === "print(-2)"`));
+  await pupil.js('document.querySelector(".ans-review [data-tutor-ask]").click()');
+  await pupil.until('!tutorRequest && els.tutorHistory.querySelectorAll(".assistant").length === 3');
+  assert(await pupil.js(`els.tutorHistory.lastElementChild.textContent.includes("В проверенной программе выводится постоянное число.") &&
+    !els.tutorHistory.lastElementChild.querySelector("[data-draft-stamp]").hidden`));
+  await pupil.js('els.run.click()');
+  await pupil.until(`lastCheck?.attempt_id > ${firstAttempt} && document.querySelector(".ans-review [data-tutor-ask]")`);
+  assert(await pupil.js(`document.querySelectorAll(".ans-review").length === 1 && ${label}.hidden &&
+    Number(document.querySelector(".ans-review").dataset.attempt) === lastCheck.attempt_id`));
+  console.log("ok  edits, undo and reload retain the mentor review, follow-ups use its attempt and a new check replaces it");
+
   await pupil.js('openProblem("ege13-32", true)');
   await pupil.until('currentProblem?.id === "ege13-32" && !els.run.disabled');
   await pupil.js(`
     window.baseFetch = window.fetch;
     window.fetch = async (url, opts) => {
+      if (url === "/api/check") {
+        const result = await baseFetch(url, opts);
+        await new Promise(resolve => window.showVerdict = resolve);
+        return result;
+      }
       if (url.startsWith("/api/ans/review?")) await new Promise(resolve => window.deliver = resolve);
       return baseFetch(url, opts);
     };
     editor.setValue("from ipaddress import ip_network\\nnet = ip_network('10.18.134.220/255.255.255.192')\\nprint(net.num_addresses)");
     els.run.click();
   `);
+  await pupil.until('typeof showVerdict === "function"');
+  await pupil.js('editor.setValue("print(3)"); showVerdict()');
   await pupil.until('typeof deliver === "function"');
-  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Подсказка проверки" && !tutorReviewReady'));
+  assert(await pupil.js(`!lastCheck && !${label}.hidden && els.result.textContent.includes("Код изменился")`));
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Подсказка проверки" && !activeReview.ready'));
   assert((await pupil.js(review)).includes("strict"));
   await pupil.js('window.fetch = baseFetch; deliver()');
-  await pupil.until('tutorReviewReady && document.querySelector(".ans-review [data-tutor-ask]")');
-  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review .muted")'));
+  await pupil.until('activeReview?.ready && document.querySelector(".ans-review [data-tutor-ask]")');
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && getCode() === "print(3)"`));
+  assert(await pupil.js('document.querySelector(".ans-review h2").textContent === "Разбор наставника" && !document.querySelector(".ans-review p.muted")'));
   assert(!(await pupil.js(review)).includes("Ответ должен быть"));
   console.log("ok  specific IP tip appears before the filtered review and is replaced on delivery");
 
@@ -1884,16 +1967,18 @@ async function checkMentorOutput(send) {
   await pupil.call("Page.enable");
   const hook = await pupil.call("Page.addScriptToEvaluateOnNewDocument", { source: holdReview });
   await pupil.reload();
-  await pupil.until('typeof resumeReview === "function" && !tutorReviewReady');
+  await pupil.until('typeof resumeReview === "function" && !activeReview.ready');
   assert.equal(await pupil.js(review), quick);
   assert.equal(await pupil.js("lastCheck.attempt_id"), attempt);
   await pupil.call("Page.removeScriptToEvaluateOnNewDocument", hook);
   await pupil.js("window.fetch = baseFetch; resumeReview()");
-  await pupil.until("tutorReviewReady");
-  assert.notEqual(await pupil.js(review), quick);
+  await pupil.until("activeReview?.ready");
+  const finalReview = await pupil.js(review);
+  assert.notEqual(finalReview, quick);
   await pupil.js('editor.setValue("print(1)")');
-  await pupil.until('!document.querySelector(".ans-review") && !tutorReviewReady');
-  console.log("ok  EGE hint survives refresh, gives way to the review and clears on editing");
+  assert.equal(await pupil.js(review), finalReview);
+  assert(await pupil.js(`!${label}.hidden && !lastCheck && activeReview.attemptId === ${attempt}`));
+  console.log("ok  EGE hint survives refresh and gives way to the review, which stays visible on editing");
 }
 
 async function checkCompactResults(send) {

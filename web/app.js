@@ -109,7 +109,7 @@ let lastCheck = null;
 let practicePaused = false;
 let tutorRequest = null;
 let tutorStatusGeneration = 0;
-let tutorReviewReady = false;
+let activeReview = null;
 let tutorChipKey = "";
 let tutorChipPointer = false;
 let ideaStepsCache = [];
@@ -365,14 +365,10 @@ function setResultOpen(open) {
 
 function forgetStaleResult() {
   if (loadingDraft || !currentId || currentProblem?.id !== currentId) return;
-  const saved = loadResult(currentId);
-  if (saved && !resultMatchesCode(saved) && codeDrafts.current(codeKey(currentId))) {
-    localCache.removeItem(resultKey(currentId));
-  }
-  const hadFeedback = Boolean(lastCheck || tutorReviewReady || tutorRequest);
+  // The verdict belongs to the draft. The review belongs to the submitted attempt.
+  const hadFeedback = Boolean(lastCheck || tutorRequest);
   lastCheck = null;
-  stopReview();
-  cancelTutorRequest();
+  if (!tutorRequest?.review) cancelTutorRequest();
   if (assistAllowed()) {
     if (els.tutorSees) els.tutorSees.textContent = localSeesLine();
     if (hadFeedback) renderTutorChips();
@@ -384,11 +380,10 @@ function forgetStaleResult() {
   }
 }
 
-function saveResult(id, data) {
+function saveResult(id, data, stamp) {
   if (!codeDrafts.current(codeKey(id))) return;
   try {
-    // Keep the last check after a reload, but only for the code that was graded.
-    const payload = Object.assign({}, data, { codeStamp: codeStamp(getCode()) });
+    const payload = Object.assign({}, data, { codeStamp: stamp });
     localCache.setItem(resultKey(id), JSON.stringify(payload));
   } catch {
     /* quota */
@@ -1226,11 +1221,10 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     lockPendingEditor(false);
     els.run.disabled = examClosed;
     const awaiting = studentId && !examClosed && pendingCheck(id, getCode());
-    const previous = awaiting || (!examMode && !assistAllowed()) ? null : loadResult(id);
+    const saved = awaiting || (!examMode && !assistAllowed()) ? null : loadResult(id);
+    const previous = resultMatchesCode(saved) ? saved : null;
     if (awaiting) {
       showCheckRetry("Результат ещё не получен. Повтори проверку. Если ответ уже в журнале, лишняя попытка не добавится.");
-    } else if (previous && !resultMatchesCode(previous)) {
-      if (codeDrafts.current(codeKey(id))) localCache.removeItem(resultKey(id));
     } else if (previous) {
       if (previous.status === "solution_viewed") {
         // Old drafts may contain a saved solution. Never open it on page load.
@@ -1248,12 +1242,11 @@ async function openProblem(id, updateHash, loadedProblem = null) {
     } else {
       setResultOpen(false);
     }
-    lastCheck = previous && resultMatchesCode(previous) && previous.status !== "solution_viewed" ? previous : null;
-    tutorReviewReady = false;
+    lastCheck = previous && previous.status !== "solution_viewed" ? previous : null;
     loadIdeaSteps(id);
     refreshTutorChrome();
-    if (assistAllowed() && lastCheck?.attempt_id && lastCheck.status !== "ok") {
-      watchAnsReview(lastCheck.attempt_id, id, lastCheck.check_tip);
+    if (assistAllowed() && saved?.attempt_id && saved.status !== "ok" && saved.status !== "solution_viewed") {
+      watchAnsReview(saved.attempt_id, id, saved.codeStamp, saved.check_tip);
     }
   } catch {
     if (gen !== openGen) return;
@@ -1398,21 +1391,23 @@ async function check() {
     problemStats[pid] = { attempts: data.tries, fails: data.failed_attempts, solved: solvedIds.has(pid) };
     renderLearningProgress();
     if (data.status !== "ok") renderList();
+    cancelTutorRequest();
+    stopReview();
+    const stamp = codeStamp(submittedCode);
+    if (examMode || assistAllowed()) saveResult(currentId, data, stamp);
     if (submittedCode !== getCode()) {
+      lastCheck = null;
       setResultOpen(true);
       const notice = data.status === "ok"
         ? "Предыдущая версия принята."
         : "Предыдущая версия не прошла проверку.";
       els.result.innerHTML = `<div class="banner warn">${notice} Код изменился во время проверки. Проверь новую версию.</div>`;
-      return;
+    } else {
+      lastCheck = data;
+      renderResult(data, checkPagePosition);
     }
-    cancelTutorRequest();
-    stopReview();
-    if (examMode || assistAllowed()) saveResult(currentId, data);
-    lastCheck = data;
-    renderResult(data, checkPagePosition);
     refreshTutorChrome();
-    if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId, data.check_tip);
+    if (assistAllowed() && data.status !== "ok" && data.attempt_id) watchAnsReview(data.attempt_id, currentId, stamp, data.check_tip);
   } catch (error) {
     if (requestGeneration !== checkGeneration) return;
     if (examClosed) {
@@ -1749,17 +1744,12 @@ function ruPlural(n, one, few, many) {
   return `${value} ${word}`;
 }
 
-let ansReviewTimer = null;
-let reviewController = null;
-let reviewBox = null;
 function stopReview() {
-  clearTimeout(ansReviewTimer);
-  ansReviewTimer = null;
-  reviewController?.abort();
-  reviewController = null;
-  reviewBox?.remove();
-  reviewBox = null;
-  tutorReviewReady = false;
+  if (!activeReview) return;
+  clearTimeout(activeReview.timer);
+  activeReview.controller.abort();
+  activeReview.box.remove();
+  activeReview = null;
 }
 
 // A waiting GET completes as soon as the callback is saved. Pace short polls
@@ -1772,10 +1762,10 @@ function nextMentorPoll(sent) {
   return Math.max(0, 1400 + Math.random() * 200 - (Date.now() - sent));
 }
 
-function watchAnsReview(attemptId, problemId, tip) {
+function watchAnsReview(attemptId, problemId, stamp, tip) {
   stopReview();
-  reviewController = new AbortController();
-  const { signal } = reviewController;
+  const controller = new AbortController();
+  const { signal } = controller;
   const gen = openGen;
   const started = Date.now();
   const box = document.createElement("section");
@@ -1792,10 +1782,17 @@ function watchAnsReview(attemptId, problemId, tip) {
   box.addEventListener("click", event => {
     if (event.target.closest("[data-tutor-ask]") && isCurrent()) askTutor("ask_review");
   });
-  reviewBox = box;
+  const label = document.createElement("small");
+  label.className = "muted";
+  label.dataset.draftStamp = stamp;
+  label.textContent = "К предыдущей версии кода";
+  box.querySelector("h2").after(label);
+  const review = { attemptId, stamp, box, label, controller, ready: false, timer: null };
+  activeReview = review;
+  markOlderReplies();
   els.tutor.before(box);
   const isCurrent = () => gen === openGen && problemId === currentId && assistAllowed()
-    && lastCheck?.attempt_id === attemptId && reviewBox === box && box.isConnected;
+    && activeReview === review && box.isConnected;
   const tick = async () => {
     if (!isCurrent()) return;
     const sent = Date.now();
@@ -1811,11 +1808,11 @@ function watchAnsReview(attemptId, problemId, tip) {
         const info = await response.json();
         if (!isCurrent() || !applyAssistPolicy(info)) return;
         if (info.state === "done" && info.review) {
-          tutorReviewReady = true;
+          review.ready = true;
           const ask = `<p class="tutor-inline"><button type="button" data-tutor-ask="ask_review">Спросить по разбору</button></p>`;
           const title = box.querySelector("h2");
           title.textContent = "Разбор наставника";
-          box.replaceChildren(title, Object.assign(document.createElement("p"), { textContent: info.review }));
+          box.replaceChildren(title, label, Object.assign(document.createElement("p"), { textContent: info.review }));
           box.insertAdjacentHTML("beforeend", ask);
           refreshTutorChrome();
           return;
@@ -1829,13 +1826,13 @@ function watchAnsReview(attemptId, problemId, tip) {
     } catch (err) { /* повторим позже */ }
     if (!isCurrent()) return;
     if (Date.now() - started > 8 * 60 * 1000) {
-      box.querySelector(".muted").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
+      box.querySelector("p.muted").textContent = "Разбор пока не пришёл. Можно задать вопрос помощнику.";
       return;
     }
     if (Date.now() - started > 65000) {
-      box.querySelector(".muted").textContent = "Разбор задерживается. Повторно нажимать «Проверить» не нужно.";
+      box.querySelector("p.muted").textContent = "Разбор задерживается. Повторно нажимать «Проверить» не нужно.";
     }
-    ansReviewTimer = setTimeout(tick, delay);
+    review.timer = setTimeout(tick, delay);
   };
   tick();
 }
@@ -2186,8 +2183,9 @@ function renderSafeMarkdown(text) {
 }
 
 function markOlderReplies() {
-  const labels = els.tutorHistory?.querySelectorAll("[data-draft-stamp]");
-  if (!labels?.length) return;
+  const labels = [...els.tutorHistory.querySelectorAll("[data-draft-stamp]")];
+  if (activeReview) labels.push(activeReview.label);
+  if (!labels.length) return;
   const stamp = codeStamp(getCode());
   for (const label of labels) label.hidden = label.dataset.draftStamp === stamp;
 }
@@ -2215,7 +2213,7 @@ function tutorChipList() {
   const selection = editorSelection().trim();
   const status = lastCheck && lastCheck.status;
   const chips = [];
-  if (tutorReviewReady) chips.push(["explain_review", "Поясни разбор проще"]);
+  if (activeReview?.ready) chips.push(["explain_review", "Поясни разбор проще"]);
   if (status === "syntax" || (lastCheck && /Error/.test(String(lastCheck.message || "")))) {
     chips.push(["explain_error", "Объясни ошибку"], ["hint", "Дай подсказку"]);
   } else if (status && status !== "ok") {
@@ -2283,7 +2281,7 @@ function localSeesLine() {
     sees.push("последняя проверка");
     if (lastCheck.status && lastCheck.status !== "ok") sees.push("ошибка");
   }
-  if (tutorReviewReady) sees.push("разбор наставника");
+  if (activeReview?.ready) sees.push(lastCheck ? "разбор наставника" : "разбор последней попытки");
   return `Вижу: ${sees.join(" · ")}`;
 }
 
@@ -2421,9 +2419,13 @@ function cancelTutorRequest() {
 async function askTutor(action) {
   const preset = String(action || "").trim();
   if (!preset || tutorRequest || !assistAllowed()) return;
-  const code = getCode();
-  const selection = editorSelection();
-  const request = { action: preset, controller: new AbortController() };
+  const aboutReview = preset === "ask_review" || preset === "explain_review";
+  if (aboutReview && !activeReview?.ready) return;
+  const review = aboutReview ? activeReview : null;
+  // For a review follow-up the server loads the checked program by attempt ID.
+  const context = review ? { attempt_id: review.attemptId }
+    : { code: getCode(), selection: editorSelection(), attempt_id: lastCheck?.attempt_id || 0 };
+  const request = { action: preset, review, controller: new AbortController() };
   const stillOpen = () => tutorRequest === request && assistAllowed();
   tutorRequest = request;
   request.timeout = setTimeout(() => {
@@ -2449,7 +2451,7 @@ async function askTutor(action) {
       headers: csrfHeaders(),
       signal,
       body: JSON.stringify({
-        problem_id: currentId, action: preset, code, selection, attempt_id: lastCheck?.attempt_id || 0,
+        problem_id: currentId, action: preset, ...context,
       }),
     });
     let data = await response.json();
@@ -2464,7 +2466,7 @@ async function askTutor(action) {
       return;
     }
     const history = loadTutorHistory(currentId);
-    const stamp = ["start", "read", "idea", "hint"].includes(preset) ? null : codeStamp(code);
+    const stamp = ["start", "read", "idea", "hint"].includes(preset) ? null : review?.stamp ?? codeStamp(context.code);
     history.push(question, { role: "assistant", text: data.reply, stamp });
     saveTutorHistory(currentId, history);
     if (els.tutorDepth) {
