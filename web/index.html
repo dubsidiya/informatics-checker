@@ -7,9 +7,9 @@
   <meta name="description" content="Проверяльщик решений по информатике: Python, задачи ЕГЭ и разбор ошибок.">
   <title>Проверяльщик решений</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261225exam"></script>
+  <script src="/static/storage.js?v=20261226profile"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261226address">
+  <link rel="stylesheet" href="/static/style.css?v=20261226profile">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -33,7 +33,10 @@
         </button>
         <button id="account-open" class="ghost-link" type="button" aria-haspopup="dialog">Войти</button>
         <div id="account-signed" class="account-signed hidden">
-          <strong id="account-name"></strong>
+          <a class="profile-link" href="/profile">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#user"/></svg>
+            <span>Мой кабинет<strong id="account-name"></strong></span>
+          </a>
           <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
         </div>
       </div>
@@ -247,6 +250,6 @@
   <script src="/static/debugger.js?v=20261226items"></script>
   <script src="/static/editor.js?v=20261226statement"></script>
   <script src="/static/statement.js?v=20261226review"></script>
-  <script src="/static/app.js?v=20261226reviewhints"></script>
+  <script src="/static/app.js?v=20261226profile"></script>
 </body>
 </html>

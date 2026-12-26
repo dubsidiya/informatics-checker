@@ -1315,6 +1315,83 @@ async function checkTeacherStatements(send) {
   console.log("ok  teacher reads the full task alongside code, including examples, tables, diagrams and data files");
 }
 
+async function checkStudentProfile(send) {
+  const site = await startServer("profile");
+  const { browserContextId } = await send("Target.createBrowserContext");
+  const page = await openTab(send, browserContextId);
+  const size = width => page.call("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: false });
+  await size(1280);
+  await page.visit(site + "/#sum-two");
+  await page.js(`
+    document.getElementById("account-switch").click();
+    document.getElementById("student").value = "Маша Иванова";
+    document.getElementById("student-password").value = document.getElementById("student-password2").value = "test-live";
+    document.getElementById("account-form").requestSubmit();
+  `);
+  await page.until('currentProblem?.id === "sum-two" && studentId && !els.run.disabled');
+  const previous = 'print("<b>91</b>")';
+  const accepted = 'a, b = map(int, input().split())\nprint(a + b)';
+  for (const [source, status] of [[previous, "fail"], [accepted, "ok"]]) {
+    await page.js(`editor.setValue(${JSON.stringify(source)}); els.run.click()`);
+    await page.until(`!els.run.disabled && lastCheck?.status === "${status}"`);
+  }
+  await page.js(`
+    editor.setValue("print(4411)");
+    localStorage.setItem(codeKey("sum-1-n"), "print(5522)");
+    localStorage.setItem("student:someone-else:practice:draft:sum-two", "print(6622)");
+    document.querySelector(".profile-link").click();
+  `);
+  const viewer = 'document.querySelector("#viewer .CodeMirror")?.CodeMirror';
+  await page.until(`${viewer}?.getValue() === ${JSON.stringify(accepted)}`);
+  assert(await page.js(`${viewer}.getOption("readOnly") && document.querySelectorAll(".work").length === 2 &&
+    document.querySelector("#version").options.length === 3 && document.querySelector("#solved").textContent === "1"`));
+  const choose = index => page.js(`document.querySelector("#version").selectedIndex = ${index};
+    document.querySelector("#version").dispatchEvent(new Event("change"))`);
+  await choose(1);
+  await page.until(`${viewer}.getValue() === ${JSON.stringify(previous)}`);
+  const downloads = mkdtempSync(join(temp, "profile-"));
+  await page.call("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  await page.js('document.getElementById("download").click()');
+  const file = join(downloads, "solution.py");
+  for (let i = 0; i < 80 && !existsSync(file); i++) await pause(100);
+  assert.equal(readFileSync(file, "utf8"), previous);
+  await choose(2);
+  assert.equal(await page.js(`${viewer}.getValue()`), "print(4411)");
+  await size(320);
+  await page.until('document.querySelector("#back").offsetWidth && document.documentElement.scrollWidth <= innerWidth');
+  await page.js(`
+    document.getElementById("back").click();
+    document.getElementById("search").value = "циклы";
+    document.getElementById("search").dispatchEvent(new Event("input"));
+  `);
+  assert(await page.js('document.querySelectorAll(".work").length === 1 && document.documentElement.scrollWidth <= innerWidth'));
+  await page.js('document.querySelector(".work").click()');
+  assert.equal(await page.js(`${viewer}.getValue()`), "print(5522)");
+  await page.js('document.querySelector("#open-task").click()');
+  await page.until('currentProblem?.id === "sum-1-n" && editor.getValue() === "print(5522)"');
+  await page.js('document.querySelector(".profile-link").click()');
+  await page.until('document.querySelector(".work")?.offsetWidth');
+  await page.js('document.querySelector(".work").click()');
+  await page.until(`${viewer}?.getValue() === ${JSON.stringify(accepted)}`);
+  const exam = await openTab(send, browserContextId);
+  await exam.visit(site + "/#ege7-177");
+  await exam.until('currentProblem && studentId && !els.startExam.disabled');
+  await exam.js("els.startExam.click()");
+  await exam.until("examMode && currentProblem");
+  await page.until(`document.getElementById("history").hidden && !${viewer}.getValue()`);
+  await exam.js("els.examExit.click()");
+  await exam.until("!examMode && currentProblem");
+  await page.call("Page.bringToFront");
+  await page.until('document.querySelector(".work")?.offsetWidth');
+  await page.js('document.querySelector(".work").click()');
+  await page.until(`${viewer}?.getValue() === ${JSON.stringify(accepted)}`);
+  await page.js('document.querySelector("#account-logout").click()');
+  await page.until('location.pathname === "/" && window.studentAccount && !studentAccount.loggedIn() && currentProblem');
+  assert(await page.js('!editor.getValue().includes("4411") && !document.querySelector("#viewer")'));
+  await send("Target.disposeBrowserContext", { browserContextId });
+  console.log("ok  pupil reviews both attempts, downloads old code and finds personal drafts on a phone");
+}
+
 async function checkTeacherOutput(send) {
   const site = await startServer("comparison");
   const profile = (await send("Target.createBrowserContext")).browserContextId;
@@ -1351,6 +1428,16 @@ async function checkTeacherOutput(send) {
     els.handIn.click();
   }`);
   await page.until("finished && locked");
+  await page.visit(site + "/profile");
+  await page.until('document.querySelector(".work")?.offsetWidth');
+  await page.js('document.querySelector(".work").click()');
+  await page.until('document.querySelector("#version")?.options.length === 6');
+  assert(await page.js('document.querySelector("#papers").textContent === "1"'));
+  assert(await page.js(`[...document.querySelector("#version").options].some(option => {
+    option.selected = true;
+    option.parentElement.dispatchEvent(new Event("change"));
+    return document.querySelector("#source .CodeMirror").CodeMirror.getValue() === "print(3, 11, 12, 19)";
+  })`));
   await page.visit(site + "/teacher");
   await login(page);
   await page.js('document.getElementById("tab-controls").click(); document.querySelector("[data-control]").click()');
@@ -2922,6 +3009,7 @@ async function checkAssessments() {
   await checkPaperTabs(send);
   await checkGradingQueue(send);
   await checkExamTabs(send);
+  await checkStudentProfile(send);
   await checkTeacherStatements(send);
   await checkTeacherOutput(send);
   await checkNetworkCompletion(send);

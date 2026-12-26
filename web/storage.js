@@ -140,11 +140,35 @@ function watchPracticePage(editor, update, siteQuery) {
   return check;
 }
 
-function downloadPythonDraft(code) {
+async function copyText(button, value) {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    copied = true;
+  } catch {
+    // Plain HTTP on a classroom network can lack the Clipboard API.
+    const temp = document.createElement("textarea");
+    temp.className = "sr-only";
+    temp.value = value;
+    document.body.appendChild(temp);
+    temp.select();
+    try { copied = document.execCommand("copy"); } catch { /* use manual selection */ }
+    temp.remove();
+    button.focus({ preventScroll: true });
+  }
+  const status = document.getElementById("copy-status");
+  status.textContent = copied ? "Скопировано" : "Не удалось скопировать. Выдели текст вручную.";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { status.textContent = ""; }, 2000);
+}
+
+let copyTimer;
+
+function downloadPythonDraft(code, filename = "draft.py") {
   const link = document.createElement("a");
   const url = URL.createObjectURL(new Blob([code], { type: "text/plain;charset=utf-8" }));
   link.href = url;
-  link.download = "draft.py";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

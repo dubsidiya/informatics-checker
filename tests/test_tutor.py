@@ -557,8 +557,8 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
         self.assertIn('/static/statement.js?v=20261226review"', index)
-        self.assertIn('/static/app.js?v=20261226reviewhints"', index)
-        self.assertIn('/static/style.css?v=20261226address"', index)
+        self.assertIn('/static/app.js?v=20261226profile"', index)
+        self.assertIn('/static/style.css?v=20261226profile"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
             with self.subTest(surface=surface):
