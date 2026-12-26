@@ -13,6 +13,7 @@
   const narrow = matchMedia("(max-width: 760px)");
   const date = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short", year: "numeric" });
   const time = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const shortDate = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   const plural = new Intl.PluralRules("ru");
   const stamp = row => date.format(row.ts * 1000) + " · " + time.format(row.ts * 1000);
   let entries = [];
@@ -206,9 +207,11 @@
     version.replaceChildren();
     if (!entry.control) {
       entry.attempts.forEach((row, i) => {
-        const label = (row.exam ? "Зачёт" : "Попытка") + " №" + (entry.attempts.length - i);
-        const result = row.status === "ok" ? "Верно" : row.status === "syntax" ? "Синтаксис" : "Ошибка";
-        version.add(new Option(label + " · " + stamp(row) + " · " + result, i));
+        const label = (row.exam ? "Зачёт " : "") + "№" + (entry.attempts.length - i);
+        const result = row.status === "ok" ? "Верно" : "Ошибка";
+        const option = new Option(label + " · " + result + " · " + shortDate.format(row.ts * 1000), i);
+        option.title = stamp(row);
+        version.add(option);
       });
       for (const key of entry.drafts) {
         const suffix = entry.drafts.length > 1 ? " · " + key.split(":").pop() : "";
