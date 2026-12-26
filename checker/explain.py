@@ -7,6 +7,13 @@ from checker.models import Explanation, GradeResult, Hint, Problem, TestResult
 
 def attach_explanation(problem: Problem, result: GradeResult, source: str = "") -> GradeResult:
     from checker.intent import apply_intent
+    from checker.ip_feedback import ip_feedback
+
+    ip = ip_feedback(problem, result, source)
+    if ip:
+        result.explanation = ip
+        result.hints = [Hint(kind=ip.kind, title=ip.headline, detail=ip.why, advice=ip.how, line=ip.line)]
+        return result
 
     result.explanation = explain_result(problem, result, source)
     return apply_intent(problem, result, source)

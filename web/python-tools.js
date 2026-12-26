@@ -513,8 +513,14 @@ const PythonTools = (() => {
       if (args?.name === "ArgList" && returns.get(callName(source, args.prevSibling, names)) === "network"
           && (manual || prefix) && args.getChildren(",").filter(c => c.from < from).length === 1) {
         const before = args.childBefore(from);
-        if (before?.name === "," && !/^\w*\s*=/.test(source.slice(offset, args.to))) {
-          for (const value of ["strict=False", "strict=True"]) add(value, "аргумент");
+        if (before?.name === ",") {
+          const key = source.slice(from, args.to).match(/^(\w*)\s*=(?!=)/);
+          if (!key) {
+            for (const value of ["strict=False", "strict=True"]) add(value, "аргумент");
+          } else if (("strict".startsWith(lower) && /^s/i.test(key[1])) || (manual && /^st/i.test(key[1]))) {
+            // Complete the keyword alone. The value after '=' belongs to the pupil.
+            return { from, prefix, items: [{ name: "strict", kind: "аргумент" }] };
+          }
         } else if (before?.name === "AssignOp" && text(source, before.prevSibling) === "strict") {
           for (const value of ["False", "True"]) add(value, "слово");
         }

@@ -1488,6 +1488,11 @@ summary { cursor: pointer; }
 #check-details-body { max-height: 65dvh; overflow: auto; overscroll-behavior: contain; padding: 16px; overflow-wrap: anywhere; }
 #check-details .tests { min-width: 440px; }
 #check-details .tests th { white-space: nowrap; }
+.ip-advice { line-height: 1.55; }
+.ip-advice p { margin: 0; }
+.ip-advice h3 { margin: 16px 0 4px; font-size: 1em; }
+.ip-advice code { font-family: var(--mono); font-size: .94em; }
+.ip-advice .ip-question { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; color: var(--muted); }
 .banner { font-size: 15px; }
 .draft-choice, #draft-warning {
   display: flex; flex: none; flex-wrap: wrap; gap: 8px; align-items: center;

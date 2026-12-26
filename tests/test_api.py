@@ -165,6 +165,37 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(check(body)["tries"], 2)
             self.assertEqual(queue.call_count, 2)
 
+    def test_ip_help_stays_in_practice_and_is_absent_during_exam_or_control_replay(self):
+        cookie, csrf = self._student("IP help")
+        code = "from ipaddress import ip_network\nprint(ip_network('192.0.2.7/24'))"
+
+        def post(path, payload):
+            status, _, reply = self._request("POST", path, payload, cookie=cookie, csrf=csrf)
+            self.assertEqual(status, 200, reply)
+            return reply
+
+        def no_help(data):
+            self.assertFalse(data["practice_assist"])
+            self.assertEqual(data["explanation"]["kind"], "assessment")
+            self.assertNotIn("action", data["explanation"])
+            self.assertNotIn("strict=False", str(data))
+            self.assertFalse(data["hints"] or data["trace"])
+
+        body = {"problem_id": "ege13-32", "code": code, "submission_id": "f" * 32}
+        with patch("app.ans_review.queue_attempt") as queue:
+            first = post("/api/check", body)
+            self.assertEqual(first["explanation"]["action"], "ip_help")
+            self.assertIn("strict=False", first["explanation"]["how"])
+            self.assertNotIn("192.0.2.7", str(first))
+            exam = post("/api/exam", {"action": "start", "topic": "ЕГЭ 13"})
+            no_help(post("/api/check", {"problem_id": exam["problem_ids"][0], "exam_id": exam["id"], "code": code}))
+            post("/api/exam", {"action": "leave", "exam_id": exam["id"]})
+            post("/api/control/start", {})
+            replay = post("/api/check", body)
+            self.assertTrue(replay["replayed"])
+            no_help(replay)
+            queue.assert_called_once()
+
     def test_check_token_validates_owner_task_code_and_current_help_policy(self):
         cookie, csrf = self._student("Check owner")
         other, other_csrf = self._student("Check neighbour")

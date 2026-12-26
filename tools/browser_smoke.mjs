@@ -1881,6 +1881,36 @@ async function checkCompactResults(send) {
   assert(await pupil.js('!els.readHelp.textContent && !!els.fileBox.querySelector("img")'));
   console.log("ok  public file snippets, matching CSV headers, coordinate input, preserved draft and no image reader");
 
+  await pupil.js('openProblem("ege13-32", true)');
+  await pupil.until('currentProblem?.id === "ege13-32" && assistAllowed() && !els.run.disabled');
+  const ipStart = "from ipaddress import ip_network\n";
+  const host = ipStart + "net = ip_network('192.0.2.7/24')\nprint(net)";
+  await submit(host, "fail");
+  const whyIP = 'document.querySelector(".ide-fix")';
+  assert(await pupil.js(`${whyIP}.textContent === "Разобрать" && ${whyIP}.offsetWidth && editor.getCursor().line === 1`));
+  assert(await pupil.js('lastCheck.tests.every(t=>t.hidden && !t.expected && !t.got && !t.stdin && !t.error_type)'));
+  await pupil.js(whyIP + ".click()");
+  await pupil.until('els.details.open && els.detailsBody.textContent.includes("strict=False")');
+  assert(await pupil.js('!els.detailsBody.textContent.includes("192.0.2.7") && els.detailsBody.scrollWidth <= els.detailsBody.clientWidth'));
+  await press("Escape", 27);
+  await pupil.until("!els.details.open && !els.detailsBody.textContent");
+  assert.equal(await pupil.js("getCode()"), host);
+  const wrongKey = ipStart + "net = ip_network('192.0.2.7/24', stric = False)\nprint(net)";
+  await submit(wrongKey, "fail");
+  assert(await pupil.js('lastCheck.explanation.how.includes("strict") && !lastCheck.explanation.how.includes("скрытый ответ")'));
+  await pupil.js(`editor.focus(); editor.setCursor(editor.posFromIndex(${wrongKey.indexOf("stric") + 3}))`);
+  await press(" ", 32, 2);
+  await pupil.until(firstFile + ' === "strict"');
+  await press("Tab", 9);
+  assert.equal(await pupil.js("getCode()"), wrongKey.replace("stric =", "strict ="));
+  assert(await pupil.js('!document.querySelector(".ide-error-pin") && !document.querySelector(".ide-fix").offsetWidth'));
+  await submit(ipStart + "print(ip_network('192.0.2.7', 24))", "fail");
+  assert(await pupil.js('lastCheck.tests[0].verdict === "WA" && editor.getCursor().line === 1 && lastCheck.explanation.why.includes("strict")'));
+  await pupil.js(whyIP + ".click()");
+  await pupil.until('els.details.open && els.detailsBody.textContent.includes("prefixlen")');
+  await pupil.js("closeDetails()");
+  console.log("ok  EGE 13 explains host bits and positional masks, completing strict preserves its value");
+
   await pupil.js('openProblem("ege17-410", true)');
   await pupil.until('currentProblem?.id === "ege17-410" && assistAllowed() && !els.run.disabled');
   await submit("a, b = 22, 44\nprint([a,b])", "fail");

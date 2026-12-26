@@ -1173,6 +1173,24 @@ test("do not offer completions in strings or comments, or overwrite a full keywo
   assert.deepEqual(hints('# open("', ["1.txt"]), []);
 });
 
+test("network keyword completion repairs the key without replacing a supplied strict value", () => {
+  function choices(line, manual = true) {
+    const source = line.replace("|", "");
+    return complete(analyze(source), line.indexOf("|"), [], manual)?.items.map(i => i.name) || [];
+  }
+  for (const line of ["ip_network(s, stric|=False)", "ip_network(s, st|rict = True)",
+    "ip_network(s, strct| = False)", "ip_network(s, |strict=False)",
+    "import ipaddress as ip\nip.IPv4Network(s, STR|ICT = flag)",
+    "from ipaddress import ip_network as make\nmake(\n    s,\n    str|ic = False,\n)"]) {
+    assert.deepEqual(choices(line), ["strict"], line);
+  }
+  assert.deepEqual(choices("ip_network(s, strict=fal|se)"), ["False"]);
+  assert.deepEqual(choices("ip_network(s, st|rict=True)", false), ["strict"]);
+  assert(!choices("print(s, stric|=False)").includes("strict"));
+  assert(!choices("ip_network(s, add|ress=s)").includes("strict"));
+  assert(!choices("ip_network(s, foo|==True)").includes("strict"));
+});
+
 test("attachment completion replaces only the filename and recovers from typing errors on request", () => {
   const files = ["Товар.csv", "Магазин.csv", "Движение_товаров.csv", "", undefined];
   function lookup(example, manual = true) {

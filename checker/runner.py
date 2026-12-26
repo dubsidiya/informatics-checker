@@ -84,6 +84,8 @@ def parse_traceback(stderr: str) -> tuple[str, int | None, str]:
                 student_line = number
             elif error_line is None or name == "script.py" or "/box/" in path:
                 error_line = number
+        if stripped.startswith(("ipaddress.NetmaskValueError:", "ipaddress.AddressValueError:")):
+            stripped = stripped.removeprefix("ipaddress.")
         if ":" in stripped and stripped.split(":", 1)[0].endswith("Error"):
             error_type, _, rest = stripped.partition(":")
             error_type = error_type.strip()

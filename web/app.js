@@ -1450,9 +1450,26 @@ function checkStatus(data) {
   return "Не принято";
 }
 
+function showIpHelp(data) {
+  const exp = data.explanation;
+  if (lastCheck !== data || !assistAllowed() || data.practice_assist !== true || exp?.action !== "ip_help") return;
+  const prose = value => escapeHtml(value).replace(
+    /\b(strict=(?:True|False)|strict|True|False|ip_network|ip_address|IPv4Address|netmask|prefixlen|num_addresses|(?:bin|int|len)\(\))(?=\W|$)/g,
+    "<code>$1</code>"
+  );
+  showDetails(exp.headline, `
+    <section class="ip-advice">
+      <p>${prose(exp.why)}</p>
+      <h3>Что проверить</h3>
+      <p>${prose(exp.how)}</p>
+      <p class="ip-question">${prose(exp.question)}</p>
+    </section>
+  `);
+}
+
 function renderResult(data, savedPosition = capturePagePosition()) {
   setResultOpen(true);
-  if (editor) editor.showRunResult(data, assistAllowed());
+  if (editor) editor.showRunResult(data, assistAllowed(), () => showIpHelp(data));
   else els.code.classList.toggle("syntax-mark", data.status === "syntax");
 
   const passed = data.status === "ok";

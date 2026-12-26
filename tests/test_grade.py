@@ -539,6 +539,72 @@ class GradeTests(unittest.TestCase):
         result = grade_solution(get_problem("ege17-271"), SOLUTIONS["ege17-271"])
         self.assertEqual(result.status, "ok")
 
+    def test_ege13_ipaddress_errors_give_specific_guidance_without_copying_values(self):
+        problem = get_problem("ege13-32")
+        for expression, fragment in [
+            ("ip_network('192.0.2.7/24')", "strict=False"),
+            ("IPv4Network(('192.0.2.7', 24), strict=True)", "strict=False"),
+            ("ip_network('192.0.2.7/39', strict=False)", "от 0 до 32"),
+            ("IPv4Network('192.0.2.0/34')", "от 0 до 32"),
+            ("IPv4Network('192.0.2.0/255.0.255.0')", "подряд"),
+            ("ip_address('192.0.2.7/24')", "без маски"),
+            ("IPv4Address('192.0.2.333')", "от 0 до 255"),
+            ("ip_network('192.0.2.300/24')", "от 0 до 255"),
+            ("ip_network('192.0.2.7/24', stric=False)", "strict"),
+            ("ip_network('192.0.2.7/24', strict=false)", "False"),
+            ("ip_network('192.0.2.7/24', strict=False).netmask()", "без скобок"),
+            ("ip_network('192.0.2.7/24', strict=False).net_mask", "netmask"),
+            ("len(ip_network('192.0.2.0/24'))", "num_addresses"),
+            ("ip_network('192.0.2.0/24').prefixlen()", "без скобок"),
+            ("bin(ip_address('192.0.2.7'))", "int()"),
+        ]:
+            with self.subTest(expression=expression):
+                source = "from ipaddress import *\nnet = " + expression + "\nprint(net)"
+                result = grade_solution(problem, source)
+                self.assertEqual(result.status, "fail")
+                self.assertEqual(result.tests[0].verdict, "RE")
+                public = result.to_dict()
+                exp = public["explanation"]
+                self.assertEqual(exp.get("action"), "ip_help")
+                self.assertEqual(exp["line"], 2)
+                self.assertIn(fragment, exp["why"] + exp["how"])
+                self.assertTrue(exp["question"])
+                self.assertEqual(public["hints"][0]["title"], exp["headline"])
+                self.assertNotIn("192.0.2.", str(public))
+                self.assertNotIn("накопител", str(public))
+                self.assertNotIn("input()", str(public))
+                self.assertFalse(any(public["tests"][0][k] for k in ("got", "expected", "error_type", "stdin")))
+
+    def test_ege13_positional_mask_is_not_strict_and_unrelated_errors_keep_their_feedback(self):
+        problem = get_problem("ege13-32")
+        for source in (
+            "from ipaddress import ip_network as network\nprint(network('192.0.2.7', 24))",
+            "import ipaddress as ips\nnet = ips.ip_network('192.0.2.7', '255.255.255.0')\nprint(net)",
+        ):
+            result = grade_solution(problem, source)
+            self.assertEqual(result.tests[0].verdict, "WA")
+            self.assertEqual(result.explanation.action, "ip_help")
+            self.assertIn("strict", result.explanation.why)
+            self.assertEqual(result.explanation.line, 2)
+        for source in (
+            "from ipaddress import *\nnet = ip_network('192.0.2.7/24', False)\nprint(net)",
+            "import ipaddress\nprint(int('wrong'))",
+            "from ipaddress import *\nprint(int('abc') + int(ip_address('192.0.2.7')))",
+            "def ip_network(a, b): return b\nprint(ip_network('a', 24))",
+            "from ipaddress import ip_network\ndef ip_network(a, b): return b\nprint(ip_network('a', 24))",
+        ):
+            self.assertNotEqual(grade_solution(problem, source).explanation.action, "ip_help", source)
+
+    def test_ege13_dynamic_address_error_uses_only_fixed_text(self):
+        source = ("import ipaddress as ip\nhost = '192.0.2.7'\n"
+                  "for p in range(24, 31):\n    n = ip.ip_network(f'{host}/{p}')\n")
+        result = grade_solution(get_problem("ege13-32"), source)
+        exp = result.to_dict()["explanation"]
+        self.assertEqual(exp.get("action"), "ip_help")
+        self.assertIn("strict=False", exp["how"])
+        self.assertEqual(exp["line"], 4)
+        self.assertNotIn("192.0.2.7", str(exp))
+
     def test_misspelled_table_name_reports_the_open_call_and_public_choices(self):
         problem = get_problem("ege3-160")
         source = "name = 'Магазн.csv'\nwith open(name) as f:\n    print(f.readline())"

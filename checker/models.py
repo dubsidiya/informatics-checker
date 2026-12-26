@@ -130,7 +130,7 @@ class Explanation:
     mentor_path: str = ""
     line: int | None = None
     kind: str = "logic"
-    action: Literal["", "choose_file"] = ""
+    action: Literal["", "choose_file", "ip_help"] = ""
 
 
 @dataclass
@@ -248,7 +248,12 @@ class GradeResult:
             # Tracebacks are English boilerplate. Taking "with"/"base"/"range"
             # from them used to punch holes in Russian advice. Keep only the
             # quoted payload, which can echo the hidden input.
-            found.extend(self._secret_pieces(item.error, from_error=True))
+            error = item.error
+            if self.explanation and self.explanation.action == "ip_help":
+                # CPython quotes public API spellings as suggestions, e.g.
+                # "Did you mean 'strict'?". Keep actual inputs and results secret.
+                error = re.sub(r" Did you mean:? '(?:strict|netmask|prefixlen)'\?$", "", error or "")
+            found.extend(self._secret_pieces(error, from_error=True))
         uniq: list[str] = []
         seen: set[str] = set()
         for secret in sorted(found, key=len, reverse=True):

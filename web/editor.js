@@ -499,7 +499,7 @@ function hintFor(cm, analysis, files, manual) {
       const rest = instance.getLine(pos.line).slice(pos.ch);
       // Ctrl+Space can open mid-identifier. Keep arguments and punctuation
       // after that identifier, instead of duplicating its remaining letters.
-      const replaceWord = item.kind !== "файл" && (match.prefix || left.endsWith("."));
+      const replaceWord = item.kind !== "файл" && (match.prefix || left.endsWith(".") || item.kind === "аргумент");
       const suffix = !replaceWord ? "" : rest.match(/^[\p{L}\p{N}_]+/u)?.[0] || "";
       const end = item.kind === "файл" ? instance.posFromIndex(match.to)
         : suffix ? { line: pos.line, ch: pos.ch + suffix.length } : pos;
@@ -541,7 +541,11 @@ function bindAnalysis(cm, shell, files, settings) {
     message.textContent = `Строка ${number} · ${reason}`;
     message.title = message.textContent + (errors.length > 1 ? ` (${i + 1} из ${errors.length})` : "");
     fix.hidden = !error.fix || !!cm.getOption("readOnly");
-    if (error.fix) fix.textContent = error.fix.file ? "Выбрать файл" : `Вставить «${error.fix.insert}»`;
+    if (error.fix) {
+      fix.textContent = error.fix.explain ? "Разобрать" : error.fix.file ? "Выбрать файл" : `Вставить «${error.fix.insert}»`;
+      if (error.fix.explain) fix.setAttribute("aria-haspopup", "dialog");
+      else fix.removeAttribute("aria-haspopup");
+    }
   }
   function visit(i) {
     if (!errors.length) return;
@@ -558,6 +562,7 @@ function bindAnalysis(cm, shell, files, settings) {
     const error = errors[selected];
     if (!error?.fix || cm.getOption("readOnly")) return;
     const { at, fix } = error;
+    if (fix.explain) return fix.explain();
     if (fix.file) {
       cm.focus();
       cm.setCursor(cm.posFromIndex(fix.file.to));
@@ -609,15 +614,18 @@ function bindAnalysis(cm, shell, files, settings) {
     clearTimeout(lintTimer);
     lint();
   };
-  cm.showRunResult = (data, practice = false) => {
-    const format = practice && data.practice_assist === true && data.explanation?.kind === "format";
-    const line = data.syntax?.line || data.line || ((format || data.explanation?.kind === "runtime") && data.explanation.line);
+  cm.showRunResult = (data, practice = false, explain) => {
+    const assist = practice && data.practice_assist === true;
+    const guided = assist && data.explanation?.action === "ip_help" && explain;
+    const format = assist && data.explanation?.kind === "format";
+    const line = data.syntax?.line || data.line || ((guided || format || data.explanation?.kind === "runtime") && data.explanation.line);
     const reason = data.syntax?.explanation || data.translation || data.detail || data.explanation?.headline || data.message;
     serverResult = [];
     if (data.status !== "ok" && line > 0 && line <= cm.lineCount() && reason) {
       const at = cm.indexFromPos({ line: line - 1, ch: 0 });
       const error = { at, message: reason, whole: true };
-      if (practice && data.practice_assist === true && data.explanation?.action === "choose_file") {
+      if (guided) error.fix = { explain };
+      if (assist && data.explanation?.action === "choose_file") {
         const file = PythonTools.missingFileAt(inspect(), at, at + cm.getLine(line - 1).length, files());
         if (file) error.fix = { file };
       }

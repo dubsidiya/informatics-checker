@@ -452,6 +452,13 @@ class RunnerContractTests(unittest.TestCase):
         os.environ.pop("JUDGE0_URL", None)
         os.environ.pop("JUDGE0_AUTH_TOKEN", None)
 
+    def test_ipaddress_exceptions_keep_the_student_line_and_type(self):
+        from checker.runner import parse_traceback
+
+        for name in ("NetmaskValueError", "AddressValueError"):
+            trace = f'  File "student.py", line 3, in <module>\nipaddress.{name}: invalid'
+            self.assertEqual(parse_traceback(trace), (name, 3, "invalid"))
+
     def test_judge0_prefers_the_innermost_student_frame_over_the_file_launcher(self):
         from checker.runner import parse_traceback
 
