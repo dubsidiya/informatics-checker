@@ -326,6 +326,30 @@ async function checkCatalog(page, site) {
   await page.until('currentProblem?.id === "sum-two" && editor.getValue() === "print(475)"');
   assert(await page.js('!els.search.value && !!els.list.querySelector(".active")'));
   console.log("ok  offline catalog and task recovery, broken link, statement and filename search, Enter, filters and intact draft");
+
+  await page.js(`
+    window.catalogKey = key => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key}));
+    resetFilters.click();
+    query("сумма");
+    window.matchesForSum = filteredProblems().map(p => p.id);
+    resetFilters.click();
+    location.hash = matchesForSum.at(-1);
+  `);
+  await page.until('currentProblem?.id === matchesForSum.at(-1) && !els.run.disabled');
+  await page.js('if (catalogToggle.offsetWidth && catalogToggle.getAttribute("aria-expanded") !== "true") catalogToggle.click(); query("сумма")');
+  assert(await page.js('matchesForSum.length > 40 && els.list.firstElementChild.dataset.id === "sum-two"'));
+  await page.js('catalogKey("ArrowDown")');
+  await page.until('document.activeElement.dataset.id === "sum-two"');
+  assert(await page.js(`
+    els.list.lastElementChild.focus();
+    catalogKey("ArrowDown");
+    document.activeElement.dataset.id === matchesForSum[40]
+  `));
+  assert(await page.js('catalogKey("ArrowUp"); document.activeElement.dataset.id === matchesForSum[39]'));
+  assert(await page.js('catalogKey("Escape"); document.activeElement === els.search && currentProblem.id === matchesForSum.at(-1)'));
+  await page.js('catalogKey("Enter")');
+  await page.until('currentProblem?.id === "sum-two" && editor.getValue() === "print(475)"');
+  console.log("ok  new search starts on the first page, arrow keys cross page boundaries and Escape preserves the draft");
 }
 
 async function checkTrial(page, site) {

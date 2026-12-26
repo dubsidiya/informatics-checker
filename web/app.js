@@ -871,7 +871,10 @@ function renderList() {
   filterToggle.classList.toggle("active", hideSolved || repeatErrorsMode);
   renderProgress();
   const pageSize = 40;
-  const active = items.findIndex((item) => item.id === currentId);
+  // While typing, show the highest-ranked match even when the open task
+  // appears several pages later. Opening a task restores its own page.
+  const ranking = !examMode && searchQuery.trim() && document.activeElement === els.search;
+  const active = ranking ? -1 : items.findIndex((item) => item.id === currentId);
   let page = Math.max(0, Math.floor(active / pageSize));
   function displayPage() {
     els.list.replaceChildren();
@@ -905,17 +908,36 @@ function renderList() {
         line.append(snippet[0], match, snippet[2]);
         button.append(line);
       }
-      button.addEventListener("click", () => {
+      button.addEventListener("click", event => {
         if (catalogToggle.getAttribute("aria-expanded") === "true") {
           catalogToggle.setAttribute("aria-expanded", "false");
           els.title.focus({ preventScroll: true });
         }
         if (currentProblem?.id !== item.id) openProblem(item.id, true);
-        else els.title.focus({ preventScroll: true });
+        if (!event.detail || currentProblem?.id === item.id) els.title.focus({ preventScroll: true });
+      });
+      button.addEventListener("keydown", event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === "Escape" && !examMode) {
+          event.preventDefault();
+          els.search.focus();
+          return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const index = start + offset + (event.key === "ArrowDown" ? 1 : -1);
+        if (index < 0 && !examMode) els.search.focus();
+        if (!items[index]) return;
+        const target = Math.floor(index / pageSize);
+        if (target !== page) {
+          page = target;
+          displayPage();
+        }
+        els.list.children[index % pageSize].focus();
       });
       els.list.appendChild(button);
     }
-    const selected = els.list.querySelector(".active");
+    const selected = !ranking && els.list.querySelector(".active");
     if (selected) {
       const row = selected.getBoundingClientRect();
       const list = els.list.getBoundingClientRect();
@@ -1918,13 +1940,18 @@ els.search.addEventListener("input", () => {
 });
 
 els.search.addEventListener("keydown", async event => {
-  if (event.key !== "Enter" || event.isComposing || examMode) return;
+  if (!["Enter", "ArrowDown"].includes(event.key) || event.isComposing || examMode ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
   const text = searchQuery;
   if (search.parse(text).full) await search.ready();
   if (text !== searchQuery || document.activeElement !== els.search || examMode || practicePaused) return;
   const first = els.list.querySelector("button[data-id]");
   if (!first) return;
+  if (event.key === "ArrowDown") {
+    first.focus();
+    return;
+  }
   first.click();
   els.title.focus({ preventScroll: true });
 });

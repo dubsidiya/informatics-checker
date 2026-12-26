@@ -107,7 +107,8 @@
             <select id="topic-filters"></select>
           </label>
           <label class="filter-label" for="task-search"><span class="sr-only">Найти задачу</span><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#find"/></svg>
-            <input id="task-search" class="task-search" type="search" maxlength="160" placeholder="Номер, текст или файл" aria-controls="task-list" enterkeyhint="search">
+            <input id="task-search" class="task-search" type="search" maxlength="160" placeholder="Номер, текст или файл" aria-controls="task-list" aria-describedby="search-keys" enterkeyhint="search">
+            <span class="sr-only" id="search-keys">Enter открывает первую задачу. Стрелками вниз и вверх выберите результат. Esc вернёт к поиску.</span>
           </label>
           <div>
             <p class="sr-only" id="level-label">Уровень</p>
