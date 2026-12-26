@@ -5,7 +5,9 @@ from ipaddress import IPv4Address, IPv4Network
 from itertools import permutations, product
 from math import comb
 
+from checker.ans_review import build_payload, practice_step
 from checker.catalog import validate_exam_bank
+from checker.mentor_safety import exposes_answer
 from checker.problems import DATA_PATH, archived_summaries, distinct_problems, exam_bank, get_problem, list_summaries
 from checker.store import pick_exam_ids
 from checker.explain import attach_explanation, deepen_explanation
@@ -52,6 +54,32 @@ def possible_orders(statement):
 
 
 class ExamBankTests(unittest.TestCase):
+    def test_quick_steps_cover_the_entire_bank_and_match_the_webhook(self):
+        wrong = {"status": "fail", "explanation": {"kind": "logic"}, "tests": [{"verdict": "WA"}]}
+        for pid in exam_bank():
+            with self.subTest(pid=pid):
+                p = get_problem(pid)
+                step = practice_step(p, wrong)
+                self.assertEqual(step, p.self_check)
+                self.assertTrue(0 < len(step) <= 260)
+                self.assertFalse(exposes_answer(step, p))
+                payload = build_payload(1, p, "print(-1)", wrong, 1)
+                self.assertEqual(payload["checker_explanation"]["next_step"], step)
+                self.assertFalse(practice_step(p, {**wrong, "practice_assist": False}))
+                self.assertFalse(practice_step(p, {**wrong, "status": "ok"}))
+
+    def test_quick_steps_filter_unsafe_text_and_preserve_specific_errors(self):
+        p = get_problem("ege25-313")
+        wrong = {"status": "fail", "tests": [{"verdict": "WA"}]}
+        for unsafe in (p.tests[0].stdout, solution_source(p.id), "x" * 261):
+            step = practice_step(p, {**wrong, "explanation": {"kind": "format", "why": unsafe}})
+            self.assertEqual(step, p.output_format)
+        logic = {**wrong, "explanation": {"kind": "logic"}}
+        self.assertFalse(practice_step(get_problem("sum-two"), logic))
+        self.assertFalse(practice_step(p, {**logic, "tests": [{"verdict": "RE"}, {"verdict": "WA"}]}))
+        ip = {"kind": "logic", "action": "ip_help", "why": "Проверь биты маски."}
+        self.assertEqual(practice_step(get_problem("ege13-32"), {**wrong, "explanation": ip}), ip["why"])
+
     def test_guides_cover_every_published_question_without_spoilers(self):
         for pid in exam_bank():
             with self.subTest(pid=pid):

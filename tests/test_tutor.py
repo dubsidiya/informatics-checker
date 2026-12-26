@@ -556,7 +556,7 @@ class TutorApiTests(unittest.TestCase):
         self.assertNotIn("Свой вопрос", index)
         self.assertNotIn("tutor-input", app_js)
         self.assertNotIn("tutor-form", app_js)
-        self.assertIn('/static/app.js?v=20261226retry"', index)
+        self.assertIn('/static/app.js?v=20261226hints"', index)
         self.assertIn('/static/style.css?v=20261226address"', index)
         playground = (WEB / "playground.html").read_text(encoding="utf-8")
         for surface, html in (("practice", index), ("control", page), ("playground", playground)):
@@ -1034,10 +1034,15 @@ class TutorLiveAnsTests(unittest.TestCase):
     def test_ege_mentor_gets_the_same_small_experiment_as_the_student(self):
         cookie, csrf = self._student("Concrete hints")
         cases = [
+            ("ege1-193", "print(1, 2)", "пробел"),
+            ("ege8-32", "print(0)", "ADA и AAD"),
             ("ege12-480", "print(0)", "110 и 1110"),
             ("ege15-543", "print(0)", "x = y = 9"),
             ("ege16-131", "def f(n):\n    return 1 if n == 1 else n * f(n-1)\nprint(f(2023)//f(2020))",
              "общий множитель"),
+            ("ege17-410", "a = (1, 2)\nprint((a[0], a[1]))", "Строка 2"),
+            ("ege25-313", "print(0, 0)", "второе число на 2023"),
+            ("ege27-79-2027", "print(0, 0)", "диаметр"),
         ]
         for i, (pid, code, phrase) in enumerate(cases, 1):
             with self.subTest(pid=pid):

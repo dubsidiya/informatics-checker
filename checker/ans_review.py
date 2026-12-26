@@ -134,12 +134,35 @@ def previous_attempt_summary(student_id: str, problem_id: str, attempt_id: int, 
 
 
 def practice_step(problem: Any, result: dict) -> str:
-    """Offer a small, task-specific experiment without guessing the student's mistake."""
-    if (getattr(problem, "guide", None) and {"ege12", "ege15", "ege16"}.intersection(problem.tags)
-            and (result.get("explanation") or {}).get("kind") == "logic"
-            and any(t.get("verdict") == "WA" for t in result.get("tests") or [])):
-        if not exposes_answer(problem.self_check, problem):
-            return problem.self_check
+    """Choose one public step for the pupil and the pending @ans review."""
+    if result.get("status") == "ok" or result.get("practice_assist") is False:
+        return ""
+    exp = result.get("explanation") or {}
+    kind = exp.get("kind")
+    if exp.get("action") == "ip_help" or kind in {"syntax", "runtime"}:
+        # A failed run cannot tell us whether the algorithm is correct.
+        candidates = [exp.get("why"), exp.get("how")]
+    elif getattr(problem, "guide", None) and kind in {"logic", "format"}:
+        # Only the published EGE bank has reviewed guides. The checker may
+        # also replay an older result without its detailed test records.
+        tests = result.get("tests") or []
+        if tests and next((t.get("verdict") for t in tests if t.get("verdict") != "OK"), None) != "WA":
+            return ""
+        if kind == "format":
+            parts = [exp.get("why"), exp.get("how")]
+            detail = " ".join(dict.fromkeys(part for part in parts if part))
+            line = exp.get("line")
+            if line and detail:
+                detail = f"Строка {line}. {detail}"
+            candidates = [detail, problem.output_format]
+        else:
+            candidates = [problem.self_check, problem.pitfall, problem.guide.start]
+    else:
+        return ""
+    for candidate in candidates:
+        tip = (candidate or "").strip().replace("`", "")
+        if tip and len(tip) <= 260 and "скрытый ответ" not in tip and not exposes_answer(tip, problem):
+            return tip
     return ""
 
 
@@ -175,7 +198,8 @@ def build_payload(
         "tests": tests[:12],
         "checker_explanation": {k: explanation.get(k) for k in ("headline", "what", "why", "how", "mentor") if explanation.get(k)},
     }
-    if step := practice_step(problem, result_dict):
+    step = practice_step(problem, result_dict)
+    if step and step != explanation.get("why"):
         payload["checker_explanation"]["next_step"] = step
     previous = previous_attempt_summary(student_id, problem.id, attempt_id, code) if student_id else None
     if previous:
