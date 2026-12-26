@@ -723,6 +723,49 @@ test("a late account save cannot populate the next teacher session", async () =>
   assert.equal(nodes["account-note"].textContent, "Новый вход");
 });
 
+test("the discussion list filters individual attempts and keeps the best result separate", () => {
+  const { ctx, nodes } = teacherPage();
+  const run = script => require("node:vm").runInContext(script, ctx);
+  run(`
+    problems = [{id: "p", title: "Сумма", topic: "Циклы"}];
+    summary.students = [{name: "Имя <b>", id: "s", problems: {p: {
+      ts: 500, attempts: 2, best_status: "ok", best_attempt_id: 8, discussion_id: 7
+    }}}];
+    summary.discussions = [{id: 7, problem_id: "p", student_id: "s", student: "Имя <b>", ts: 450, label: "Уточнить"}];
+    renderDiscussions();
+    renderGrid();
+  `);
+  assert.match(nodes["discuss-list"].innerHTML, /data-attempt="7"/);
+  assert.match(nodes["discuss-list"].innerHTML, /Имя &lt;b&gt;/);
+  assert.match(nodes.grid.innerHTML, /cell-result"[^>]+data-attempt="8"/);
+  assert.match(nodes.grid.innerHTML, /discussion-mark"[^>]+data-attempt="7"/);
+  run('query = "другой"; renderDiscussions()');
+  assert.equal(nodes["discuss-count"].hidden, true);
+  run('query = "сумма"; renderDiscussions()');
+  assert.equal(nodes["discuss-count"].textContent, 1);
+  run('period = "today"; loadedSince = 460; renderDiscussions()');
+  assert.doesNotMatch(nodes["discuss-list"].innerHTML, /data-attempt/);
+  ctx.clearTeacherState();
+  assert.equal(nodes["discuss-list"].innerHTML, "");
+});
+
+test("only the relevant control program gets a discussion prompt and escaped line highlight", () => {
+  const { ctx } = teacherPage();
+  const rows = [
+    { id: "n", ok: true, code: "print(42)" },
+    { id: "game", part: "19", code: "# <chat>\nprint(12)", ok: true },
+    { id: "game", part: "20", ok: false },
+  ];
+  const notes = [{ row: 1, line: 1, reason: "Подпись <b>", question: "Как работает цикл?" }];
+  const [clean, marked] = ctx.controlReviewGroups(rows, notes);
+  assert.doesNotMatch(ctx.controlReviewHtml(clean), /discussion-note/);
+  const html = ctx.controlReviewHtml(marked);
+  assert.equal(html.split("discussion-note").length, 2);
+  assert.match(html, /Подпись &lt;b&gt;/);
+  assert.match(html, /<mark># &lt;chat&gt;<\/mark>\nprint\(12\)/);
+  assert.match(html, /не доказывает использование ИИ/);
+});
+
 test("the teacher sees the shared game code for a mistake in question 20", () => {
   const { ctx } = teacherPage();
   const groups = ctx.controlReviewGroups([

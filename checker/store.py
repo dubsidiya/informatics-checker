@@ -16,6 +16,7 @@ from typing import Any
 
 from checker.auth import hash_pin, hash_token, new_token, verify_pin
 from checker.config import get_config, reset_config
+from checker.discussion import DiscussionIndex
 from checker.migrations import (
     CURRENT_SCHEMA_VERSION,
     _normalise_name,
@@ -28,6 +29,7 @@ _LOCK = threading.Lock()
 _READY_FOR = ""
 _CONN: sqlite3.Connection | None = None
 _CONN_PATH = ""
+_DISCUSSIONS = DiscussionIndex()
 
 
 def db_path() -> Path:
@@ -62,7 +64,7 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_store() -> None:
-    global _READY_FOR
+    global _READY_FOR, _DISCUSSIONS
     with _LOCK:
         marker = str(db_path())
         if _READY_FOR == marker:
@@ -107,6 +109,7 @@ def init_store() -> None:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_mentor_due ON mentor_retries(due)")
+        _DISCUSSIONS = DiscussionIndex()
         _READY_FOR = marker
 
 
@@ -729,6 +732,23 @@ def export_backup_json() -> dict[str, Any]:
     }
 
 
+def teacher_discussions(through: int) -> dict[int, list[dict]]:
+    """Fetch only unseen programs in short batches. Leave grading free to write."""
+    init_store()
+    index = _DISCUSSIONS
+
+    def read_batch(after, end):
+        with _LOCK:
+            if index is not _DISCUSSIONS:
+                return []
+            return _connect().execute("""
+                SELECT id, ts, student_id, problem_id, status, code FROM attempts
+                WHERE id > ? AND id <= ? ORDER BY id LIMIT 32
+            """, (after, end)).fetchall()
+
+    return index.notes(through, read_batch)
+
+
 def summarize(*, since: float = 0.0) -> dict[str, Any]:
     init_store()
     with _LOCK:
@@ -755,6 +775,8 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
                WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 200""",
             (since,),
         ).fetchall()
+    notes = teacher_discussions(max((row["id"] for row in rows), default=0))
+    discussions = []
     view_counts = Counter()
     for row in view_rows:
         key = row["student_id"] or f"name:{row['student']}"
@@ -797,6 +819,12 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
                 "best_total": row["total"],
             },
         )
+        if row["id"] in notes:
+            cell["discussion_id"] = row["id"]
+            discussions.append({
+                "id": row["id"], "student": name, "student_id": sid, "ts": row["ts"], "problem_id": pid,
+                "label": notes[row["id"]][0]["label"],
+            })
         cell["attempts"] += 1
         cell["failures"] += int(row["status"] != "ok")
         cell["status"] = row["status"]
@@ -916,6 +944,7 @@ def summarize(*, since: float = 0.0) -> dict[str, Any]:
             for row in recent_views
         ],
         "controls": control_report(since=since),
+        "discussions": discussions[::-1],
         "recent": recent,
     }
 
@@ -1758,6 +1787,7 @@ def _restore_exams(conn: sqlite3.Connection, exams: list) -> tuple[dict[tuple[st
 
 
 def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
+    global _DISCUSSIONS
     if not isinstance(payload, dict) or payload.get("format") != "informatics-checker-backup":
         raise ValueError("bad backup")
     version = int(payload.get("version") or 0)
@@ -1943,6 +1973,7 @@ def restore_backup_json(payload: dict[str, Any]) -> dict[str, Any]:
             )
             inserted += 1
         # No session may outlive a successful restore. A failed one changes nothing.
+        _DISCUSSIONS = DiscussionIndex()
         now = time.time()
         conn.execute("UPDATE teacher_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))
         conn.execute("UPDATE student_sessions SET revoked_at = ? WHERE revoked_at IS NULL", (now,))

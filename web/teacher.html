@@ -68,6 +68,7 @@
       <div class="teacher-tabs" role="tablist" aria-label="Разделы кабинета">
         <button type="button" class="teacher-tab" role="tab" id="tab-now" data-view="now" aria-controls="view-now" aria-selected="true">Сейчас</button>
         <button type="button" class="teacher-tab" role="tab" id="tab-journal" data-view="journal" aria-controls="view-journal" aria-selected="false">Журнал</button>
+        <button type="button" class="teacher-tab" role="tab" id="tab-discuss" data-view="discuss" aria-controls="view-discuss" aria-selected="false">Обсудить <span id="discuss-count" hidden></span></button>
         <button type="button" class="teacher-tab" role="tab" id="tab-controls" data-view="controls" aria-controls="view-controls" aria-selected="false">Контрольные</button>
         <button type="button" class="teacher-tab" role="tab" id="tab-analytics" data-view="analytics" aria-controls="view-analytics" aria-selected="false">Сводка</button>
         <button type="button" class="teacher-tab" role="tab" id="tab-accounts" data-view="accounts" aria-controls="view-accounts" aria-selected="false">Аккаунты</button>
@@ -111,6 +112,14 @@
             </div>
           </div>
           <div id="grid" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="view-discuss" class="teacher-view hidden" role="tabpanel" aria-labelledby="tab-discuss">
+        <div class="panel">
+          <h2>Возможная помощь ИИ</h2>
+          <p class="muted">По коду нельзя надёжно определить авторство. Откройте попытку, чтобы увидеть причину отметки и вопрос ученику.</p>
+          <div id="discuss-list"></div>
         </div>
       </section>
 

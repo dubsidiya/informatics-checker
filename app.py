@@ -86,6 +86,7 @@ from checker.store import (
     get_attempt,
     get_student_session,
     get_teacher_session,
+    teacher_discussions,
     import_journal,
     init_store,
     latest_attempt,
@@ -2059,7 +2060,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if method != "HEAD":
             attempt = dict(attempt)
-            if attempt["problem_id"] == "control":
+            notes = teacher_discussions(attempt["id"]).get(attempt["id"])
+            if notes:
+                attempt["discussion"] = notes
+            if attempt.get("problem_id") == "control":
                 attempt["code"] = annotate_review(str(attempt.get("code") or ""))
             else:
                 # Resolve the original ID, including archived tasks and aliases.
