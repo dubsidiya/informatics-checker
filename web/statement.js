@@ -81,24 +81,3 @@ function problemUrl(id) {
   url.hash = id;
   return url.href;
 }
-
-async function copyClassroomText(button, value) {
-  let copied = false;
-  try {
-    await navigator.clipboard.writeText(value);
-    copied = true;
-  } catch {
-    // Plain HTTP on a classroom network can lack the Clipboard API.
-    const temp = document.createElement("textarea");
-    temp.className = "sr-only";
-    temp.value = value;
-    temp.readOnly = true;
-    button.after(temp);
-    temp.focus({ preventScroll: true });
-    temp.select();
-    try { copied = document.execCommand("copy"); } catch { /* use manual selection */ }
-    temp.remove();
-    button.focus({ preventScroll: true });
-  }
-  return copied;
-}

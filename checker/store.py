@@ -447,6 +447,37 @@ def list_attempts(
     return [_attempt_payload(row) for row in rows]
 
 
+def student_attempts(student_id: str) -> dict[str, Any]:
+    """Keep all versions selectable without loading programs or teacher notes."""
+    init_store()
+    with _LOCK:
+        rows = _connect().execute(
+            """SELECT id, ts, problem_id, status, passed, total, exam_id IS NOT NULL AS exam
+               FROM attempts WHERE student_id = ? ORDER BY ts DESC, id DESC""",
+            (student_id,),
+        ).fetchall()
+    return {
+        "attempts": [dict(row) for row in rows],
+        "archived": archived_summaries(row["problem_id"] for row in rows),
+    }
+
+
+def student_program(student_id: str, attempt_id: int) -> dict[str, Any] | None:
+    init_store()
+    with _LOCK:
+        row = _connect().execute(
+            "SELECT problem_id, code FROM attempts WHERE student_id = ? AND id = ?",
+            (student_id, attempt_id),
+        ).fetchone()
+    if not row:
+        return None
+    if row["problem_id"] == "control":
+        from checker.control import student_programs
+
+        return {"programs": student_programs(row["code"])}
+    return {"code": row["code"] or ""}
+
+
 def get_attempt(attempt_id: int) -> dict[str, Any] | None:
     init_store()
     with _LOCK:

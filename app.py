@@ -114,7 +114,9 @@ from checker.store import (
     revoke_student_session,
     revoke_teacher_session,
     start_exam,
+    student_attempts,
     student_exam,
+    student_program,
     student_progress,
     summarize,
     update_exam,
@@ -902,11 +904,17 @@ class Handler(SimpleHTTPRequestHandler):
                     state["practice_assist"] = not active_assessment(session["student_id"])
             self._send_json(state, head=method == "HEAD")
             return
-        if path in {"/", "/playground"} and not practice_open():
+        if path in {"/", "/playground", "/profile"} and not practice_open():
             self._redirect("/control")
             return
         if path == "/":
             self._send_html(WEB / "index.html", method)
+            return
+        if path == "/profile":
+            if not self._student():
+                self._redirect("/")
+                return
+            self._send_html(WEB / "profile.html", method)
             return
         if path == "/playground":
             self._send_file(WEB / "playground.html", "text/html; charset=utf-8", method)
@@ -993,6 +1001,9 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=method == "HEAD")
                 return
             self._send_json(student_progress(session["student"], student_id=session["student_id"]), head=method == "HEAD")
+            return
+        if path == "/api/student/attempts" or path.startswith("/api/student/attempts/"):
+            self._student_history(path, method)
             return
         if path == "/api/student/me":
             session = self._student()
@@ -2112,6 +2123,27 @@ class Handler(SimpleHTTPRequestHandler):
         # read them as the next request line. Tell the client to reconnect.
         self.close_connection = True
         self._send_json({"detail": "Некорректный запрос"}, 400, close=True)
+
+    def _student_history(self, path: str, method: str) -> None:
+        head = method == "HEAD"
+        session = self._student()
+        if not session:
+            self._send_json({"detail": "Сначала войди в аккаунт."}, 401, head=head)
+            return
+        owner = session["student_id"]
+        if not practice_open() or active_assessment(owner):
+            self._send_json({"detail": "История решений временно закрыта."}, 403, head=head)
+            return
+        if path == "/api/student/attempts":
+            result = student_attempts(owner)
+        else:
+            key = path.removeprefix("/api/student/attempts/")
+            attempt_id = int(key) if len(key) <= 19 and key.isascii() and key.isdecimal() else 0
+            result = student_program(owner, attempt_id) if 0 < attempt_id < 2**63 else None
+            if result is None:
+                self._send_json({"detail": "Попытка не найдена."}, 404, head=head)
+                return
+        self._send_json({"student_id": owner, **result}, head=head)
 
     def _send_attempt(self, attempt: dict | None, missing: str, method: str) -> None:
         if not attempt:

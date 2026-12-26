@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Песочница Python</title>
   <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
-  <script src="/static/storage.js?v=20261225exam"></script>
+  <script src="/static/storage.js?v=20261226trial"></script>
   <script src="/static/theme.js?v=20261225cache"></script>
-  <link rel="stylesheet" href="/static/style.css?v=20261225compare">
+  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
   <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/hint/show-hint.min.css">
   <link rel="stylesheet" href="/vendor/codemirror/addon/fold/foldgutter.min.css">
@@ -30,7 +30,10 @@
           <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
         </button>
         <div id="account-signed" class="account-signed hidden">
-          <strong id="account-name"></strong>
+          <a class="profile-link" href="/profile">
+            <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#user"/></svg>
+            <span>Мой кабинет<strong id="account-name"></strong></span>
+          </a>
           <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
         </div>
       </div>

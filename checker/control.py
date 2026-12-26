@@ -1157,6 +1157,23 @@ def review_rows(raw: str) -> list[dict]:
     return [item for item in parsed if isinstance(item, dict)]
 
 
+def student_programs(raw: str) -> list[dict[str, str]]:
+    """A control's journal entry also contains the grading key. Only return pupils' code."""
+    programs = []
+    for row in review_rows(raw):
+        code = row.get("code")
+        if not isinstance(code, str) or not code.strip():
+            continue
+        title = row.get("title")
+        if not isinstance(title, str) or not title:
+            title = "Задание"
+        # A game has one program stored alongside its first answer.
+        if row.get("part"):
+            title = re.sub(r" · Задание (19|20|21)$", "", title)
+        programs.append({"title": title, "code": code})
+    return programs
+
+
 def _saved_question(row: dict) -> dict | None:
     """A journal may be imported. Do not send arbitrary archived fields to the renderer."""
     task = row["grading"].get("question")

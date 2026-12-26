@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мой кабинет · Проверяльщик</title>
+  <link rel="icon" href="/favicon.svg?v=paper" type="image/svg+xml">
+  <script src="/static/storage.js?v=20261226trial"></script>
+  <script src="/static/theme.js?v=20261225cache"></script>
+  <link rel="stylesheet" href="/static/style.css?v=20261226trial">
+  <link rel="stylesheet" href="/vendor/codemirror/lib/codemirror.min.css">
+  <link rel="stylesheet" href="/static/editor.css?v=20261226statement">
+  <link rel="stylesheet" href="/static/profile.css?v=20261226profile">
+</head>
+<body class="profile-page">
+  <a class="skip-link" href="#main">К моим решениям</a>
+  <header class="masthead">
+    <div class="top">
+      <div class="brand"><img src="/favicon.svg?v=paper" width="30" height="30" alt="">Проверяльщик</div>
+      <nav class="site-nav" aria-label="Разделы">
+        <a href="/">Задачи</a>
+        <a href="/control">Контрольная</a>
+        <a href="/playground">Песочница</a>
+        <a href="/profile" aria-current="page">Мой кабинет</a>
+      </nav>
+      <div class="top-tools">
+        <button id="theme-toggle" type="button" class="icon-btn theme-toggle" aria-label="Переключить тему">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#sun"/></svg><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#moon"/></svg>
+        </button>
+        <div id="account-signed" class="account-signed hidden">
+          <strong id="account-name"></strong>
+          <button type="button" id="account-logout" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#logout"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main class="page" id="main">
+    <div class="profile-intro">
+      <h1>Мой кабинет</h1>
+      <dl id="totals" hidden>
+        <div><dt>Решено задач</dt><dd id="solved"></dd></div>
+        <div><dt>В работе</dt><dd id="started"></dd></div>
+        <div><dt>Проверок кода</dt><dd id="checks"></dd></div>
+        <div><dt>Контрольных</dt><dd id="papers"></dd></div>
+      </dl>
+    </div>
+    <section class="panel" id="notice">
+      <p role="status">Загружаю решения…</p>
+      <button id="reload" type="button" class="ghost-link" hidden>Повторить</button>
+      <a class="primary" id="to-practice" href="/" hidden>К задачам</a>
+    </section>
+    <div id="history" hidden>
+      <section id="library" class="panel" aria-labelledby="library-title">
+        <div class="library-head">
+          <h2 id="library-title">Мои решения</h2>
+          <select id="filter" aria-label="Показать решения">
+            <option value="all">Все</option>
+            <option value="solved">Решённые</option>
+            <option value="unfinished">В работе</option>
+            <option value="draft">Черновики</option>
+            <option value="control">Контрольные</option>
+          </select>
+        </div>
+        <label class="filter-label">
+          <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#find"/></svg>
+          <input type="search" class="task-search" id="search" aria-label="Поиск по названию, теме или номеру" placeholder="Название, тема или номер">
+        </label>
+        <div id="works"></div>
+        <p id="no-matches" class="muted" role="status" hidden>Ничего не нашлось. Измени запрос или фильтр.</p>
+      </section>
+      <section class="panel" id="review" aria-labelledby="task-name" hidden>
+        <button type="button" id="back" class="ghost-link">← К списку решений</button>
+        <div class="review-heading">
+          <div>
+            <p id="topic"></p>
+            <h2 id="task-name" tabindex="-1"></h2>
+          </div>
+          <a id="open-task" class="primary" href="/">К задаче <svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#next"/></svg></a>
+        </div>
+        <div class="version-row">
+          <label for="version" id="version-label">Версия</label>
+          <select id="version"></select>
+          <span id="verdict" role="status"></span>
+        </div>
+        <p id="code-message" class="muted" role="status"></p>
+        <button id="retry" type="button" class="ghost-link" hidden>Загрузить ещё раз</button>
+        <div id="program" hidden>
+          <div class="ide" id="viewer">
+            <div class="ide-bar">
+              <strong>Python</strong>
+              <button type="button" id="copy"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons.svg#copy"/></svg> Копировать</button>
+              <button type="button" id="download">Скачать .py</button>
+            </div>
+            <div id="source"></div>
+          </div>
+          <div id="copy-status" role="status"></div>
+        </div>
+      </section>
+    </div>
+    <p class="app-version"><!--APP_VERSION--></p>
+  </main>
+  <script src="/vendor/codemirror/lib/codemirror.min.js"></script>
+  <script src="/vendor/codemirror/mode/python/python.min.js"></script>
+  <script src="/static/student-auth.js?v=20261225session"></script>
+  <script src="/static/profile.js?v=20261226profile"></script>
+</body>
+</html>

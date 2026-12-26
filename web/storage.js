@@ -140,11 +140,43 @@ function watchPracticePage(editor, update, siteQuery) {
   return check;
 }
 
-function downloadPythonDraft(code) {
+async function copyClassroomText(button, value) {
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    copied = true;
+  } catch {
+    // Plain HTTP on a classroom network can lack the Clipboard API.
+    const temp = document.createElement("textarea");
+    temp.className = "sr-only";
+    temp.value = value;
+    temp.readOnly = true;
+    button.after(temp);
+    temp.focus({ preventScroll: true });
+    temp.select();
+    try { copied = document.execCommand("copy"); } catch { /* use manual selection */ }
+    temp.remove();
+    button.focus({ preventScroll: true });
+  }
+  return copied;
+}
+
+async function copyText(button, value, message = "Скопировано") {
+  const copied = await copyClassroomText(button, value);
+  const status = document.getElementById("copy-status");
+  status.textContent = copied ? message : "Не удалось скопировать. Выдели текст вручную.";
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => { status.textContent = ""; }, 2000);
+  return copied;
+}
+
+let copyTimer;
+
+function downloadPythonDraft(code, filename = "draft.py") {
   const link = document.createElement("a");
   const url = URL.createObjectURL(new Blob([code], { type: "text/plain;charset=utf-8" }));
   link.href = url;
-  link.download = "draft.py";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

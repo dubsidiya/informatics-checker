@@ -1977,24 +1977,14 @@ document.getElementById("jump-task").addEventListener("click", () => {
 
 els.run.addEventListener("click", check);
 
-copyLink.onclick = () => {
+copyLink.onclick = async () => {
   if (!currentProblem || examMode || practicePaused) return;
-  copyText(copyLink, problemUrl(currentProblem.id), "Ссылка на задачу скопирована");
+  const url = problemUrl(currentProblem.id);
+  if (!await copyText(copyLink, url, "Ссылка на задачу скопирована")) {
+    window.prompt("Скопируй ссылку на задачу", url);
+  }
 };
 
-async function copyText(button, value, message = "Скопировано") {
-  const copied = await copyClassroomText(button, value);
-  if (!copied && button === copyLink) {
-    window.prompt("Скопируй ссылку на задачу", value);
-    return;
-  }
-  const status = document.getElementById("copy-status");
-  status.textContent = copied ? message : "Не удалось скопировать. Выдели текст вручную.";
-  clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => { status.textContent = ""; }, 2000);
-}
-
-let copyTimer;
 function copyCode() {
   copyText(els.copy, getCode());
 }

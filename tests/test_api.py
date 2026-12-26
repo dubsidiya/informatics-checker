@@ -668,6 +668,52 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("ChatGPT", json.dumps(board["discussions"]))
         self.assertNotIn("discussion", json.dumps(self._request("GET", "/api/progress", cookie=student)[2]))
 
+    def test_personal_history_only_returns_own_programs(self):
+        from checker.access import set_practice_open
+
+        base = "/api/student/attempts"
+        owner, _ = self._student("Кабинет А")
+        peer, _ = self._student("Кабинет Б")
+        sid = self._request("GET", "/api/student/me", cookie=owner)[2]["student_id"]
+        other = self._request("GET", "/api/student/me", cookie=peer)[2]["student_id"]
+        # Journal names may be identical, or change since the submission.
+        def attempt(student, pid, code):
+            return record_attempt("Тёзка", pid, "fail", 0, 3, "private feedback", code,
+                                  student_id=student, ts=123, explanation={"why": "private"})
+
+        aid = attempt(sid, "sum-two", 'print("<b>код</b>")\n')
+        later = attempt(sid, "sum-two", "print(2)")
+        foreign = attempt(other, "sum-two", "print(333)")
+        paper = attempt(sid, "control", json.dumps([
+            {"id": "game", "part": "19", "title": "Игра · Задание 19", "code": "print(4)",
+             "answer": "4", "grading": {"expected": "secret", "question": {"hint": "secret"}}},
+            {"id": "game", "part": "20", "title": "Игра · Задание 20", "expected": "secret"},
+            {"title": "Задача", "code": "print(55)", "stdin": "secret"},
+        ]))
+        old = attempt(sid, "control", "broken review with secret")
+        self.assertEqual(self._request("GET", "/profile")[0], 302)
+        self.assertIn("Мой кабинет", self._request("GET", "/profile", cookie=owner)[2])
+        status, headers, history = self._request("GET", base + "?student_id=" + other, cookie=owner)
+        self.assertEqual(status, 200)
+        self.assertIn(("Cache-Control", "no-store"), headers)
+        self.assertEqual([row["id"] for row in history["attempts"]], [old, paper, later, aid])
+        self.assertNotIn("private", str(history))
+        self.assertNotIn("code", str(history))
+        self.assertEqual(self._request("GET", f"{base}/{aid}", cookie=owner)[2],
+                         {"student_id": sid, "code": 'print("<b>код</b>")\n'})
+        self.assertEqual(self._request("GET", f"{base}/{paper}", cookie=owner)[2], {
+            "student_id": sid, "programs": [{"title": "Игра", "code": "print(4)"},
+                                              {"title": "Задача", "code": "print(55)"}]})
+        self.assertEqual(self._request("GET", f"{base}/{old}", cookie=owner)[2]["programs"], [])
+        for key in (foreign, "missing", 2**63, 0, -1):
+            self.assertEqual(self._request("GET", f"{base}/{key}", cookie=owner)[0], 404)
+        self.assertEqual(self._request("HEAD", f"{base}/{paper}", cookie=peer)[0], 404)
+        self.addCleanup(set_practice_open, True)
+        set_practice_open(False)
+        for url in (base, f"{base}/{aid}"):
+            self.assertEqual(self._request("GET", url)[0], 401)
+            self.assertEqual(self._request("GET", url, cookie=owner)[0], 403)
+
     def test_practice_help_is_suspended_for_both_assessments(self):
         from checker.problems import get_problem
 
@@ -691,7 +737,9 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self._request("GET", "/api/site?assist=1", cookie=cookie)[2],
                              {"practice": True, "practice_assist": False})
             for _ in range(10):
-                record_attempt(name, pid, "fail", 0, 1, "Ошибка", "print(-1)", student_id=sid)
+                aid = record_attempt(name, pid, "fail", 0, 1, "Ошибка", "print(-1)", student_id=sid)
+            for url in ("/api/student/attempts", f"/api/student/attempts/{aid}"):
+                self.assertEqual(self._request("GET", url, cookie=cookie)[0], 403)
             _, _, card = self._request("GET", "/api/problems/" + pid, cookie=cookie)
             self.assertEqual(card["statement"], p.statement)
             self.assertFalse(card["practice_assist"])
@@ -712,6 +760,7 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(post("/api/control/grade", {"token": work["token"]})[0], 200)
             else:
                 self.assertEqual(post("/api/exam", {"action": "leave", "exam_id": work["id"]})[0], 200)
+            self.assertEqual(self._request("GET", f"/api/student/attempts/{aid}", cookie=cookie)[2]["code"], "print(-1)")
             status, _, solution = post("/api/solution/view", {"problem_id": pid})
             self.assertEqual(status, 200)
             self.assertEqual(solution["why"], p.guide.why)
