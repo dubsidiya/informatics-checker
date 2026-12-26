@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Verify the public classroom entry points without logging in or posting work."""
 import json
+import os
 import ssl
+import sys
 import time
 from http.client import HTTPConnection, HTTPSConnection
+from pathlib import Path
 
 
 HOST = "77.90.25.82"
@@ -26,7 +29,14 @@ def main():
         conn.close()
     print("ok  HTTP redirect")
 
-    conn = HTTPSConnection(HOST, context=ssl.create_default_context(), timeout=12)
+    context = ssl.create_default_context()
+    # A standalone python.org build on macOS may ship an empty OpenSSL
+    # trust store. Respect custom trust settings and always verify the IP.
+    if (sys.platform == "darwin" and not context.cert_store_stats()["x509_ca"]
+            and "SSL_CERT_FILE" not in os.environ and "SSL_CERT_DIR" not in os.environ
+            and Path("/etc/ssl/cert.pem").is_file()):
+        context.load_verify_locations(cafile="/etc/ssl/cert.pem")
+    conn = HTTPSConnection(HOST, context=context, timeout=12)
     try:
         conn.connect()
         expiry = conn.sock.getpeercert()["notAfter"]

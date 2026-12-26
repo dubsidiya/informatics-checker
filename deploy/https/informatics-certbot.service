@@ -5,7 +5,7 @@ After=network-online.target nginx.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/informatics-certbot/bin/certbot renew --cert-name 77.90.25.82 --quiet --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"
+ExecStart=/opt/informatics-certbot/bin/certbot renew --cert-name 77.90.25.82 --quiet --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t -q && /usr/bin/systemctl reload nginx"
 PrivateTmp=yes
 ProtectHome=yes
 NoNewPrivileges=yes
