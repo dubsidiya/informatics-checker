@@ -501,7 +501,8 @@ function hintFor(cm, analysis, files, manual) {
       // after that identifier, instead of duplicating its remaining letters.
       const replaceWord = item.kind !== "файл" && (match.prefix || left.endsWith("."));
       const suffix = !replaceWord ? "" : rest.match(/^[\p{L}\p{N}_]+/u)?.[0] || "";
-      const end = suffix ? { line: pos.line, ch: pos.ch + suffix.length } : pos;
+      const end = item.kind === "файл" ? instance.posFromIndex(match.to)
+        : suffix ? { line: pos.line, ch: pos.ch + suffix.length } : pos;
       const after = rest.slice(suffix.length);
       const callable = ["функция", "метод", "класс"].includes(item.kind);
       const addParens = callable && !/^\s*\(/.test(after) && !/\b(?:map|filter)\(\s*$|\bkey\s*=\s*$/.test(left);
@@ -540,7 +541,7 @@ function bindAnalysis(cm, shell, files, settings) {
     message.textContent = `Строка ${number} · ${reason}`;
     message.title = message.textContent + (errors.length > 1 ? ` (${i + 1} из ${errors.length})` : "");
     fix.hidden = !error.fix || !!cm.getOption("readOnly");
-    if (error.fix) fix.textContent = `Вставить «${error.fix.insert}»`;
+    if (error.fix) fix.textContent = error.fix.file ? "Выбрать файл" : `Вставить «${error.fix.insert}»`;
   }
   function visit(i) {
     if (!errors.length) return;
@@ -557,6 +558,12 @@ function bindAnalysis(cm, shell, files, settings) {
     const error = errors[selected];
     if (!error?.fix || cm.getOption("readOnly")) return;
     const { at, fix } = error;
+    if (fix.file) {
+      cm.focus();
+      cm.setCursor(cm.posFromIndex(fix.file.to));
+      suggest(true);
+      return;
+    }
     cm.replaceRange(fix.insert, cm.posFromIndex(at), cm.posFromIndex(at + fix.length), "fix");
     cm.setCursor(cm.posFromIndex(at + fix.insert.length));
     cm.focus();
@@ -587,8 +594,11 @@ function bindAnalysis(cm, shell, files, settings) {
         cm.setGutterMarker(pos.line, "ide-problems", marker);
         if (!length) return;
         const start = error.whole ? 0 : Math.min(pos.ch, length - 1);
-        marks.push(cm.markText({ line: pos.line, ch: start }, { line: pos.line, ch: error.whole ? length : start + 1 },
-          { className: "cm-python-error", title: error.message }));
+        const file = error.fix?.file;
+        const span = file && file.from < file.to;
+        const from = span ? cm.posFromIndex(file.from) : { line: pos.line, ch: start };
+        const to = span ? cm.posFromIndex(file.to) : { line: pos.line, ch: error.whole ? length : start + 1 };
+        marks.push(cm.markText(from, to, { className: "cm-python-error", title: error.message }));
       });
       showError(0);
     });
@@ -606,7 +616,12 @@ function bindAnalysis(cm, shell, files, settings) {
     serverResult = [];
     if (data.status !== "ok" && line > 0 && line <= cm.lineCount() && reason) {
       const at = cm.indexFromPos({ line: line - 1, ch: 0 });
-      serverResult.push({ at, message: reason, whole: true });
+      const error = { at, message: reason, whole: true };
+      if (practice && data.practice_assist === true && data.explanation?.action === "choose_file") {
+        const file = PythonTools.missingFileAt(inspect(), at, at + cm.getLine(line - 1).length, files());
+        if (file) error.fix = { file };
+      }
+      serverResult.push(error);
     }
     clearTimeout(lintTimer);
     lint();

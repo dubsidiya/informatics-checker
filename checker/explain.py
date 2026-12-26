@@ -116,6 +116,13 @@ def _runtime(first: TestResult, hints: list[Hint] | Hint | None, source: str, pr
             kind="runtime",
         )
 
+    if kind == "FileNotFoundError" and problem and problem.data_files and hint:
+        return Explanation(
+            headline=hint.title, what=what, why="Такого имени нет среди вложений задачи.",
+            how=hint.detail + " " + hint.advice, line=line, kind="runtime",
+            action="choose_file" if len(problem.data_files) > 1 else "",
+        )
+
     if problem and problem.guide and kind in {"EOFError", "FileNotFoundError", "PermissionError"}:
         files = [path.rsplit("/", 1)[-1] for path in problem.data_files]
         if files:

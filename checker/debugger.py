@@ -77,7 +77,7 @@ class _Session:
             allowed.append(filename)
         (root / "student.py").write_text(source + "\n", encoding="utf-8")
         (root / "_limits.py").write_text(LIMIT_WRAPPER, encoding="utf-8")
-        launcher = launcher_source(allowed, debug=True)
+        launcher = launcher_source(allowed, multiple_inputs=len(files) > 1, debug=True)
         (root / "_launcher.py").write_text(_CHILD + "\n" + launcher + "\nDebugger().run()\n", encoding="utf-8")
         self.proc = subprocess.Popen(
             [sys.executable, "-I", "_limits.py", "20", "128", "_launcher.py"],

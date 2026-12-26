@@ -435,28 +435,60 @@ const PythonTools = (() => {
     return { source, tree, names: root.names, scopes, errors };
   }
 
+  function completeFile(source, literal, offset, files, manual) {
+    // Limit filenames to the first argument of open(). Text in a comment,
+    // a mode, an encoding or an unrelated string should stay quiet.
+    const args = literal.parent;
+    if (args?.name !== "ArgList" || text(source, args.prevSibling) !== "open") return null;
+    let prev = literal.prevSibling;
+    while (prev?.name === "Comment") prev = prev.prevSibling;
+    if (prev?.name !== "(" && !(prev?.name === "AssignOp" && text(source, prev.prevSibling) === "file")) return null;
+
+    const value = text(source, literal);
+    const opening = value.match(/^[ru]?(['"])/i);
+    if (!opening || value.startsWith(opening[0] + opening[1].repeat(2))) return null;
+    const start = literal.from + opening[0].length;
+    const closed = value.endsWith(opening[1]) && !literal.lastChild?.type.isError;
+    const to = closed ? literal.to - 1 : offset;
+    if (offset < start || offset > to || /[\\/]/.test(source.slice(offset, to))) return null;
+    const prefix = source.slice(start, offset).split(/[\\/]/).pop();
+    const lower = prefix.toLowerCase();
+    const choices = [...new Set(files.filter(Boolean))];
+    let matches = choices.filter(name => name.toLowerCase().startsWith(lower));
+    if (manual && !matches.length) {
+      // Ctrl+Space can repair a typo, even when the whole leaf is wrong.
+      function score(name) {
+        const candidate = name.toLowerCase();
+        let same = 0;
+        while (same < lower.length && candidate[same] === lower[same]) same++;
+        return same;
+      }
+      matches = choices.sort((a, b) => score(b) - score(a));
+    }
+    const items = matches.map(name => ({ name, kind: "файл" }));
+    return { from: offset - prefix.length, to, prefix, items };
+  }
+
   function complete(analysis, offset, files = [], manual = false) {
     const { source, tree } = analysis;
+    let node = tree.resolveInner(offset, -1);
+    if (node.name === "Comment" || node.name === "FormatString") return null;
+    if (node.name === "String" || node.parent?.name === "String") {
+      return completeFile(source, node.name === "String" ? node : node.parent, offset, files, manual);
+    }
     const left = source.slice(source.lastIndexOf("\n", offset - 1) + 1, offset);
-    const file = left.match(/\bopen\(\s*(['"])([^'"]*)$/);
-    const prefix = file ? file[2] : left.match(wordRE)?.[0] || "";
+    const prefix = left.match(wordRE)?.[0] || "";
     const from = offset - prefix.length;
     const lower = prefix.toLowerCase();
     const items = new Map();
     function add(name, kind, type = "", signature) {
       if (!name || items.has(name) || !name.toLowerCase().startsWith(lower)) return;
-      if (name === prefix && !manual && !file) return;
+      if (name === prefix && !manual) return;
       items.set(name, { name, kind, type, signature: (kind === "функция" || kind === "метод" || kind === "импорт")
         ? signature ?? signatures.get(name) : signature });
     }
-    let node = tree.resolveInner(offset, -1);
-    if (node.name === "Comment") return null;
     const names = namesAt(analysis, node, offset);
-    if (file) {
-      for (const filename of files) add(filename, "файл");
-    } else if (node.name === "String" || node.name === "FormatString" || node.parent?.name === "String") {
-      return null;
-    } else if (source[from - 1] === ".") {
+    if (source[from - 1] === ".") {
       node = tree.resolveInner(from - 1, 1);
       while (node && node.name !== "MemberExpression") node = node.parent;
       if (!node) return null;
@@ -511,6 +543,26 @@ const PythonTools = (() => {
     return { from, prefix, items: Array.from(items.values()).slice(0, 80) };
   }
 
+  function missingFileAt(analysis, start, end, files) {
+    // When the line calls open() twice, the traceback alone cannot tell
+    // which argument to edit. Never move the cursor to a guessed location.
+    let calls = 0, target = null;
+    const { source, tree } = analysis;
+    tree.iterate({ from: start, to: end, enter(cursor) {
+      if (cursor.name !== "CallExpression" || cursor.from < start || cursor.from >= end) return;
+      const call = cursor.node;
+      if (text(source, call.firstChild) !== "open") return;
+      calls++;
+      const literal = call.getChild("ArgList")?.getChild("String");
+      if (!literal) return;
+      const match = completeFile(source, literal, literal.to - 1, files, true);
+      if (match?.items.length && (!match.prefix || !files.includes(match.prefix))) {
+        target = { from: match.from, to: match.to };
+      }
+    }});
+    return calls === 1 ? target : null;
+  }
+
   function definitionAt(analysis, offset) {
     const node = analysis.tree.resolveInner(offset, 1);
     if (node.name !== "VariableName") return null;
@@ -537,6 +589,6 @@ const PythonTools = (() => {
     return null;
   }
 
-  return { analyze, complete, callAt, definitionAt };
+  return { analyze, complete, callAt, definitionAt, missingFileAt };
 })();
 if (typeof module === "object") module.exports = PythonTools;

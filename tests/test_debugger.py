@@ -400,6 +400,21 @@ class DebugTests(unittest.TestCase):
         self.assertEqual(values(waiting["globals"])["last"], "'73'")
         self.assertEqual(self.command("input", value="да")["stdout"], "Ещё? да\nёж  73 да\n")
 
+    def test_unknown_table_in_debugger_stops_on_open_instead_of_reading_first_csv(self):
+        from checker.problems import get_problem
+
+        code = "folder = 'school/'\nprint(open(folder + 'Магазн.csv').readline())"
+        result = self.pool.handle(
+            {"action": "start", "code": code}, "alice", files=get_problem("ege3-160").data_files
+        )
+        self.assertTrue(result["ok"], result.get("detail"))
+        self.token = result["session"]
+        error = self.command("continue")
+        self.assertEqual((error["status"], error["line"]), ("error", 2))
+        self.assertEqual(error["stdout"], "")
+        self.assertIn("FileNotFoundError", error["detail"])
+        self.assertIn("open", error["detail"])
+
     def test_table_paths_in_debugger_open_the_named_attachment(self):
         from checker.problems import get_problem
 

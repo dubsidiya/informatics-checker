@@ -225,6 +225,15 @@ def build_hints(
             )
         )
     elif first.verdict == "RE" and first.error_type:
+        if first.error_type == "FileNotFoundError" and problem.data_files:
+            names = ", ".join(path.rsplit("/", 1)[-1] for path in problem.data_files)
+            return [Hint(
+                kind="runtime",
+                title="Проверь имя файла в open()",
+                detail="Укажи точное имя вложения. В этой задаче доступны " + names + ".",
+                advice="Поставь курсор между кавычками в open() и нажми Ctrl+Пробел, чтобы выбрать файл.",
+                line=first.error_line,
+            )]
         specific = _runtime_specific_hints(first)
         hints.extend(specific)
         detail = RUNTIME_HINTS.get(
@@ -501,7 +510,7 @@ def _runtime_specific_hints(test: TestResult) -> list[Hint]:
             Hint(
                 kind="runtime",
                 title="Файл не найден",
-                detail="Для задач с файлом пиши open('17.txt') или имя из условия. На проверяльщике файл уже подложен, путь с рабочего стола не нужен.",
+                detail="Проверь по условию, откуда читать данные. Файлы с твоего компьютера здесь недоступны.",
                 line=test.error_line,
             )
         )

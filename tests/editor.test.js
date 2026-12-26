@@ -1173,6 +1173,53 @@ test("do not offer completions in strings or comments, or overwrite a full keywo
   assert.deepEqual(hints('# open("', ["1.txt"]), []);
 });
 
+test("attachment completion replaces only the filename and recovers from typing errors on request", () => {
+  const files = ["Товар.csv", "Магазин.csv", "Движение_товаров.csv", "", undefined];
+  function lookup(example, manual = true) {
+    const source = example.replace("|", "");
+    const result = complete(analyze(source), example.indexOf("|"), files, manual);
+    return {
+      items: result?.items.map(it => it.name) || [],
+      apply: () => source.slice(0, result.from) + result.items[0].name + source.slice(result.to),
+    };
+  }
+  for (const [before, after] of [
+    ["open('Ма|газн.csv', 'r')", "open('Магазин.csv', 'r')"],
+    ['open (r"C:\\ЕГЭ\\Ма|газин.csv", encoding="utf-8")', 'open (r"C:\\ЕГЭ\\Магазин.csv", encoding="utf-8")'],
+    ["open(\n    '/tmp/ма|.csv',\n)", "open(\n    '/tmp/Магазин.csv',\n)"],
+    ['open(file="Магазн.csv|")', 'open(file="Магазин.csv")'],
+  ]) {
+    const r = lookup(before);
+    assert.equal(r.items[0], "Магазин.csv", before);
+    assert.equal(r.apply(), after, before);
+  }
+  assert.deepEqual(lookup("open('ошибка|')").items, files.slice(0, 3));
+  assert.deepEqual(lookup("open('ошибка|')", false).items, []);
+  assert.deepEqual(lookup("open('ма|')", false).items, ["Магазин.csv"]);
+  for (const line of ['note = "open(\'Ма|"', "# open('Ма|", "open('a', 'Ма|')",
+    "open('a', encoding='Ма|')", "db.open('Ма|')", "open('c:/пап|ка/Товар.csv')"]) {
+    assert.deepEqual(lookup(line).items, [], line);
+  }
+});
+
+test("the file picker only targets an unambiguous open literal on the reported line", () => {
+  const { missingFileAt } = require("../web/python-tools.js");
+  const files = ["Товар.csv", "Магазин.csv"];
+  function target(source, line = 0) {
+    const rows = source.split("\n");
+    const start = rows.slice(0, line).reduce((n, row) => n + row.length + 1, 0);
+    return missingFileAt(analyze(source), start, start + rows[line].length, files);
+  }
+  const src = "a = 1\nf = open(\n    '/tmp/Магазн.csv', 'r'\n)";
+  assert.deepEqual(target(src, 1), { from: src.indexOf("Магазн"), to: src.indexOf(".csv") + 4 });
+  assert.deepEqual(target("open('')"), { from: 6, to: 6 });
+  assert.equal(target(src), null);
+  for (const code of [
+    "open(name)", "open(name, 'r')", "open('Товар.csv')", "open('archive/' + name)",
+    "open('товар'), open('магазин')", "open(path); open('typo.csv')", "# open('typo.csv')",
+  ]) assert.equal(target(code), null, code);
+});
+
 test("signature help follows nested calls and Python definitions", () => {
   const src = "def score(seq, mult=2):\n    return sum(seq) * mult\nscore([1, 2], )";
   assert.deepEqual(callAt(analyze(src), src.length - 1), { name: "score", params: "seq, mult=2", index: 1 });

@@ -130,6 +130,7 @@ class Explanation:
     mentor_path: str = ""
     line: int | None = None
     kind: str = "logic"
+    action: Literal["", "choose_file"] = ""
 
 
 @dataclass
@@ -180,6 +181,8 @@ class GradeResult:
             tests.append(payload)
         hints = [asdict(item) for item in self.hints]
         explain = asdict(self.explanation) if self.explanation else None
+        if explain and not explain["action"]:
+            del explain["action"]
         message = self.message
         if not reveal_hidden:
             secrets = self._hidden_secrets()

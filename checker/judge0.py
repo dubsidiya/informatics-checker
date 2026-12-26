@@ -105,7 +105,7 @@ class Judge0Runner:
             names = _fixture_names(item.files)
             extra["student.py"] = source.encode("utf-8")
             extra.update(names)
-            code = launcher_source(names)
+            code = launcher_source(names, multiple_inputs=len(item.files) > 1)
         archive = _zip_bytes(extra) if extra else None
         return self._base_submission(code, item.stdin, item.timeout_seconds, additional_files=archive)
 

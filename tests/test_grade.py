@@ -539,6 +539,23 @@ class GradeTests(unittest.TestCase):
         result = grade_solution(get_problem("ege17-271"), SOLUTIONS["ege17-271"])
         self.assertEqual(result.status, "ok")
 
+    def test_misspelled_table_name_reports_the_open_call_and_public_choices(self):
+        problem = get_problem("ege3-160")
+        source = "name = 'Магазн.csv'\nwith open(name) as f:\n    print(f.readline())"
+        result = grade_solution(problem, source)
+        self.assertEqual(result.status, "fail")
+        self.assertEqual(result.tests[0].error_type, "FileNotFoundError")
+        self.assertEqual(result.tests[0].error_line, 2)
+        public = result.to_dict()
+        self.assertEqual(public["explanation"]["line"], 2)
+        self.assertIn("open", public["explanation"]["headline"])
+        self.assertEqual(public["explanation"]["action"], "choose_file")
+        self.assertNotIn("17.txt", str(public["hints"]))
+        for name in ("Товар.csv", "Магазин.csv", "Движение_товаров.csv"):
+            self.assertIn(name, public["explanation"]["how"])
+        for test in public["tests"]:
+            self.assertFalse(test["stdin"] or test["expected"] or test["got"])
+
     def test_ege17_wrong_filename_still_works(self):
         result = grade_solution(
             get_problem("ege17-257"),

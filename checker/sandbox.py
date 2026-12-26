@@ -88,6 +88,7 @@ import os
 import runpy
 
 ALLOWED = __ALLOWED__
+MULTIPLE_INPUTS = __MULTIPLE_INPUTS__
 
 
 def _resolve(file):
@@ -103,6 +104,8 @@ def _resolve(file):
         for allowed in ALLOWED:
             if leaf == allowed:
                 return allowed
+    if MULTIPLE_INPUTS:
+        raise FileNotFoundError("Имя в open() не совпадает ни с одним из приложенных файлов.")
     return ALLOWED[0]
 
 
@@ -174,10 +177,13 @@ runpy.run_path("student.py", run_name="__main__")
 """
 
 
-def launcher_source(names: Iterable[str], *, debug: bool = False) -> str:
+def launcher_source(names: Iterable[str], *, multiple_inputs: bool = False, debug: bool = False) -> str:
     """Bind the same file list locally, in the debugger and in Judge0 submissions."""
     template = LAUNCHER_PRELUDE if debug else LAUNCHER
     # The launcher is Python source with literal braces, not a format string.
+    # Count original inputs, not aliases. Single-file tasks also substitute
+    # a different fixture under the same public name for some test cases.
+    template = template.replace("__MULTIPLE_INPUTS__", repr(multiple_inputs))
     return template.replace("__ALLOWED__", repr(list(names) or ["student.py"]))
 
 
@@ -473,7 +479,7 @@ def run_student(
         wrapper.write_text(LIMIT_WRAPPER, encoding="utf-8")
         allowed = _prepare_files(work, files or [])
         (work / "_launcher.py").write_text(
-            launcher_source(allowed),
+            launcher_source(allowed, multiple_inputs=len(files or ()) > 1),
             encoding="utf-8",
         )
         command = [sys.executable, "-I", "-B", str(wrapper), str(cpu_limit(timeout)), "256", str(work / "_launcher.py")]

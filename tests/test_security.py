@@ -452,6 +452,20 @@ class RunnerContractTests(unittest.TestCase):
         os.environ.pop("JUDGE0_URL", None)
         os.environ.pop("JUDGE0_AUTH_TOKEN", None)
 
+    def test_judge0_prefers_the_innermost_student_frame_over_the_file_launcher(self):
+        from checker.runner import parse_traceback
+
+        trace = (
+            '  File "/box/script.py", line 105, in <module>\n'
+            '  File "student.py", line 7, in <module>\n'
+            '  File "student.py", line 2, in read_table\n'
+            '  File "/box/script.py", line 23, in _resolve\n'
+            'FileNotFoundError: attachment'
+        )
+        self.assertEqual(parse_traceback(trace), ("FileNotFoundError", 2, "attachment"))
+        standalone = '  File "/box/script.py", line 4, in <module>\nValueError: bad input'
+        self.assertEqual(parse_traceback(standalone), ("ValueError", 4, "bad input"))
+
     def test_judge0_file_submission_runs_with_the_same_inputs_as_local_python(self):
         import base64
         import subprocess
@@ -487,6 +501,13 @@ class RunnerContractTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.decode("utf-8").splitlines(), expected)
+            (folder / "student.py").write_text("print(open('typo.csv').readline())", encoding="utf-8")
+            wrong = subprocess.run(
+                [sys.executable, "-IB", "main.py"], cwd=folder, capture_output=True, timeout=5
+            )
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn(b"FileNotFoundError", wrong.stderr)
+            self.assertEqual(wrong.stdout, b"")
         local = run_student(source, "", timeout=3.0, files=files)
         self.assertEqual(local.returncode, 0, local.stderr)
         self.assertEqual(local.stdout.splitlines(), expected)

@@ -980,7 +980,7 @@ function setupEditor() {
       debugInput: () => ({
         problem_id: currentProblem?.id, stdin: currentProblem?.examples?.[0]?.stdin || "",
       }),
-      files: () => [...(currentProblem?.files || []).map(file => file.name), fileAlias(currentProblem)],
+      files: () => [...dataFilesFor(currentProblem).map(file => file.name), fileAlias(currentProblem)],
     });
     editor.on("change", () => {
       persistCode();

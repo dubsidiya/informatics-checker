@@ -1799,6 +1799,46 @@ async function checkCompactResults(send) {
   console.log("ok  compact verdicts, syntax location, tests and unlocked solution only by request at phone width");
   await pupil.js('openProblem("ege3-160", true)');
   await pupil.until('currentProblem?.id === "ege3-160" && assistAllowed() && !els.run.disabled');
+  // a wrong name must not silently open the first attachment
+  const typo = "name = 'a'\nf = open(r'C:\\ЕГЭ\\Магазн.csv', encoding='utf-8')\nprint(f.readline().split(';')[0])";
+  await submit(typo, "fail");
+  const firstFile = 'document.querySelector(".CodeMirror-hint-active .ide-hint-name")?.firstChild.nodeValue';
+  const chooseFile = 'document.querySelector(".ide-fix")';
+  assert.equal(await pupil.js('Array.from(document.querySelectorAll(".cm-python-error"), e => e.textContent).join("")'), "Магазн.csv");
+  assert(await pupil.js(`${chooseFile}.offsetWidth && ${chooseFile}.textContent === "Выбрать файл"`));
+  await pupil.js(chooseFile + '.click()');
+  await pupil.until(firstFile + ' === "Магазин.csv"');
+  assert.equal(await pupil.js("getCode()"), typo);
+  assert(await pupil.js('document.documentElement.scrollWidth <= innerWidth'));
+  await press("Escape", 27);
+  await pupil.until('!document.querySelector(".CodeMirror-hints")');
+  assert.equal(await pupil.js("getCode()"), typo);
+  assert(await pupil.js('lastCheck.explanation.line === 2 && document.querySelector(".ide-message").textContent.includes("open()")'));
+  assert(await pupil.js('lastCheck.tests.every(t => t.verdict === "RE" && !t.expected && !t.stdin && !t.got)'));
+  await pupil.js('document.querySelector(".dbg-start").click()');
+  await pupil.until('!document.querySelector(".dbg-continue").disabled');
+  await pupil.js('document.querySelector(".dbg-continue").click()');
+  await pupil.until('document.querySelector(".dbg-status.error")?.textContent.includes("стр. 2")');
+  assert(await pupil.js('document.querySelector(".dbg-terminal pre").textContent.includes("FileNotFoundError")'));
+  await pupil.js('document.querySelector(".dbg-close").click()');
+  async function press(key, code, modifiers = 0) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await pupil.call("Input.dispatchKeyEvent", { type, key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code, modifiers });
+    }
+  }
+  // Correcting a name is also available from the keyboard.
+  await pupil.js(`editor.focus(); editor.setCursor(editor.posFromIndex(${typo.indexOf(".csv")}))`);
+  await press(" ", 32, 2);
+  await pupil.until(firstFile + ' === "Магазин.csv"');
+  await press("Tab", 9);
+  assert.equal(await pupil.js("getCode()"), typo.replace("Магазн", "Магазин"));
+  assert(await pupil.js('!document.querySelector(".ide-fix").offsetWidth && !document.querySelector(".ide-error-pin")'));
+  await pupil.js(`editor.setValue("f = open('')"); editor.focus(); editor.setCursor(0, 10)`);
+  await pupil.call("Input.insertText", {text:"д"});
+  await pupil.until(firstFile + ' === "Движение_товаров.csv"');
+  await press("Enter", 13);
+  assert.equal(await pupil.js("getCode()"), "f = open('Движение_товаров.csv')");
+  console.log("ok  a misspelled table is flagged at open and Ctrl+Space repairs only the filename");
   const tablePaths = "for path in ['Товар.csv', r'C:\\ЕГЭ\\Магазин.csv', '/tmp/ЕГЭ/Движение_товаров.csv']:\n    print(open(path).readline().split(';')[0])";
   await pupil.js(`editor.setValue(${JSON.stringify(tablePaths)}); document.querySelector(".dbg-start").click()`);
   await pupil.until('!document.querySelector(".dbg-continue").disabled');
