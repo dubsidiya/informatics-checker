@@ -724,6 +724,9 @@ function bindDisplay(cm, shell, settings, find) {
   const [smaller, larger] = menu.querySelectorAll("button");
   const run = document.getElementById("run");
   const outer = shell.closest(".editor-wrap");
+  const task = document.querySelector("[data-editor-task]");
+  const statement = task?.querySelector("#statement-fold");
+  let pageBeforeFull;
   const moves = new Map();
   const inputs = menu.querySelectorAll("input");
   function paint() {
@@ -774,7 +777,16 @@ function bindDisplay(cm, shell, settings, find) {
     if (enabled === document.body.classList.contains("editor-full")) return;
     cm.closeHint();
     panels(null);
+    // Both panels leave the page flow, which can reset the window's scroll.
+    if (enabled) pageBeforeFull = { x: window.scrollX, y: window.scrollY, open: statement?.open };
+    if (statement) statement.open = enabled || pageBeforeFull.open;
     document.body.classList.toggle("editor-full", enabled);
+    if (task && enabled) {
+      task.tabIndex = 0;
+      task.scrollTop = 0;
+    } else if (task) {
+      task.removeAttribute("tabindex");
+    }
     full.title = enabled ? "Свернуть" : "На весь экран";
     full.setAttribute("aria-label", full.title);
     full.querySelector("use").setAttribute("href", "/static/icons.svg#" + (enabled ? "shrink" : "expand"));
@@ -800,6 +812,7 @@ function bindDisplay(cm, shell, settings, find) {
     }
     cm.refresh();
     cm.focus();
+    if (!enabled) window.scrollTo(pageBeforeFull.x, pageBeforeFull.y);
   }
   full.onclick = () => fullscreen(!document.body.classList.contains("editor-full"));
   cm.exitFull = () => fullscreen(false);
